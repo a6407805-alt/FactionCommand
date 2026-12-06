@@ -37,8 +37,9 @@ namespace FactionCommand.Units
         public bool IsSelected { get; private set; }
         public int MaxWounds { get; private set; } = 10;
         public int CurrentWounds { get; private set; } = 10;
-        public int BurrowDepthTiles { get; private set; } = 1; // 1 = -1 TILE (-1.65m sub-surface)
-        public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"DEPTH: -{BurrowDepthTiles} TILE (-{BurrowDepthTiles * HexMath.UndergroundTileDepthUnit:0.0}m)" : "SURFACE (0m)";
+        public int CurrentElevationLayer { get; private set; } = 1; // Mole's exact 3D elevation layer (changes strictly ±1 per step!)
+        public int BurrowDepthTiles { get; private set; } = 1;
+        public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"LV {CurrentElevationLayer} (-{BurrowDepthTiles} BELOW SURFACE)" : $"SURFACE LV {CurrentElevationLayer}";
 
         public string CurrentActionLabel
         {
@@ -52,7 +53,7 @@ namespace FactionCommand.Units
                     case UnitStance.ProneInCover:  return "PRONE";
                     case UnitStance.Braced:        return "HULL DOWN";
                     case UnitStance.HoverOverwatch:return "OVERWATCH";
-                    case UnitStance.Burrowed:      return $"BURROWED (-{BurrowDepthTiles} TILE)";
+                    case UnitStance.Burrowed:      return $"TUNNEL LV {CurrentElevationLayer} (-{BurrowDepthTiles} DEEP)";
                     case UnitStance.Surfaced:      return "SURFACED BREACH";
                     case UnitStance.NavalBroadside:return "BROADSIDE READY";
                     default:                       return "READY";
@@ -116,10 +117,14 @@ namespace FactionCommand.Units
             else if (profile.domainLayer == UnitDomainLayer.Space)
                 BuildDomainProjector(glowMat, 16.5f);
 
-            // Underground units default to BURROWED digging stance with surface borehole + seismic sonar ring!
+            // Underground units default to BURROWED 1 layer below surface with strict ±1 layer-by-layer drilling!
             if (profile.domainLayer == UnitDomainLayer.Subterranean)
             {
+                HexTileData startTile = HexMath.SampleTile(seed, preset, startHex.x, startHex.y);
+                CurrentElevationLayer = Mathf.Max(-8, startTile.Elevation - 1);
+                BurrowDepthTiles = Mathf.Max(1, startTile.Elevation - CurrentElevationLayer);
                 Stance = UnitStance.Burrowed;
+                HexMath.StampTunnelLayer(startHex, CurrentElevationLayer);
                 _dirtClodMat = FactionCommandPalette.CreateUrpLit("DirtClodMat", FactionCommandPalette.HexTunnelEarth, 0.05f, 0.12f);
                 BuildBurrowSurfaceMarker(glowMat, _dirtClodMat);
             }
@@ -130,6 +135,17 @@ namespace FactionCommand.Units
             col.size = profile.footprint == UnitFootprint.SingleHex ? new Vector3(1.1f, 1.3f, 1.1f) : new Vector3(1.9f, 1.4f, 1.9f);
 
             SnapToHex(startHex, seed, preset);
+        }
+
+        public Transform MuzzlePoint => _muzzlePoint;
+        public Transform VisualRoot => _visualRoot;
+
+        /// <summary>Manually aims the infantry trooper's facing and rifle toward a 3D world aim point in Third-Person OTS mode.</summary>
+        public void SetManualAim(float yawDeg, float pitchDeg)
+        {
+            transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            if (_turretOrWeapon != null)
+                _turretOrWeapon.localRotation = Quaternion.Euler(Mathf.Clamp(pitchDeg, -38f, 38f), 0f, 0f);
         }
 
         public void SetSelected(bool selected)
@@ -174,6 +190,101 @@ namespace FactionCommand.Units
             CurrentWounds = Mathf.Max(1, CurrentWounds - Mathf.Max(1, damage));
             _recoil = 1.2f;
             return $"{DisplayName} took -{damage} HP from {hazardName} ({CurrentWounds}/{MaxWounds} HP)!";
+        }
+
+        /// <summary>Moves the Underground Mole strictly ±1 elevation layer vertically on its current hex.</summary>
+        public string StepBurrowLayer(int deltaLayer, long seed, WorldBiomePreset preset)
+        {
+            if (Profile.domainLayer != UnitDomainLayer.Subterranean)
+                return $"{DisplayName} is not an Underground burrowing unit.";
+
+            int step = deltaLayer >= 0 ? 1 : -1;
+            HexTileData surface = HexMath.SampleTile(seed, preset, AnchorHex.x, AnchorHex.y);
+            int nextLayer = CurrentElevationLayer + step;
+
+            if (nextLayer > surface.Elevation)
+                return $"{DisplayName} is already at the surface (LV {surface.Elevation}) — cannot dig into open air!";
+            if (nextLayer < -8)
+                return $"{DisplayName} hit solid bedrock at LV -8 — cannot dig deeper!";
+
+            CurrentElevationLayer = nextLayer;
+            BurrowDepthTiles = Mathf.Max(0, surface.Elevation - CurrentElevationLayer);
+            Stance = (BurrowDepthTiles == 0) ? UnitStance.Surfaced : UnitStance.Burrowed;
+            _targetBodyRot = step > 0 ? Quaternion.Euler(-22f, 0f, 0f) : Quaternion.Euler(26f, 0f, 0f);
+
+            HexMath.StampTunnelLayer(AnchorHex, CurrentElevationLayer);
+            transform.position = ComputeMoleWorldPosition(AnchorHex, CurrentElevationLayer, seed, preset);
+            InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+            SpawnDiggingBurst(HexMath.HexToWorld(AnchorHex.x, AnchorHex.y, surface.TopY));
+
+            return BurrowDepthTiles == 0
+                ? $"{DisplayName} BREACHED THE SURFACE at LV {CurrentElevationLayer}!"
+                : $"{DisplayName} drilled {(step > 0 ? "UP +1" : "DOWN -1")} layer -> LV {CurrentElevationLayer} ({BurrowDepthTiles} layer(s) below surface LV {surface.Elevation})!";
+        }
+
+        /// <summary>Drives the Mole through a 3D layer-by-layer tunnel path where every hex step changes by at most ±1 layer!</summary>
+        public void MoveAlongMole3DPath(List<(Vector2Int hex, int layer)> path, long seed, WorldBiomePreset preset)
+        {
+            if (path == null || path.Count == 0) return;
+            if (_moveRoutine != null) StopCoroutine(_moveRoutine);
+            _moveRoutine = StartCoroutine(MoveMole3DRoutine(path, seed, preset));
+        }
+
+        private IEnumerator MoveMole3DRoutine(List<(Vector2Int hex, int layer)> path, long seed, WorldBiomePreset preset)
+        {
+            IsMoving = true;
+            HexMath.StampTunnelLayer(AnchorHex, CurrentElevationLayer);
+            InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+
+            for (int step = 0; step < path.Count; step++)
+            {
+                Vector2Int nextHex = path[step].hex;
+                int nextLayer = path[step].layer;
+                int dLayer = nextLayer - CurrentElevationLayer;
+
+                Vector3 startPos = transform.position;
+                Vector3 endPos = ComputeMoleWorldPosition(nextHex, nextLayer, seed, preset);
+                Vector3 dir = endPos - startPos;
+                dir.y = 0f;
+                Quaternion startRot = transform.rotation;
+                Quaternion endRot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : startRot;
+
+                // Tilt drill nose up when climbing +1 layer, down when diving -1 layer, level when boring horizontally!
+                _targetBodyRot = dLayer > 0 ? Quaternion.Euler(-24f, 0f, 0f)
+                               : (dLayer < 0 ? Quaternion.Euler(26f, 0f, 0f) : Quaternion.identity);
+
+                float stepDur = 0.28f;
+                float t = 0f;
+                while (t < 1f)
+                {
+                    t += Time.deltaTime / stepDur;
+                    float s = t * t * (3f - 2f * t);
+                    transform.position = Vector3.Lerp(startPos, endPos, s);
+                    transform.rotation = Quaternion.Slerp(startRot, endRot, Mathf.Min(1f, s * 2.6f));
+                    yield return null;
+                }
+
+                AnchorHex = nextHex;
+                CurrentElevationLayer = nextLayer;
+                HexTileData surf = HexMath.SampleTile(seed, preset, nextHex.x, nextHex.y);
+                BurrowDepthTiles = Mathf.Max(0, surf.Elevation - CurrentElevationLayer);
+                Stance = (BurrowDepthTiles == 0) ? UnitStance.Surfaced : UnitStance.Burrowed;
+                transform.position = endPos;
+
+                HexMath.StampTunnelLayer(nextHex, nextLayer);
+                InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(nextHex);
+                SpawnDiggingBurst(HexMath.HexToWorld(nextHex.x, nextHex.y, surf.TopY));
+            }
+
+            IsMoving = false;
+            _moveRoutine = null;
+        }
+
+        private Vector3 ComputeMoleWorldPosition(Vector2Int hex, int layer, long seed, WorldBiomePreset preset)
+        {
+            HexTileData tile = HexMath.SampleTile(seed, preset, hex.x, hex.y);
+            // Keep transform anchored at surface hex for Ground-view borehole visibility; actual 3D layer depth applied in Update!
+            return HexMath.HexToWorld(hex.x, hex.y, tile.TopY);
         }
 
         public void MoveAlongPath(List<Vector2Int> path, long seed, WorldBiomePreset preset)
@@ -444,9 +555,12 @@ namespace FactionCommand.Units
             {
                 bool burrowed = (Stance == UnitStance.Burrowed);
                 bool xrayView = UndergroundXRaySystem.Instance != null && UndergroundXRaySystem.Instance.IsXRayActive;
-                // In Underground X-Ray View, elevate the burrowing rig's holographic silhouette cleanly above the darkened surface cutout so it pops with crystal clarity!
-                targetY = xrayView ? (burrowed ? 0.32f : 0.45f)
-                        : (burrowed ? (-0.42f + Mathf.Sin(_animTime * 14f) * 0.04f) : 0.05f);
+                // In Underground X-Ray View, show the Mole rig cleanly at its true layer depth relative to the surface hex
+                // (clamped slightly so it's always crisply visible inside the X-Ray mountain slice!).
+                float trueLayerDeltaY = -BurrowDepthTiles * HexMath.StepHeight;
+                targetY = xrayView
+                    ? (burrowed ? Mathf.Max(-2.8f, trueLayerDeltaY * 0.45f) + 0.35f : 0.42f)
+                    : (burrowed ? (-0.42f + Mathf.Sin(_animTime * 14f) * 0.04f) : 0.05f);
                 if (_drillHead != null)
                     _drillHead.Rotate(Vector3.up, (IsMoving || burrowed ? 520f : 120f) * Time.deltaTime, Space.Self);
                 if (_burrowSurfaceMarker != null)

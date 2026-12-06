@@ -143,8 +143,12 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _btnUnitProne;
         private UnityEngine.UI.Button _btnUnitStand;
         private UnityEngine.UI.Button _btnFogToggle;
-        private UnityEngine.UI.Button[] _layerViewButtons = new UnityEngine.UI.Button[4];
+        private UnityEngine.UI.Button[] _layerViewButtons = new UnityEngine.UI.Button[5];
         private TextMeshProUGUI _layerTelemetryText;
+        private GameObject _otsReticleRoot;
+        private UnityEngine.UI.Image[] _otsReticleParts;
+        private TextMeshProUGUI _otsReticleLabel;
+        private UnityEngine.UI.Button _btnOtsGrenade;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -200,17 +204,23 @@ namespace FactionCommand.Menu
                     _screenshotTimer = 1.8f;
                     EnterTabletopStaging("SKIRMISH — INFINITE HEX FRONTIER", "VANGUARD COALITION  vs  OBSIDIAN DIRECTORATE  ·  1000 PTS", "REACH-2552", WorldBiomePreset.Balanced);
                     // Optional --layer <underground|ground|air|orbital> for multi-stratum screenshot verification!
-                    for (int j = 0; j < args.Length - 1; j++)
+                    for (int j = 0; j < args.Length; j++)
                     {
-                        if (string.Equals(args[j], "--layer", StringComparison.OrdinalIgnoreCase))
+                        if (j + 1 < args.Length && string.Equals(args[j], "--layer", StringComparison.OrdinalIgnoreCase))
                         {
                             string lv = args[j + 1].ToLowerInvariant();
                             BattlefieldCameraLayer cl = lv == "underground" ? BattlefieldCameraLayer.Underground
                                 : (lv == "air" ? BattlefieldCameraLayer.Air
-                                : (lv == "orbital" ? BattlefieldCameraLayer.Orbital : BattlefieldCameraLayer.Ground));
+                                : (lv == "orbital" ? BattlefieldCameraLayer.Orbital
+                                : (lv == "thirdperson" ? BattlefieldCameraLayer.ThirdPerson : BattlefieldCameraLayer.Ground)));
                             _hexWorld?.SetCameraLayer(cl);
-                            _backdrop?.SetBattleCameraLayer(cl, instant: true);
+                            if (cl != BattlefieldCameraLayer.ThirdPerson)
+                                _backdrop?.SetBattleCameraLayer(cl, instant: true);
                             UpdateLayerViewButtons(cl);
+                        }
+                        if (string.Equals(args[j], "--grenade", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _hexWorld?.OtsAim?.SetWeaponMode(OtsWeaponMode.Grenade);
                         }
                     }
                     break;
@@ -253,6 +263,9 @@ namespace FactionCommand.Menu
                 if (show && _stageDisasterText != null) _stageDisasterText.text = "DISASTER ALERT: " + msg;
             }
 
+            if (ActiveScreen == MenuScreen.TabletopStaging && _otsReticleRoot != null && _otsReticleRoot.activeSelf)
+                UpdateOtsReticleHud();
+
             Keyboard kb = Keyboard.current;
             if (kb != null)
             {
@@ -264,6 +277,7 @@ namespace FactionCommand.Menu
                     else if (kb.digit2Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground);
                     else if (kb.digit3Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Air);
                     else if (kb.digit4Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital);
+                    else if (kb.digit5Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.ThirdPerson);
                 }
             }
         }
@@ -1110,13 +1124,13 @@ namespace FactionCommand.Menu
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
 
-            // Left-side 4-Stratum Camera View Switcher ([4] ORBITAL / [3] AIR / [2] GROUND / [1] UNDERGROUND X-RAY)
+            // Left-side 5-View Camera Switcher ([4] ORBITAL / [3] AIR / [2] GROUND / [1] UNDERGROUND / [5] 3RD PERSON OTS)
             UnityEngine.UI.Image layerPanel = MenuUiKit.CreatePanel("LayerSwitcherPanel", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             layerPanel.rectTransform.anchorMin = new Vector2(0f, 0.5f);
             layerPanel.rectTransform.anchorMax = new Vector2(0f, 0.5f);
             layerPanel.rectTransform.pivot = new Vector2(0f, 0.5f);
             layerPanel.rectTransform.anchoredPosition = new Vector2(20f, 36f);
-            layerPanel.rectTransform.sizeDelta = new Vector2(240f, 294f);
+            layerPanel.rectTransform.sizeDelta = new Vector2(246f, 344f);
 
             UnityEngine.UI.VerticalLayoutGroup lVlg = layerPanel.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
             lVlg.padding = new RectOffset(12, 12, 10, 10);
@@ -1125,21 +1139,65 @@ namespace FactionCommand.Menu
             lVlg.childControlHeight = true;
             lVlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI lHdr = MenuUiKit.CreateText("LayerHdr", layerPanel.transform, "CAMERA VIEW  [1 - 4]", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
+            TextMeshProUGUI lHdr = MenuUiKit.CreateText("LayerHdr", layerPanel.transform, "CAMERA VIEW  [1 - 5]", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
             lHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
 
             _layerViewButtons[(int)BattlefieldCameraLayer.Orbital] = MenuUiKit.CreateButton("BtnLayerOrbital", layerPanel.transform, "[4] ORBITAL (28m)",
-                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital), primary: false, height: 38f, fontSize: 12f);
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital), primary: false, height: 36f, fontSize: 12f);
             _layerViewButtons[(int)BattlefieldCameraLayer.Air] = MenuUiKit.CreateButton("BtnLayerAir", layerPanel.transform, "[3] AIR / CLOUDS (11m)",
-                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Air), primary: false, height: 38f, fontSize: 12f);
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Air), primary: false, height: 36f, fontSize: 12f);
             _layerViewButtons[(int)BattlefieldCameraLayer.Ground] = MenuUiKit.CreateButton("BtnLayerGround", layerPanel.transform, "[2] GROUND SURFACE",
-                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground), primary: false, height: 38f, fontSize: 12f);
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground), primary: false, height: 36f, fontSize: 12f);
             _layerViewButtons[(int)BattlefieldCameraLayer.Underground] = MenuUiKit.CreateButton("BtnLayerUnderground", layerPanel.transform, "[1] UNDERGROUND X-RAY",
-                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground), primary: false, height: 38f, fontSize: 12f);
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground), primary: false, height: 36f, fontSize: 12f);
+            _layerViewButtons[(int)BattlefieldCameraLayer.ThirdPerson] = MenuUiKit.CreateButton("BtnLayerOts", layerPanel.transform, "[5] 3RD PERSON OTS",
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.ThirdPerson), primary: false, height: 38f, fontSize: 12f);
 
             _layerTelemetryText = MenuUiKit.CreateText("LayerTelemetry", layerPanel.transform,
                 "SURFACE TERRAIN\nTrees, rocks, ramps & cover", 11f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
             _layerTelemetryText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 56f;
+
+            // Center Over-the-Shoulder Third-Person Crosshair Reticle + Grenade Toggle (active ONLY in [5] 3RD PERSON OTS!)
+            RectTransform retRoot = MenuUiKit.CreateRect("OtsReticleRoot", root);
+            MenuUiKit.StretchFill(retRoot);
+            _otsReticleRoot = retRoot.gameObject;
+
+            var retParts = new List<UnityEngine.UI.Image>(5);
+            retParts.Add(CreateReticleTick(retRoot, "Dot",   Vector2.zero,       new Vector2(4f, 4f)));
+            retParts.Add(CreateReticleTick(retRoot, "Top",   new Vector2(0f, 16f), new Vector2(2f, 12f)));
+            retParts.Add(CreateReticleTick(retRoot, "Bot",   new Vector2(0f,-16f), new Vector2(2f, 12f)));
+            retParts.Add(CreateReticleTick(retRoot, "Left",  new Vector2(-18f, 0f), new Vector2(12f, 2f)));
+            retParts.Add(CreateReticleTick(retRoot, "Right", new Vector2( 18f, 0f), new Vector2(12f, 2f)));
+            _otsReticleParts = retParts.ToArray();
+
+            _otsReticleLabel = MenuUiKit.CreateText("OtsReticleLabel", retRoot, "MANUAL RIFLE AIM", 12f, FactionCommandPalette.TacticalTeal, FontStyles.Bold, TextAlignmentOptions.Center);
+            _otsReticleLabel.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            _otsReticleLabel.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            _otsReticleLabel.rectTransform.pivot = new Vector2(0.5f, 1f);
+            _otsReticleLabel.rectTransform.anchoredPosition = new Vector2(0f, -34f);
+            _otsReticleLabel.rectTransform.sizeDelta = new Vector2(460f, 38f);
+
+            UnityEngine.UI.Image otsBar = MenuUiKit.CreatePanel("OtsActionStrip", retRoot, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
+            otsBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
+            otsBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
+            otsBar.rectTransform.pivot = new Vector2(0.5f, 0f);
+            otsBar.rectTransform.anchoredPosition = new Vector2(0f, 94f);
+            otsBar.rectTransform.sizeDelta = new Vector2(470f, 52f);
+            UnityEngine.UI.HorizontalLayoutGroup oHlg = otsBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            oHlg.padding = new RectOffset(10, 10, 6, 6);
+            oHlg.spacing = 8f;
+            oHlg.childControlWidth = true;
+            oHlg.childControlHeight = true;
+
+            UnityEngine.UI.Button fireOtsBtn = MenuUiKit.CreateButton("BtnOtsFire", otsBar.transform, "[LMB] FIRE / THROW",
+                () => _hexWorld?.OtsAim?.FireOrThrowPrimary(_hexWorld), primary: true, height: 38f, fontSize: 12f);
+            fireOtsBtn.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _btnOtsGrenade = MenuUiKit.CreateButton("BtnOtsGrenade", otsBar.transform, "[G] AIM GRENADE ARC",
+                () => { _hexWorld?.OtsAim?.ToggleWeaponMode(); UpdateOtsReticleHud(); }, primary: false, height: 38f, fontSize: 12f);
+            _btnOtsGrenade.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _otsReticleRoot.SetActive(false);
 
             // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
@@ -1186,7 +1244,7 @@ namespace FactionCommand.Menu
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
                 if (u == null) return;
                 if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
-                    _hexWorld.ExecuteSelectedUnitAction(u.Stance == UnitStance.Burrowed ? "SURFACE" : "BURROW");
+                    _hexWorld.ExecuteSelectedUnitAction("DIG_UP");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Naval)
                     _hexWorld.ExecuteSelectedUnitAction("BROADSIDE");
                 else if (u.Profile.canTakeCover) _hexWorld.ExecuteSelectedUnitAction("COVER");
@@ -1195,7 +1253,14 @@ namespace FactionCommand.Menu
             }, primary: false, height: 38f, fontSize: 12f);
             _btnUnitCover.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
-            _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () => _hexWorld?.ExecuteSelectedUnitAction("PRONE"), primary: false, height: 38f, fontSize: 12f);
+            _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () =>
+            {
+                TacticalUnitController u = _hexWorld?.SelectedUnit;
+                if (u != null && u.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                    _hexWorld.ExecuteSelectedUnitAction("DIG_DOWN");
+                else
+                    _hexWorld?.ExecuteSelectedUnitAction("PRONE");
+            }, primary: false, height: 38f, fontSize: 12f);
             _btnUnitProne.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             _btnUnitStand = MenuUiKit.CreateButton("BtnStand", actRow, "READY", () => _hexWorld?.ExecuteSelectedUnitAction("STAND"), primary: false, height: 38f, fontSize: 12f);
@@ -1295,10 +1360,62 @@ namespace FactionCommand.Menu
                     case BattlefieldCameraLayer.Orbital:
                         _layerTelemetryText.text = $"LOW ORBIT (28.0m)\nSpace cruisers, satellites,\nspace junk & asteroids";
                         break;
+                    case BattlefieldCameraLayer.ThirdPerson:
+                        _layerTelemetryText.text = "INFANTRY 3RD PERSON\n[RMB/WASD] Aim · [LMB] Fire\n[G] Grenade Arc · [C] Cover";
+                        break;
                     default:
                         _layerTelemetryText.text = "GROUND SURFACE VIEW\nInfantry, tanks, walkers,\ntrees, rocks & ramps";
                         break;
                 }
+            }
+            if (_otsReticleRoot != null)
+            {
+                bool showOts = (active == BattlefieldCameraLayer.ThirdPerson);
+                _otsReticleRoot.SetActive(showOts);
+                if (showOts) UpdateOtsReticleHud();
+            }
+        }
+
+        private static UnityEngine.UI.Image CreateReticleTick(Transform parent, string name, Vector2 anchoredPos, Vector2 size)
+        {
+            UnityEngine.UI.Image img = MenuUiKit.CreatePanel(name, parent, FactionCommandPalette.TacticalTeal);
+            img.raycastTarget = false;
+            img.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            img.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            img.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            img.rectTransform.anchoredPosition = anchoredPos;
+            img.rectTransform.sizeDelta = size;
+            return img;
+        }
+
+        private void UpdateOtsReticleHud()
+        {
+            InfantryThirdPersonAimSystem ots = _hexWorld != null ? _hexWorld.OtsAim : InfantryThirdPersonAimSystem.Instance;
+            if (ots == null) return;
+            bool isGrenade = ots.WeaponMode == OtsWeaponMode.Grenade;
+            bool hasLock = ots.AimedEnemy != null;
+
+            Color retCol = hasLock ? FactionCommandPalette.SignalCrimson
+                         : (isGrenade ? FactionCommandPalette.BrassBright : FactionCommandPalette.TacticalTeal);
+            if (_otsReticleParts != null)
+            {
+                for (int i = 0; i < _otsReticleParts.Length; i++)
+                    if (_otsReticleParts[i] != null) _otsReticleParts[i].color = retCol;
+            }
+            if (_otsReticleLabel != null)
+            {
+                _otsReticleLabel.color = retCol;
+                if (isGrenade)
+                    _otsReticleLabel.text = "GRENADE ARC AIM  ·  [LMB] THROW FRAG  ·  [G] SWITCH TO RIFLE";
+                else if (hasLock)
+                    _otsReticleLabel.text = $"TARGET LOCK: {ots.AimedEnemy.DisplayName.ToUpperInvariant()} ({ots.AimDistanceMeters:0.0}m)  ·  [LMB] FIRE!";
+                else
+                    _otsReticleLabel.text = $"MANUAL RIFLE AIM ({ots.AimDistanceMeters:0.0}m)  ·  [RMB/WASD] AIM  ·  [G] GRENADE ARC";
+            }
+            if (_btnOtsGrenade != null)
+            {
+                TextMeshProUGUI lbl = _btnOtsGrenade.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null) lbl.text = isGrenade ? "[G] SWITCH TO RIFLE" : "[G] AIM GRENADE ARC";
             }
         }
 
@@ -1326,7 +1443,7 @@ namespace FactionCommand.Menu
                 if (lbl != null)
                 {
                     if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
-                        lbl.text = unit.Stance == UnitStance.Burrowed ? "SURFACE" : "BURROW";
+                        lbl.text = "DIG UP +1";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
                         lbl.text = "BROADSIDE";
                     else if (unit.Profile.canTakeCover) lbl.text = "COVER";
@@ -1334,7 +1451,13 @@ namespace FactionCommand.Menu
                     else lbl.text = "OVERWATCH";
                 }
             }
-            if (_btnUnitProne != null) _btnUnitProne.interactable = unit.Profile.canGoProne;
+            if (_btnUnitProne != null)
+            {
+                bool isMole = unit.Profile.domainLayer == UnitDomainLayer.Subterranean;
+                _btnUnitProne.interactable = isMole || unit.Profile.canGoProne;
+                TextMeshProUGUI pLbl = _btnUnitProne.GetComponentInChildren<TextMeshProUGUI>();
+                if (pLbl != null) pLbl.text = isMole ? "DIG DN -1" : "PRONE";
+            }
         }
 
         private GameObject BuildPauseOverlay(Transform parent)

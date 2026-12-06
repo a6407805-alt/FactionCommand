@@ -51,6 +51,7 @@ namespace FactionCommand.World
         private NaturalDisasterSystem _disasters;
         private OrbitalLayerSystem _orbital;
         private UndergroundXRaySystem _xray;
+        private InfantryThirdPersonAimSystem _ots;
         private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
@@ -119,6 +120,10 @@ namespace FactionCommand.World
             _xray = FindFirstObjectByType<UndergroundXRaySystem>();
             if (_xray == null) _xray = new GameObject("UndergroundXRaySystem").AddComponent<UndergroundXRaySystem>();
 
+            _ots = FindFirstObjectByType<InfantryThirdPersonAimSystem>();
+            if (_ots == null) _ots = new GameObject("InfantryThirdPersonAimSystem").AddComponent<InfantryThirdPersonAimSystem>();
+            _ots.OnOtsFeedback += NotifyFeedback;
+
             BuildHoverCursor();
         }
 
@@ -164,6 +169,7 @@ namespace FactionCommand.World
             _fog?.HideFog();
             _orbital?.Deactivate();
             _xray?.SetXRayActive(false);
+            _ots?.ExitThirdPerson();
         }
 
         public void SetStreamingFocus(Vector3 worldFocus)
@@ -180,24 +186,41 @@ namespace FactionCommand.World
         public NaturalDisasterSystem Disasters => _disasters;
         public OrbitalLayerSystem Orbital => _orbital;
         public UndergroundXRaySystem XRay => _xray;
+        public InfantryThirdPersonAimSystem OtsAim => _ots;
 
         public void SetCameraLayer(BattlefieldCameraLayer layer)
         {
             ActiveCameraLayer = layer;
             bool xrayMode = (layer == BattlefieldCameraLayer.Underground);
+            bool otsMode = (layer == BattlefieldCameraLayer.ThirdPerson);
 
             _weather?.SetCameraLayer(layer);
             _weather?.ReapplyVisuals();
             _orbital?.SetCameraLayer(layer);
             _xray?.SetXRayActive(xrayMode);
 
-            // In Underground X-Ray View, dim surface terrain into dark cutaway blueprint slate so tunnels, depth rings & burrowing rigs pop!
             if (xrayMode) ApplyXRayDimSurfaceMaterials();
             else RestoreSurfaceMaterialsForSeason(HexMath.ActiveSeason);
 
-            // Notify WarTableBackdrop to glide smoothly to the stratum's altitude
-            var backdrop = FindFirstObjectByType<FactionCommand.Menu.WarTableBackdrop>();
-            backdrop?.SetBattleCameraLayer(layer);
+            if (otsMode)
+            {
+                TacticalUnitController trooper = (SelectedUnit != null && SelectedUnit.TeamId == 0 && SelectedUnit.Profile.unitClass == UnitClass.Infantry)
+                    ? SelectedUnit
+                    : Units.Find(u => u != null && u.TeamId == 0 && u.Profile.unitClass == UnitClass.Infantry);
+                if (trooper != null)
+                {
+                    SelectUnit(trooper, $"3RD PERSON OTS: {trooper.DisplayName.ToUpperInvariant()} — [RMB/WASD] AIM · [LMB] FIRE · [G] GRENADE ARC");
+                    _ots?.EnterThirdPerson(trooper, this);
+                }
+                if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
+            }
+            else
+            {
+                _ots?.ExitThirdPerson();
+                if (_hoverRing != null && IsWorldActive) _hoverRing.gameObject.SetActive(true);
+                var backdrop = FindFirstObjectByType<FactionCommand.Menu.WarTableBackdrop>();
+                backdrop?.SetBattleCameraLayer(layer);
+            }
 
             OnCameraLayerChanged?.Invoke(layer);
             if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
@@ -444,6 +467,9 @@ namespace FactionCommand.World
             if (kb != null && kb.tabKey.wasPressedThisFrame)
                 CycleSelectedPlayerUnit();
 
+            // In Third-Person Over-the-Shoulder View, LMB fires rifle / throws grenade directly via InfantryThirdPersonAimSystem!
+            if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
+
             Mouse mouse = Mouse.current;
             if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
             if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
@@ -472,13 +498,28 @@ namespace FactionCommand.World
                 }
             }
 
-            // 2. Otherwise issue a slope-limited A* MOVE order to the hovered hex for the selected player unit
+            // 2. Otherwise issue a slope-limited A* MOVE order (or 3D layer-by-layer ±1 tunnel path for Underground Moles!)
             if (SelectedUnit != null && SelectedUnit.TeamId == 0 && HasHoveredTile)
             {
                 Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
                 if (dest == SelectedUnit.AnchorHex) return;
 
-                if (Occupancy.FindTraversablePath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<Vector2Int> path, out string reason))
+                if (SelectedUnit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                {
+                    if (Occupancy.FindMole3DPath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<(Vector2Int hex, int layer)> molePath, out string moleReason))
+                    {
+                        Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
+                        SelectedUnit.MoveAlongMole3DPath(molePath, ActiveSeed, ActivePreset);
+                        RefreshFogOfWar();
+                        NotifyFeedback($"{SelectedUnit.DisplayName}: {moleReason}");
+                        OnHoveredTileChanged?.Invoke(HoveredTile);
+                    }
+                    else
+                    {
+                        NotifyFeedback(moleReason);
+                    }
+                }
+                else if (Occupancy.FindTraversablePath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<Vector2Int> path, out string reason))
                 {
                     Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
                     SelectedUnit.MoveAlongPath(path, ActiveSeed, ActivePreset);
@@ -547,11 +588,19 @@ namespace FactionCommand.World
                     NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Standing, ActiveSeed, ActivePreset));
                     break;
                 case "BURROW":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Burrowed, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(-1, ActiveSeed, ActivePreset));
                     RefreshFogOfWar();
                     break;
                 case "SURFACE":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Surfaced, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(+1, ActiveSeed, ActivePreset));
+                    RefreshFogOfWar();
+                    break;
+                case "DIG_UP":
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(+1, ActiveSeed, ActivePreset));
+                    RefreshFogOfWar();
+                    break;
+                case "DIG_DOWN":
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(-1, ActiveSeed, ActivePreset));
                     RefreshFogOfWar();
                     break;
                 case "BROADSIDE":
@@ -788,6 +837,9 @@ namespace FactionCommand.World
         private void UpdateHexHover()
         {
             Camera cam = Camera.main;
+            // In Third-Person Over-the-Shoulder View, LMB fires rifle / throws grenade directly via InfantryThirdPersonAimSystem!
+            if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
+
             Mouse mouse = Mouse.current;
             if (cam == null || mouse == null) return;
 

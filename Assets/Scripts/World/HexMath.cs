@@ -36,7 +36,8 @@ namespace FactionCommand.World
         Underground = 0,
         Ground = 1,
         Air = 2,
-        Orbital = 3
+        Orbital = 3,
+        ThirdPerson = 4
     }
 
     public enum OrbitalObstacleType
@@ -160,8 +161,19 @@ namespace FactionCommand.World
 
         public static WorldSeason ActiveSeason { get; set; } = WorldSeason.Spring;
         public static readonly Dictionary<Vector2Int, HexTileMutation> Mutations = new Dictionary<Vector2Int, HexTileMutation>();
+        public static readonly HashSet<(int q, int r, int layer)> CarvedTunnelLayers = new HashSet<(int, int, int)>();
 
-        public static void ClearMutations() => Mutations.Clear();
+        public static void ClearMutations()
+        {
+            Mutations.Clear();
+            CarvedTunnelLayers.Clear();
+        }
+
+        public static void StampTunnelLayer(Vector2Int hex, int layer)
+        {
+            CarvedTunnelLayers.Add((hex.x, hex.y, layer));
+            StampTunnelHex(hex);
+        }
 
         public static void ApplyMutation(Vector2Int hex, HexTileMutation delta)
         {

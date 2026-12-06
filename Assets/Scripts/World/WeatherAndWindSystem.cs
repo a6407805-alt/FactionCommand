@@ -520,10 +520,9 @@ namespace FactionCommand.World
                         case HexCloudType.SmogCloud: cMat = _matSmog;      dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f); break;
                     }
 
-                    // In Ground view, hide solid cloud puffs directly overhead so ground squads stay 100% unobstructed
-                    // while localized rain/snow drops STILL visibly pour onto the exact wet ground hexes!
-                    // In Air & Orbital views, show the full 3D per-tile cloud canopies!
-                    bool showCanopy = _cameraLayer != BattlefieldCameraLayer.Ground;
+            // In Ground & Third-Person views, hide opaque low cloud puffs so ground squads & OTS sightlines stay crystal clear
+            // while localized rain/snow drops STILL visibly pour onto wet tiles!
+            bool showCanopy = (_cameraLayer == BattlefieldCameraLayer.Air || _cameraLayer == BattlefieldCameraLayer.Orbital);
                     vis.MainPuff.enabled = showCanopy;
                     vis.SidePuff.enabled = showCanopy;
                     vis.MainPuff.sharedMaterial = cMat;

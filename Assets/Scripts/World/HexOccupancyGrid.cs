@@ -42,7 +42,7 @@ namespace FactionCommand.World
                 case UnitDomainLayer.Air:          return "AIR (CLOUDS & WIND LAYER)";
                 case UnitDomainLayer.Space:        return "ORBITAL (AVOIDS SATELLITES/ASTEROIDS)";
                 case UnitDomainLayer.Naval:        return "NAVAL (WATER/OCEAN ONLY)";
-                case UnitDomainLayer.Subterranean: return "UNDERGROUND (-1 TILE DEPTH · TUNNELS)";
+                case UnitDomainLayer.Subterranean: return "MOLE TUNNEL (MAX ±1 LAYER / HEX STEP)";
                 default:
                     return profile.unitClass == UnitClass.Tank
                         ? "MAX SLOPE ±1 LV (NO FOREST/LAVA)"
@@ -176,6 +176,83 @@ namespace FactionCommand.World
                 ? $"BLOCKED: NO TRAVERSABLE ROUTE FOR {unit.DisplayName.ToUpperInvariant()} (MAX SLOPE ±{maxClimb} LV) — USE A GRADUAL RAMP!"
                 : $"BLOCKED: NO CLEAR ROUTE TO ({dest.x},{dest.y}) FOR {unit.Profile.domainLayer.ToString().ToUpperInvariant()} UNIT";
             return false;
+        }
+
+        /// <summary>
+        /// 3D Layer-by-Layer A* Pathfinding for Underground Mole rigs:
+        /// Every adjacent hex step can change elevation by AT MOST ±1 layer (stay flat, dig +1 layer up, or -1 layer down),
+        /// allowing the mole to bore horizontally into mountain flanks and climb/descend layer by layer!
+        /// </summary>
+        public bool FindMole3DPath(TacticalUnitController unit, Vector2Int destHex, long seed, WorldBiomePreset preset,
+            out List<(Vector2Int hex, int layer)> path, out string reason)
+        {
+            path = null;
+            if (!CanPlaceUnit(unit, destHex, unit.Facing, seed, preset, out reason))
+                return false;
+
+            Vector2Int startHex = unit.AnchorHex;
+            int startLayer = unit.CurrentElevationLayer;
+            HexTileData destTile = HexMath.SampleTile(seed, preset, destHex.x, destHex.y);
+
+            if (startHex == destHex)
+            {
+                path = new List<(Vector2Int, int)>();
+                return true;
+            }
+
+            int hexDist = HexMath.HexDistance(startHex, destHex);
+            if (hexDist > 16)
+            {
+                reason = $"TOO FAR ({hexDist} HEXES — MAX 16 HEXES PER TUNNEL ORDER)";
+                return false;
+            }
+
+            // Build a smooth hex route first, then advance elevation strictly ±1 layer per hex step toward the destination!
+            if (!FindTraversablePath(unit, destHex, seed, preset, out List<Vector2Int> hexRoute, out reason))
+                return false;
+
+            path = new List<(Vector2Int, int)>(hexRoute.Count);
+            int curLayer = startLayer;
+            // Preferred target layer: 1 layer below destination surface if burrowed (or current layer if boring straight into a mountain!)
+            int desiredEndLayer = unit.Stance == UnitStance.Surfaced
+                ? destTile.Elevation
+                : Mathf.Min(destTile.Elevation - 1, Mathf.Max(-8, startLayer + hexRoute.Count));
+            if (destTile.Elevation - 1 < curLayer)
+                desiredEndLayer = Mathf.Max(-8, destTile.Elevation - 1);
+
+            for (int i = 0; i < hexRoute.Count; i++)
+            {
+                Vector2Int stepHex = hexRoute[i];
+                HexTileData stepTile = HexMath.SampleTile(seed, preset, stepHex.x, stepHex.y);
+                int maxAllowed = stepTile.Elevation; // Cannot tunnel into open air above surface!
+
+                // Compute desired next layer clamped strictly to [curLayer - 1, curLayer + 1] (layer by layer!)
+                int targetForStep = (i == hexRoute.Count - 1) ? desiredEndLayer : desiredEndLayer;
+                int nextLayer = curLayer;
+                if (targetForStep > curLayer) nextLayer = curLayer + 1;
+                else if (targetForStep < curLayer) nextLayer = curLayer - 1;
+
+                // If ground drops abruptly below curLayer (like exiting a cliff face), can only step down 1 layer per hex!
+                if (nextLayer > maxAllowed)
+                {
+                    if (curLayer - 1 > maxAllowed)
+                    {
+                        reason = $"BLOCKED: CLIFF DROP AT ({stepHex.x},{stepHex.y}) EXCEEDS MOLE ±1 LAYER/HEX LIMIT (AT LV {curLayer}, SURFACE LV {maxAllowed}) — DIG DOWN FIRST!";
+                        return false;
+                    }
+                    nextLayer = maxAllowed;
+                }
+                nextLayer = Mathf.Clamp(nextLayer, -8, maxAllowed);
+
+                path.Add((stepHex, nextLayer));
+                curLayer = nextLayer;
+            }
+
+            int finalDepth = Mathf.Max(0, destTile.Elevation - curLayer);
+            reason = finalDepth == 0
+                ? $"TUNNEL PATH ({path.Count} HEXES) -> BREACH SURFACE LV {curLayer}"
+                : $"TUNNEL PATH ({path.Count} HEXES) -> LV {curLayer} ({finalDepth} LAYER(S) DEEP INSIDE LV {destTile.Elevation})";
+            return true;
         }
 
         public bool CanPlaceUnit(TacticalUnitController unit, Vector2Int anchor, int facing, long seed, WorldBiomePreset preset, out string reason)

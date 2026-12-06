@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using FactionCommand.Menu;
 using FactionCommand.Networking;
+using FactionCommand.Units;
 using FactionCommand.World;
 
 namespace FactionCommand.EditorTools
@@ -37,7 +38,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.8";
+            PlayerSettings.bundleVersion = "0.1.9";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;
@@ -73,6 +74,9 @@ namespace FactionCommand.EditorTools
 
             var xrayGo = new GameObject("UndergroundXRaySystem");
             xrayGo.AddComponent<UndergroundXRaySystem>();
+
+            var otsGo = new GameObject("InfantryThirdPersonAimSystem");
+            otsGo.AddComponent<InfantryThirdPersonAimSystem>();
 
             var menuGo = new GameObject("MainMenuController");
             menuGo.AddComponent<MainMenuController>();

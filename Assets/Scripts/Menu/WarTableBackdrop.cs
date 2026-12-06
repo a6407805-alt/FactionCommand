@@ -3,6 +3,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using FactionCommand.Core;
+using FactionCommand.Units;
 using FactionCommand.World;
 
 namespace FactionCommand.Menu
@@ -175,6 +176,26 @@ namespace FactionCommand.Menu
             if (_planet != null) _planet.Rotate(Vector3.up, 1.1f * dt, Space.Self);
             if (_orbitalRing != null) _orbitalRing.Rotate(Vector3.up, 2.8f * dt, Space.Self);
             if (_fleetPivot != null) _fleetPivot.Rotate(Vector3.up, 2.2f * dt, Space.Self);
+
+            if (InteractiveCamera && InfantryThirdPersonAimSystem.Instance != null && InfantryThirdPersonAimSystem.Instance.IsActive)
+            {
+                InfantryThirdPersonAimSystem.Instance.DriveCameraAndAim(_cam, dt);
+                if (_shakeIntensity > 0.005f)
+                {
+                    _cam.transform.position += new Vector3(
+                        Mathf.Sin(Time.unscaledTime * 53f) * _shakeIntensity * 0.14f,
+                        Mathf.Cos(Time.unscaledTime * 61f) * _shakeIntensity * 0.12f,
+                        0f);
+                    _shakeIntensity = Mathf.Max(0f, _shakeIntensity - dt * 1.4f);
+                }
+                return;
+            }
+
+            if (_cam.fieldOfView != 44f)
+            {
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, 44f, 1f - Mathf.Exp(-10f * dt));
+                _cam.nearClipPlane = 0.2f;
+            }
 
             if (!InteractiveCamera)
             {
