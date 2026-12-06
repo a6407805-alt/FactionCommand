@@ -7,8 +7,9 @@ using FactionCommand.Core;
 namespace FactionCommand.Menu
 {
     /// <summary>
-    /// Builds and lights the live 3D tabletop command diorama behind the Main Menu and during Tabletop Staging.
-    /// Applies URP lighting, gradient ambient, skybox tint, and Global Volume (ACES, Bloom, Vignette, Color Adjustments).
+    /// Halo & Universe-at-War inspired 3D orbital command vista + holographic war table.
+    /// Features a textured rotating planet horizon, tilted orbital ring structure, cruising fleet silhouettes,
+    /// starfield, foreground tabletop battlefield, and smooth cinematic camera swoops per menu screen.
     /// </summary>
     public class WarTableBackdrop : MonoBehaviour
     {
@@ -16,28 +17,108 @@ namespace FactionCommand.Menu
 
         private Camera _cam;
         private Transform _tableRoot;
+        private Transform _orbitalRoot;
+        private Transform _planet;
+        private Transform _orbitalRing;
+        private Transform _fleetPivot;
         private Transform[] _objectiveRings;
-        private float _orbitAngle = 28f;
-        private float _pitch = 38f;
-        private float _distance = 20f;
-        private Vector3 _focus = new Vector3(0f, 0.4f, 0f);
+
+        // Current & target camera spherical coordinates (smooth damped swoops between menu pages!)
+        private float _orbitAngle = 18f;
+        private float _pitch = 12f;
+        private float _distance = 22f;
+        private Vector3 _focus = new Vector3(0f, 3.2f, 2f);
+
+        private float _targetOrbitBase = 18f;
+        private float _targetPitch = 12f;
+        private float _targetDistance = 22f;
+        private Vector3 _targetFocus = new Vector3(0f, 3.2f, 2f);
+        private float _idleDriftSpeed = 1.6f;
 
         private void Awake()
         {
             BuildScene();
         }
 
+        public void SetMenuCameraPreset(MenuScreen screen)
+        {
+            InteractiveCamera = (screen == MenuScreen.TabletopStaging);
+            switch (screen)
+            {
+                case MenuScreen.Main:
+                    // Iconic Halo/UaW wide vista: orbital ring & planet looming cleanly behind the central menu
+                    _targetOrbitBase = 14f;
+                    _targetPitch = 11f;
+                    _targetDistance = 22.5f;
+                    _targetFocus = new Vector3(0f, 3.6f, 2.5f);
+                    _idleDriftSpeed = 1.4f;
+                    break;
+                case MenuScreen.Campaign:
+                    // Swoop up toward the planet & orbital theater for mission selection
+                    _targetOrbitBase = -16f;
+                    _targetPitch = 6f;
+                    _targetDistance = 20f;
+                    _targetFocus = new Vector3(-3.2f, 5.4f, 6f);
+                    _idleDriftSpeed = 0.8f;
+                    break;
+                case MenuScreen.Multiplayer:
+                    // Fleet & relay orbital sweep
+                    _targetOrbitBase = 42f;
+                    _targetPitch = 16f;
+                    _targetDistance = 24f;
+                    _targetFocus = new Vector3(2.8f, 4.2f, 3.5f);
+                    _idleDriftSpeed = 1.2f;
+                    break;
+                case MenuScreen.Skirmish:
+                    // Swoop down over the illuminated 3D tactical war-table & opposing squads
+                    _targetOrbitBase = 32f;
+                    _targetPitch = 34f;
+                    _targetDistance = 18.5f;
+                    _targetFocus = new Vector3(0f, 0.9f, 0f);
+                    _idleDriftSpeed = 3.2f;
+                    break;
+                case MenuScreen.Factions:
+                    // Close angled hero view on the miniature squads
+                    _targetOrbitBase = -38f;
+                    _targetPitch = 26f;
+                    _targetDistance = 15.5f;
+                    _targetFocus = new Vector3(-2.5f, 1.1f, -0.5f);
+                    _idleDriftSpeed = 2.4f;
+                    break;
+                case MenuScreen.Settings:
+                    // Calm tactical overview
+                    _targetOrbitBase = -10f;
+                    _targetPitch = 24f;
+                    _targetDistance = 23f;
+                    _targetFocus = new Vector3(0f, 2.2f, 0f);
+                    _idleDriftSpeed = 0.9f;
+                    break;
+                case MenuScreen.TabletopStaging:
+                    _targetPitch = 40f;
+                    _targetDistance = 19f;
+                    _targetFocus = new Vector3(0f, 0.4f, 0f);
+                    break;
+            }
+        }
+
         private void Update()
         {
             if (_cam == null) return;
-
             float dt = Time.unscaledDeltaTime;
+
+            // Animate orbital background elements
+            if (_planet != null) _planet.Rotate(Vector3.up, 1.1f * dt, Space.Self);
+            if (_orbitalRing != null) _orbitalRing.Rotate(Vector3.up, 2.8f * dt, Space.Self);
+            if (_fleetPivot != null) _fleetPivot.Rotate(Vector3.up, 2.2f * dt, Space.Self);
+
             if (!InteractiveCamera)
             {
-                _orbitAngle += 4.2f * dt;
-                _pitch = Mathf.Lerp(_pitch, 34f, dt * 3f);
-                _distance = Mathf.Lerp(_distance, 21f, dt * 3f);
-                _focus = Vector3.Lerp(_focus, new Vector3(-2.0f, 0.6f, 0f), dt * 3f);
+                float smooth = 1f - Mathf.Exp(-3.2f * dt);
+                _targetOrbitBase += _idleDriftSpeed * dt;
+                _orbitAngle = Mathf.LerpAngle(_orbitAngle, _targetOrbitBase, smooth);
+                _pitch = Mathf.Lerp(_pitch, _targetPitch, smooth);
+                _distance = Mathf.Lerp(_distance, _targetDistance, smooth);
+                _focus = Vector3.Lerp(_focus, _targetFocus, smooth);
             }
             else
             {
@@ -51,7 +132,7 @@ namespace FactionCommand.Menu
 
             if (_objectiveRings != null)
             {
-                float pulse = 0.85f + 0.15f * Mathf.Sin(Time.unscaledTime * 2.2f);
+                float pulse = 0.88f + 0.12f * Mathf.Sin(Time.unscaledTime * 2.4f);
                 for (int i = 0; i < _objectiveRings.Length; i++)
                 {
                     if (_objectiveRings[i] != null)
@@ -90,9 +171,7 @@ namespace FactionCommand.Menu
                 }
                 float scroll = mouse.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
-                {
                     _distance = Mathf.Clamp(_distance - scroll * 0.012f * sens, 9f, 36f);
-                }
             }
 
             _focus.x = Mathf.Clamp(_focus.x, -11f, 11f);
@@ -101,7 +180,6 @@ namespace FactionCommand.Menu
 
         private void BuildScene()
         {
-            // Camera
             _cam = Camera.main;
             if (_cam == null)
             {
@@ -111,15 +189,14 @@ namespace FactionCommand.Menu
                 camGo.AddComponent<AudioListener>();
             }
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            _cam.backgroundColor = FactionCommandPalette.VoidInk;
-            _cam.fieldOfView = 42f;
+            _cam.backgroundColor = FactionCommandPalette.CosmicAbyss;
+            _cam.fieldOfView = 44f;
             _cam.nearClipPlane = 0.2f;
-            _cam.farClipPlane = 200f;
+            _cam.farClipPlane = 450f;
 
             UniversalAdditionalCameraData camData = _cam.GetUniversalAdditionalCameraData();
             if (camData != null) camData.renderPostProcessing = true;
 
-            // Environment lighting (gradient + palette fog — no default skybox)
             RenderSettings.skybox = null;
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = FactionCommandPalette.AmbientSky;
@@ -128,11 +205,13 @@ namespace FactionCommand.Menu
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = FactionCommandPalette.FogTint;
-            RenderSettings.fogDensity = 0.014f;
+            RenderSettings.fogDensity = 0.0045f;
 
             SetupLighting();
             SetupPostProcessing();
+            BuildOrbitalVista();
             BuildWarTableGeometry();
+            SetMenuCameraPreset(MenuScreen.Main);
         }
 
         private void SetupLighting()
@@ -147,29 +226,27 @@ namespace FactionCommand.Menu
             existingKey.color = FactionCommandPalette.KeyLightWarm;
             existingKey.intensity = 1.25f;
             existingKey.shadows = LightShadows.Soft;
-            existingKey.transform.rotation = Quaternion.Euler(44f, 32f, 0f);
+            existingKey.transform.rotation = Quaternion.Euler(36f, 38f, 0f);
 
-            // Rim accent light (cool teal fill from opposite angle)
-            var rimGo = new GameObject("Tactical Rim Light");
+            var rimGo = new GameObject("Orbital Halo Rim Light");
             rimGo.transform.SetParent(transform, false);
             Light rim = rimGo.AddComponent<Light>();
             rim.type = LightType.Point;
-            rim.color = FactionCommandPalette.TacticalTeal;
-            rim.intensity = 14f;
-            rim.range = 32f;
+            rim.color = FactionCommandPalette.HaloBlue;
+            rim.intensity = 24f;
+            rim.range = 48f;
             rim.shadows = LightShadows.None;
-            rimGo.transform.position = new Vector3(-9f, 7f, -6f);
+            rimGo.transform.position = new Vector3(-12f, 10f, 14f);
 
-            // Warm table lamp accent
             var warmGo = new GameObject("Command Lamp Fill");
             warmGo.transform.SetParent(transform, false);
             Light warm = warmGo.AddComponent<Light>();
             warm.type = LightType.Point;
             warm.color = FactionCommandPalette.BrassBright;
             warm.intensity = 16f;
-            warm.range = 30f;
+            warm.range = 32f;
             warm.shadows = LightShadows.None;
-            warmGo.transform.position = new Vector3(8f, 8f, 5f);
+            warmGo.transform.position = new Vector3(10f, 8f, -6f);
         }
 
         private void SetupPostProcessing()
@@ -188,20 +265,182 @@ namespace FactionCommand.Menu
             tm.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = profile.Add<Bloom>(true);
-            bloom.intensity.Override(0.32f);
-            bloom.threshold.Override(1.05f);
-            bloom.scatter.Override(0.65f);
+            bloom.intensity.Override(0.45f);
+            bloom.threshold.Override(1.0f);
+            bloom.scatter.Override(0.68f);
 
             Vignette vig = profile.Add<Vignette>(true);
-            vig.intensity.Override(0.24f);
-            vig.smoothness.Override(0.35f);
-            vig.color.Override(FactionCommandPalette.VoidInk);
+            vig.intensity.Override(0.28f);
+            vig.smoothness.Override(0.4f);
+            vig.color.Override(FactionCommandPalette.CosmicAbyss);
 
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
-            ca.saturation.Override(8f);
-            ca.contrast.Override(7f);
+            ca.saturation.Override(10f);
+            ca.contrast.Override(8f);
 
             existing.sharedProfile = profile;
+        }
+
+        private void BuildOrbitalVista()
+        {
+            _orbitalRoot = new GameObject("OrbitalVista").transform;
+            _orbitalRoot.SetParent(transform, false);
+
+            // 1. Procedural planet texture (deep ocean, continents, atmospheric swirls)
+            Texture2D planetTex = BuildPlanetTexture(256, 128);
+            Material matPlanet = FactionCommandPalette.CreateUrpLit("OrbitalPlanetMat", FactionCommandPalette.IvoryLight, 0.05f, 0.25f, FactionCommandPalette.AtmosphereRim * 0.28f);
+            if (matPlanet != null && matPlanet.HasProperty("_BaseMap")) matPlanet.SetTexture("_BaseMap", planetTex);
+
+            GameObject planetGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            planetGo.name = "OrbitalPlanet";
+            planetGo.transform.SetParent(_orbitalRoot, false);
+            planetGo.transform.position = new Vector3(-10f, 16f, 86f);
+            planetGo.transform.localScale = new Vector3(58f, 58f, 58f);
+            planetGo.GetComponent<Renderer>().sharedMaterial = matPlanet;
+            Destroy(planetGo.GetComponent<Collider>());
+            _planet = planetGo.transform;
+
+            // 2. Iconic Halo-inspired tilted orbital ring megastructure
+            var ringPivot = new GameObject("OrbitalRingPivot").transform;
+            ringPivot.SetParent(_orbitalRoot, false);
+            ringPivot.position = new Vector3(24f, 18f, 74f);
+            ringPivot.rotation = Quaternion.Euler(24f, -18f, 34f);
+
+            _orbitalRing = new GameObject("OrbitalRing").transform;
+            _orbitalRing.SetParent(ringPivot, false);
+
+            Material matRingMetal = FactionCommandPalette.CreateUrpLit("RingMetal", FactionCommandPalette.CommandSteel, 0.7f, 0.55f);
+            Material matRingGlow = FactionCommandPalette.CreateUrpLit("RingGlow", FactionCommandPalette.HaloBlue, 0.1f, 0.5f, FactionCommandPalette.HaloBlue * 2.1f);
+            Material matRingBrass = FactionCommandPalette.CreateUrpLit("RingBrass", FactionCommandPalette.BrassGold, 0.7f, 0.5f, FactionCommandPalette.BrassGold * 0.5f);
+
+            const int segments = 48;
+            const float radius = 34f;
+            for (int i = 0; i < segments; i++)
+            {
+                float angle = (i / (float)segments) * Mathf.PI * 2f;
+                Vector3 pos = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                Quaternion rot = Quaternion.LookRotation(new Vector3(-Mathf.Sin(angle), 0f, Mathf.Cos(angle)), Vector3.up);
+
+                GameObject seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                seg.name = $"RingSeg_{i}";
+                seg.transform.SetParent(_orbitalRing, false);
+                seg.transform.localPosition = pos;
+                seg.transform.localRotation = rot;
+                seg.transform.localScale = new Vector3(2.4f, 1.3f, 4.65f);
+                seg.GetComponent<Renderer>().sharedMaterial = (i % 6 == 0) ? matRingBrass : matRingMetal;
+                Destroy(seg.GetComponent<Collider>());
+
+                // Luminous inner band on the ring
+                GameObject band = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                band.name = $"RingGlow_{i}";
+                band.transform.SetParent(seg.transform, false);
+                band.transform.localPosition = new Vector3(-0.52f, 0f, 0f);
+                band.transform.localScale = new Vector3(0.08f, 0.32f, 0.96f);
+                band.GetComponent<Renderer>().sharedMaterial = matRingGlow;
+                Destroy(band.GetComponent<Collider>());
+            }
+
+            // 3. Orbiting command fleet silhouettes
+            _fleetPivot = new GameObject("OrbitalFleet").transform;
+            _fleetPivot.SetParent(_orbitalRoot, false);
+            _fleetPivot.position = new Vector3(-10f, 12f, 62f);
+
+            Material matEngine = FactionCommandPalette.CreateUrpLit("CruiserEngine", FactionCommandPalette.TacticalTeal, 0.1f, 0.4f, FactionCommandPalette.TacticalTeal * 2.6f);
+            Vector3[] shipOffsets =
+            {
+                new Vector3(22f, 2f, -18f),
+                new Vector3(26f, 0.5f, -23f),
+                new Vector3(18f, 3.8f, -21f),
+                new Vector3(-24f, 4f, -16f)
+            };
+            for (int i = 0; i < shipOffsets.Length; i++)
+            {
+                Transform ship = new GameObject($"Cruiser_{i + 1}").transform;
+                ship.SetParent(_fleetPivot, false);
+                ship.localPosition = shipOffsets[i];
+                ship.localRotation = Quaternion.Euler(0f, -65f, 0f);
+
+                GameObject hull = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                hull.transform.SetParent(ship, false);
+                hull.transform.localScale = new Vector3(0.9f, 0.45f, 3.8f);
+                hull.GetComponent<Renderer>().sharedMaterial = matRingMetal;
+                Destroy(hull.GetComponent<Collider>());
+
+                GameObject bridge = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                bridge.transform.SetParent(ship, false);
+                bridge.transform.localPosition = new Vector3(0f, 0.35f, -0.7f);
+                bridge.transform.localScale = new Vector3(0.45f, 0.35f, 1.1f);
+                bridge.GetComponent<Renderer>().sharedMaterial = matRingBrass;
+                Destroy(bridge.GetComponent<Collider>());
+
+                GameObject engine = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                engine.transform.SetParent(ship, false);
+                engine.transform.localPosition = new Vector3(0f, 0f, -2.0f);
+                engine.transform.localScale = new Vector3(0.55f, 0.25f, 0.22f);
+                engine.GetComponent<Renderer>().sharedMaterial = matEngine;
+                Destroy(engine.GetComponent<Collider>());
+            }
+
+            // 4. Crisp starfield dome
+            BuildStarfield();
+        }
+
+        private void BuildStarfield()
+        {
+            var starsRoot = new GameObject("Starfield").transform;
+            starsRoot.SetParent(_orbitalRoot, false);
+
+            Material matStarBlue = FactionCommandPalette.CreateUrpLit("StarBlue", FactionCommandPalette.HaloIce, 0f, 0f, FactionCommandPalette.HaloIce * 2.2f);
+            Material matStarWarm = FactionCommandPalette.CreateUrpLit("StarWarm", FactionCommandPalette.BrassBright, 0f, 0f, FactionCommandPalette.BrassBright * 1.8f);
+
+            var rng = new System.Random(4026);
+            for (int i = 0; i < 110; i++)
+            {
+                float theta = (float)(rng.NextDouble() * Mathf.PI * 2.0);
+                float phi = (float)(rng.NextDouble() * 1.15 - 0.15);
+                float dist = 140f + (float)(rng.NextDouble() * 80.0);
+                Vector3 pos = new Vector3(
+                    Mathf.Cos(theta) * Mathf.Cos(phi) * dist,
+                    Mathf.Sin(phi) * dist + 14f,
+                    Mathf.Sin(theta) * Mathf.Cos(phi) * dist);
+
+                GameObject star = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                star.name = $"Star_{i}";
+                star.transform.SetParent(starsRoot, false);
+                star.transform.position = pos;
+                star.transform.LookAt(Vector3.zero);
+                float s = 0.28f + (float)(rng.NextDouble() * 0.45);
+                star.transform.localScale = new Vector3(s, s, s);
+                star.GetComponent<Renderer>().sharedMaterial = (i % 4 == 0) ? matStarWarm : matStarBlue;
+                Destroy(star.GetComponent<Collider>());
+            }
+        }
+
+        private static Texture2D BuildPlanetTexture(int w, int h)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGB24, true);
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)h;
+                float polar = Mathf.Abs(v - 0.5f) * 2f;
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)w;
+                    float n1 = Mathf.PerlinNoise(u * 6f + 1.3f, v * 4f + 2.7f);
+                    float n2 = Mathf.PerlinNoise(u * 14f + 4.1f, v * 10f + 0.9f);
+                    float land = n1 * 0.65f + n2 * 0.35f;
+                    float clouds = Mathf.PerlinNoise(u * 9f + 7.2f, v * 7f + 5.1f);
+
+                    Color col = Color.Lerp(FactionCommandPalette.PlanetOcean, FactionCommandPalette.PlanetLand, Mathf.SmoothStep(0.46f, 0.58f, land));
+                    if (clouds > 0.56f)
+                        col = Color.Lerp(col, FactionCommandPalette.PlanetCloud, (clouds - 0.56f) * 1.8f);
+                    if (polar > 0.78f)
+                        col = Color.Lerp(col, FactionCommandPalette.HaloIce, (polar - 0.78f) * 3.2f);
+                    tex.SetPixel(x, y, col);
+                }
+            }
+            tex.Apply();
+            return tex;
         }
 
         private void BuildWarTableGeometry()
@@ -209,21 +448,18 @@ namespace FactionCommand.Menu
             _tableRoot = new GameObject("WarTableDiorama").transform;
             _tableRoot.SetParent(transform, false);
 
-            Material matBoard = FactionCommandPalette.CreateUrpLit("BoardSlate", FactionCommandPalette.WarboardSlate, 0.1f, 0.25f);
-            Material matSteel = FactionCommandPalette.CreateUrpLit("TableFrame", FactionCommandPalette.CommandSteel, 0.45f, 0.45f);
+            Material matBoard = FactionCommandPalette.CreateUrpLit("BoardSlate", FactionCommandPalette.WarboardSlate, 0.12f, 0.28f);
+            Material matSteel = FactionCommandPalette.CreateUrpLit("TableFrame", FactionCommandPalette.CommandSteel, 0.5f, 0.45f);
             Material matBrass = FactionCommandPalette.CreateUrpLit("BrassTrim", FactionCommandPalette.BrassGold, 0.78f, 0.62f);
-            Material matStone = FactionCommandPalette.CreateUrpLit("TerrainStone", FactionCommandPalette.TerrainStone, 0.08f, 0.22f);
-            Material matTrim  = FactionCommandPalette.CreateUrpLit("TerrainTrim", FactionCommandPalette.TerrainTrim, 0.25f, 0.35f);
-            Material matGrid  = FactionCommandPalette.CreateUrpLit("HoloGrid", FactionCommandPalette.TealDim, 0.1f, 0.2f, FactionCommandPalette.TacticalTeal * 0.55f);
-            Material matObj   = FactionCommandPalette.CreateUrpLit("ObjectiveRing", FactionCommandPalette.TacticalTeal, 0.1f, 0.4f, FactionCommandPalette.TacticalTeal * 1.8f);
+            Material matStone = FactionCommandPalette.CreateUrpLit("TerrainStone", FactionCommandPalette.TerrainStone, 0.1f, 0.22f);
+            Material matTrim  = FactionCommandPalette.CreateUrpLit("TerrainTrim", FactionCommandPalette.TerrainTrim, 0.28f, 0.35f);
+            Material matGrid  = FactionCommandPalette.CreateUrpLit("HoloGrid", FactionCommandPalette.TealDim, 0.1f, 0.2f, FactionCommandPalette.HaloBlue * 0.45f);
+            Material matObj   = FactionCommandPalette.CreateUrpLit("ObjectiveRing", FactionCommandPalette.TacticalTeal, 0.1f, 0.4f, FactionCommandPalette.TacticalTeal * 1.9f);
             Material matAlpha = FactionCommandPalette.CreateUrpLit("SquadAlpha", FactionCommandPalette.SquadAlpha, 0.35f, 0.45f);
             Material matBeta  = FactionCommandPalette.CreateUrpLit("SquadBeta", FactionCommandPalette.SquadBeta, 0.35f, 0.45f);
             Material matBase  = FactionCommandPalette.CreateUrpLit("MiniBase", FactionCommandPalette.VoidInk, 0.2f, 0.35f);
 
-            // Recessed warboard surface (22 x 15 tabletop footprint)
             CreateBox("WarboardMat", new Vector3(0f, -0.25f, 0f), new Vector3(22f, 0.5f, 15f), matBoard);
-
-            // Outer steel table frame + brass accent rail
             CreateBox("FrameNorth", new Vector3(0f, -0.1f, 7.9f), new Vector3(23.6f, 0.9f, 0.8f), matSteel);
             CreateBox("FrameSouth", new Vector3(0f, -0.1f, -7.9f), new Vector3(23.6f, 0.9f, 0.8f), matSteel);
             CreateBox("FrameEast", new Vector3(11.4f, -0.1f, 0f), new Vector3(0.8f, 0.9f, 15f), matSteel);
@@ -234,20 +470,17 @@ namespace FactionCommand.Menu
             CreateBox("BrassRailEast", new Vector3(11.05f, 0.38f, 0f), new Vector3(0.12f, 0.08f, 15.2f), matBrass);
             CreateBox("BrassRailWest", new Vector3(-11.05f, 0.38f, 0f), new Vector3(0.12f, 0.08f, 15.2f), matBrass);
 
-            // Subtle holographic measurement grid inlays (2-unit spacing)
             for (int x = -10; x <= 10; x += 2)
                 CreateBox($"GridX_{x}", new Vector3(x, 0.01f, 0f), new Vector3(0.03f, 0.01f, 14.8f), matGrid);
             for (int z = -6; z <= 6; z += 2)
                 CreateBox($"GridZ_{z}", new Vector3(0f, 0.01f, z), new Vector3(21.8f, 0.01f, 0.03f), matGrid);
 
-            // Centerpiece ruined bastion & tactical cover pieces
             BuildBastionRuins(new Vector3(0.4f, 0f, 0.3f), matStone, matTrim, matBrass);
             BuildCoverCluster(new Vector3(-5.2f, 0f, -2.6f), 15f, matStone, matTrim);
             BuildCoverCluster(new Vector3(5.6f, 0f, 2.8f), -160f, matStone, matTrim);
             BuildCoverCluster(new Vector3(-4.8f, 0f, 3.6f), -35f, matStone, matTrim);
             BuildCoverCluster(new Vector3(5.2f, 0f, -3.4f), 140f, matStone, matTrim);
 
-            // 3 Objective markers
             Vector3[] objPos = { new Vector3(-6.2f, 0.03f, 0.6f), new Vector3(0.4f, 0.03f, -4.4f), new Vector3(6.6f, 0.03f, -0.4f) };
             _objectiveRings = new Transform[objPos.Length];
             for (int i = 0; i < objPos.Length; i++)
@@ -262,7 +495,6 @@ namespace FactionCommand.Menu
                 _objectiveRings[i] = ring.transform;
             }
 
-            // Stylized tabletop miniature squads (Vanguard Alpha vs Obsidian Beta)
             SpawnSquad("VanguardSquad", new Vector3(-6.8f, 0f, -1.6f), 25f, matAlpha, matBrass, matBase, includeWalker: true);
             SpawnSquad("ObsidianSquad", new Vector3(6.8f, 0f, 1.6f), -155f, matBeta, matObj, matBase, includeWalker: true);
         }
@@ -315,7 +547,6 @@ namespace FactionCommand.Menu
                 unit.SetParent(squad, false);
                 unit.localPosition = offsets[i];
 
-                // Round 32mm-style tabletop base
                 CreateCylinder("Base", new Vector3(0f, 0.05f, 0f), new Vector3(0.62f, 0.05f, 0.62f), baseMat, unit);
                 CreateBox("Torso", new Vector3(0f, 0.56f, 0f), new Vector3(0.28f, 0.44f, 0.2f), bodyMat, unit);
                 CreateBox("Pauldrons", new Vector3(0f, 0.72f, 0f), new Vector3(0.46f, 0.18f, 0.24f), accentMat, unit);

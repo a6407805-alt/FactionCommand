@@ -17,17 +17,18 @@ namespace FactionCommand.Menu
     {
         Main,
         Campaign,
-        Skirmish,
         Multiplayer,
+        Skirmish,
         Factions,
         Settings,
         TabletopStaging
     }
 
     /// <summary>
-    /// Controls the entire FactionCommand front-end shell:
-    /// Main Menu, Campaign, Skirmish, Hamachi/Radmin VPN Multiplayer, Custom Factions browser,
-    /// Settings (also reachable anytime via Esc), and the live 5-Phase Tabletop Staging preview.
+    /// Halo & Universe-at-War inspired central Main Menu and animated sub-pages:
+    ///   Central Stack: CAMPAIGN -> MULTIPLAYER -> SKIRMISH -> SETTINGS
+    /// Clicking any word triggers a smooth slide/fade page transition + 3D orbital camera swoop into the matching
+    /// Mission, Faction/Skirmish, Hamachi/Radmin VPN Multiplayer, or Settings page.
     /// </summary>
     public class MainMenuController : MonoBehaviour
     {
@@ -36,40 +37,51 @@ namespace FactionCommand.Menu
 
         private WarTableBackdrop _backdrop;
         private VpnNetworkSession _vpn;
+        private MenuAudioSynth _audio;
         private UnityEngine.Canvas _canvas;
 
-        private readonly Dictionary<MenuScreen, GameObject> _screens = new Dictionary<MenuScreen, GameObject>();
+        private readonly Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator> _pages = new Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator>();
         private GameObject _pauseOverlay;
-        private GameObject _settingsPanel;
         private MenuScreen _settingsReturnScreen = MenuScreen.Main;
-        private UnityEngine.UI.Image _fadeScrim;
-        private float _fadeAlpha;
 
-        // Campaign state
-        private static readonly string[] CampaignSectors =
+        // Campaign mission definitions
+        private sealed class MissionInfo
         {
-            "SECTOR 01 — IRON BRIDGEHEAD (RECON)",
-            "SECTOR 02 — ASHEN REFINERY (HOLD OBJECTIVES)",
-            "SECTOR 03 — SHATTERED BASTION (SIEGE BREAK)",
-            "SECTOR 04 — ORBITAL RELAY (VIP EXTRACTION)",
-            "SECTOR 05 — CITADEL CORE (GRAND ASSAULT)"
+            public string Code;
+            public string Title;
+            public string Briefing;
+            public string Objective;
+            public int Points;
+        }
+
+        private static readonly MissionInfo[] CampaignMissions =
+        {
+            new MissionInfo { Code = "OP-01", Title = "IRON BRIDGEHEAD", Briefing = "Establish a forward landing zone across the shattered orbital viaduct before enemy armor locks down the crossings.", Objective = "Capture and hold 2 of 3 Bridgehead Beacons by Battle Round 4.", Points = 500 },
+            new MissionInfo { Code = "OP-02", Title = "ASHEN REFINERY", Briefing = "Secure the promethium silos under heavy crossfire. Industrial gantries offer elevated firing lanes and hard cover.", Objective = "Control the Central Refinery Core and eliminate opposing Vanguard units.", Points = 1000 },
+            new MissionInfo { Code = "OP-03", Title = "SHATTERED BASTION", Briefing = "Breach the outer fortress ring using combined-arms firepower and close-quarters assault squads.", Objective = "Break the Bastion garrison and hold the Inner Sanctum.", Points = 1000 },
+            new MissionInfo { Code = "OP-04", Title = "ORBITAL RELAY", Briefing = "Defend the uplink spire while your custom faction transmits fleet targeting coordinates to orbit.", Objective = "Keep the Relay Spire contested or controlled for 3 consecutive turns.", Points = 1500 },
+            new MissionInfo { Code = "OP-05", Title = "CITADEL CORE", Briefing = "Full-scale tabletop showdown at the planetary command hub. Bring your heaviest walkers and elite detachments.", Objective = "Destroy the enemy Warlord and score the highest Objective Control.", Points = 2000 }
         };
+
         private static readonly string[] Difficulties = { "RECRUIT", "VETERAN", "COMMANDER", "BRUTAL" };
         private static readonly string[] BattleMaps = { "Shattered Bastion", "Foundry Crossing", "Obsidian Quarry", "Relay Outpost" };
         private static readonly int[] PointLimits = { 500, 1000, 1500, 2000 };
         private static readonly string[] RulesModes = { "5-PHASE TABLETOP STANDARD", "STREAMLINED TACTICAL" };
 
-        private int _campaignSectorIndex;
+        private int _campaignMissionIndex;
         private int _campaignDiffIndex = 1;
         private int _campaignFactionIndex;
+        private TextMeshProUGUI _campaignBriefingText;
+        private TextMeshProUGUI _campaignFactionRuleText;
 
         private int _skirmishPlayerFactionIndex;
         private int _skirmishAiFactionIndex = 1;
         private int _skirmishPointsIndex = 1;
         private int _skirmishMapIndex;
         private int _skirmishRulesIndex;
+        private TextMeshProUGUI _skirmishPreviewText;
 
-        // Multiplayer UI dynamic refs
+        // Multiplayer UI refs
         private int _mpFactionIndex;
         private int _mpPointsIndex = 1;
         private int _mpMaxPlayers = 2;
@@ -84,10 +96,10 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _mpReadyButton;
         private UnityEngine.UI.Button _mpDisconnectButton;
 
-        // Factions browser refs
+        // Factions browser ref
         private TextMeshProUGUI _factionsListText;
 
-        // Settings dynamic refs
+        // Settings refs
         private TextMeshProUGUI _setDisplayVal;
         private TextMeshProUGUI _setResVal;
         private TextMeshProUGUI _setQualityVal;
@@ -121,6 +133,11 @@ namespace FactionCommand.Menu
             if (_vpn == null)
                 _vpn = new GameObject("VpnNetworkSession").AddComponent<VpnNetworkSession>();
 
+            _audio = FindFirstObjectByType<MenuAudioSynth>();
+            if (_audio == null)
+                _audio = new GameObject("MenuAudioSynth").AddComponent<MenuAudioSynth>();
+            MenuUiKit.Audio = _audio;
+
             _vpn.OnLobbyUpdated += RefreshMultiplayerUi;
             _vpn.OnMatchLaunched += HandleMultiplayerMatchLaunched;
 
@@ -139,18 +156,9 @@ namespace FactionCommand.Menu
 
         private void Update()
         {
-            if (_fadeScrim != null && _fadeAlpha > 0f)
-            {
-                _fadeAlpha = Mathf.Max(0f, _fadeAlpha - Time.unscaledDeltaTime * 3.4f);
-                _fadeScrim.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, _fadeAlpha);
-                _fadeScrim.gameObject.SetActive(_fadeAlpha > 0.005f);
-            }
-
             Keyboard kb = Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
-            {
                 HandleEscapeKey();
-            }
         }
 
         private void HandleEscapeKey()
@@ -169,6 +177,7 @@ namespace FactionCommand.Menu
 
             if (ActiveScreen != MenuScreen.Main)
             {
+                _audio?.PlayBack();
                 ShowScreen(MenuScreen.Main);
             }
         }
@@ -177,136 +186,208 @@ namespace FactionCommand.Menu
         {
             _canvas = MenuUiKit.CreateRootCanvas("FactionCommandUI");
 
-            _screens[MenuScreen.Main] = BuildMainMenuScreen(_canvas.transform);
-            _screens[MenuScreen.Campaign] = BuildCampaignScreen(_canvas.transform);
-            _screens[MenuScreen.Skirmish] = BuildSkirmishScreen(_canvas.transform);
-            _screens[MenuScreen.Multiplayer] = BuildMultiplayerScreen(_canvas.transform);
-            _screens[MenuScreen.Factions] = BuildFactionsScreen(_canvas.transform);
-            _screens[MenuScreen.TabletopStaging] = BuildTabletopStagingHud(_canvas.transform);
-
-            _settingsPanel = BuildSettingsScreen(_canvas.transform);
-            _screens[MenuScreen.Settings] = _settingsPanel;
+            _pages[MenuScreen.Main] = BuildCentralMainMenu(_canvas.transform);
+            _pages[MenuScreen.Campaign] = BuildCampaignScreen(_canvas.transform);
+            _pages[MenuScreen.Multiplayer] = BuildMultiplayerScreen(_canvas.transform);
+            _pages[MenuScreen.Skirmish] = BuildSkirmishScreen(_canvas.transform);
+            _pages[MenuScreen.Factions] = BuildFactionsScreen(_canvas.transform);
+            _pages[MenuScreen.Settings] = BuildSettingsScreen(_canvas.transform);
+            _pages[MenuScreen.TabletopStaging] = BuildTabletopStagingHud(_canvas.transform);
 
             _pauseOverlay = BuildPauseOverlay(_canvas.transform);
             _pauseOverlay.SetActive(false);
-
-            // Transition fade scrim (0.3s unscaled crossfade)
-            _fadeScrim = MenuUiKit.CreatePanel("TransitionFade", _canvas.transform, FactionCommandPalette.VoidInk);
-            MenuUiKit.StretchFill(_fadeScrim.rectTransform);
-            _fadeScrim.gameObject.SetActive(false);
         }
 
-        // ==================================================================== MAIN MENU
-        private GameObject BuildMainMenuScreen(Transform parent)
+        // ==================================================================== CENTRAL HALO / UAW MAIN MENU
+        private MenuUiKit.MenuPageAnimator BuildCentralMainMenu(Transform parent)
         {
-            RectTransform root = MenuUiKit.CreateRect("MainMenuScreen", parent);
+            RectTransform root = MenuUiKit.CreateRect("CentralMainMenu", parent);
             MenuUiKit.StretchFill(root);
 
-            // Left command rail scrim
-            UnityEngine.UI.Image rail = MenuUiKit.CreatePanel("CommandRail", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
-            rail.rectTransform.anchorMin = new Vector2(0f, 0f);
-            rail.rectTransform.anchorMax = new Vector2(0f, 1f);
-            rail.rectTransform.pivot = new Vector2(0f, 0.5f);
-            rail.rectTransform.sizeDelta = new Vector2(540f, 0f);
+            // Soft centered atmospheric vignette behind menu words (lets the orbital planet & ring shine!)
+            UnityEngine.UI.Image centerScrim = MenuUiKit.CreatePanel("CenterColumnScrim", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.56f), FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.25f), 1f);
+            centerScrim.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            centerScrim.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            centerScrim.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            centerScrim.rectTransform.anchoredPosition = new Vector2(0f, 12f);
+            centerScrim.rectTransform.sizeDelta = new Vector2(680f, 640f);
 
-            RectTransform content = MenuUiKit.CreateRect("Content", rail.transform);
-            MenuUiKit.StretchFill(content, 48f, 44f, 44f, 54f);
-            UnityEngine.UI.VerticalLayoutGroup vlg = content.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            vlg.spacing = 14f;
+            RectTransform stack = MenuUiKit.CreateRect("CentralStack", centerScrim.transform);
+            MenuUiKit.StretchFill(stack, 48f, 36f, 48f, 38f);
+            UnityEngine.UI.VerticalLayoutGroup vlg = stack.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            vlg.spacing = 10f;
+            vlg.childAlignment = TextAnchor.UpperCenter;
             vlg.childControlWidth = true;
             vlg.childControlHeight = true;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI tag = MenuUiKit.CreateText("Tag", content, "TURN-BASED TABLETOP WARGAME  ·  UNITY 6", 13f, FactionCommandPalette.TacticalTeal, FontStyles.Bold);
-            tag.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
+            // Title Emblem Header
+            TextMeshProUGUI kicker = MenuUiKit.CreateText("Kicker", stack, "ORBITAL TABLETOP WARGAME ENGINE", 13f, FactionCommandPalette.HaloBlue, FontStyles.Bold, TextAlignmentOptions.Center);
+            kicker.characterSpacing = 9f;
+            kicker.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
 
-            TextMeshProUGUI title1 = MenuUiKit.CreateText("TitleTop", content, "FACTION", 64f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
-            title1.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 62f;
+            TextMeshProUGUI titleMain = MenuUiKit.CreateText("GameTitle", stack, "FACTION COMMAND", 46f, FactionCommandPalette.IvoryLight, FontStyles.Bold, TextAlignmentOptions.Center);
+            titleMain.characterSpacing = 10f;
+            titleMain.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 62f;
 
-            TextMeshProUGUI title2 = MenuUiKit.CreateText("TitleSub", content, "COMMAND", 48f, FactionCommandPalette.BrassGold, FontStyles.Bold);
-            title2.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 52f;
+            // Horizon accent bar
+            UnityEngine.UI.Image horizon = MenuUiKit.CreatePanel("HorizonLine", stack, FactionCommandPalette.BrassGold);
+            horizon.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 2f;
 
-            UnityEngine.UI.Image divider = MenuUiKit.CreatePanel("Divider", content, FactionCommandPalette.BrassGold);
-            divider.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 3f;
+            // Spacer
+            RectTransform gap = MenuUiKit.CreateRect("HeaderGap", stack);
+            gap.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 16f;
 
-            TextMeshProUGUI motto = MenuUiKit.CreateText("Motto", content, "Import custom .glb factions. Command 5-phase tabletop battles solo or over Hamachi & Radmin VPN.", 15f, FactionCommandPalette.MutedAsh);
-            motto.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 56f;
+            // EXACT REQUESTED ORDER: CAMPAIGN -> MULTIPLAYER -> SKIRMISH -> SETTINGS
+            MenuUiKit.CreateHaloMenuWord("WordCampaign", stack, "CAMPAIGN", "OPERATIONS · SELECT MISSION & FACTION", () =>
+            {
+                RefreshCampaignPreview();
+                ShowScreen(MenuScreen.Campaign);
+            });
 
-            MenuUiKit.CreateButton("BtnCampaign", content, "CAMPAIGN", () => ShowScreen(MenuScreen.Campaign), primary: true, height: 60f, fontSize: 22f);
-            MenuUiKit.CreateButton("BtnSkirmish", content, "SKIRMISH", () => ShowScreen(MenuScreen.Skirmish), primary: false, height: 56f, fontSize: 20f);
-            MenuUiKit.CreateButton("BtnMultiplayer", content, "MULTIPLAYER  (HAMACHI / RADMIN VPN)", () =>
+            MenuUiKit.CreateHaloMenuWord("WordMultiplayer", stack, "MULTIPLAYER", "HAMACHI · RADMIN VPN · DIRECT IP", () =>
             {
                 _vpn.RefreshAdapters();
                 RefreshMultiplayerUi();
                 ShowScreen(MenuScreen.Multiplayer);
-            }, primary: false, height: 56f, fontSize: 18f);
-            MenuUiKit.CreateButton("BtnFactions", content, "CUSTOM FACTIONS", () =>
+            });
+
+            MenuUiKit.CreateHaloMenuWord("WordSkirmish", stack, "SKIRMISH", "CUSTOM FACTION BATTLES · ARMY POINTS", () =>
+            {
+                RefreshSkirmishPreview();
+                ShowScreen(MenuScreen.Skirmish);
+            });
+
+            MenuUiKit.CreateHaloMenuWord("WordSettings", stack, "SETTINGS", "DISPLAY · GRAPHICS · AUDIO · VPN PORT", () =>
+            {
+                OpenSettings(MenuScreen.Main);
+            });
+
+            // Minimal Halo-style bottom telemetry bar (Factions count, VPN IP, Quit)
+            UnityEngine.UI.Image bottomStrip = MenuUiKit.CreatePanel("BottomStrip", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.72f), FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.28f), 1f);
+            bottomStrip.rectTransform.anchorMin = new Vector2(0f, 0f);
+            bottomStrip.rectTransform.anchorMax = new Vector2(1f, 0f);
+            bottomStrip.rectTransform.pivot = new Vector2(0.5f, 0f);
+            bottomStrip.rectTransform.sizeDelta = new Vector2(0f, 54f);
+
+            UnityEngine.UI.HorizontalLayoutGroup bhlg = bottomStrip.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            bhlg.padding = new RectOffset(36, 36, 8, 8);
+            bhlg.spacing = 18f;
+            bhlg.childAlignment = TextAnchor.MiddleLeft;
+            bhlg.childControlWidth = true;
+            bhlg.childControlHeight = true;
+            bhlg.childForceExpandWidth = false;
+
+            TextMeshProUGUI telemetry = MenuUiKit.CreateText("Telemetry", bottomStrip.transform,
+                $"v{Application.version}   ·   FACTIONS LOADED: {FactionLoader.GetAll().Count}   ·   PRIMARY IP: {_vpn.PrimaryHostAddress()}",
+                13f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            telemetry.characterSpacing = 2f;
+            telemetry.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            UnityEngine.UI.Button facBtn = MenuUiKit.CreateButton("FooterFactions", bottomStrip.transform, "CUSTOM FACTIONS", () =>
             {
                 RefreshFactionsText();
                 ShowScreen(MenuScreen.Factions);
-            }, primary: false, height: 52f, fontSize: 18f);
-            MenuUiKit.CreateButton("BtnSettings", content, "SETTINGS", () => OpenSettings(MenuScreen.Main), primary: false, height: 52f, fontSize: 18f);
-            MenuUiKit.CreateButton("BtnQuit", content, "QUIT", QuitGame, primary: false, height: 48f, fontSize: 17f);
+            }, primary: false, height: 36f, fontSize: 13f);
+            facBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 210f;
 
-            // Version + VPN pill bottom-right
-            UnityEngine.UI.Image footer = MenuUiKit.CreatePanel("FooterPill", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
-            footer.rectTransform.anchorMin = new Vector2(1f, 0f);
-            footer.rectTransform.anchorMax = new Vector2(1f, 0f);
-            footer.rectTransform.pivot = new Vector2(1f, 0f);
-            footer.rectTransform.anchoredPosition = new Vector2(-28f, 24f);
-            footer.rectTransform.sizeDelta = new Vector2(420f, 44f);
-            TextMeshProUGUI footTxt = MenuUiKit.CreateText("FooterText", footer.transform,
-                $"v{Application.version}  ·  PRIMARY IP: {_vpn.PrimaryHostAddress()}", 13f, FactionCommandPalette.TacticalTeal, FontStyles.Bold, TextAlignmentOptions.Center);
-            MenuUiKit.StretchFill(footTxt.rectTransform, 10f, 4f, 10f, 4f);
+            UnityEngine.UI.Button quitBtn = MenuUiKit.CreateButton("FooterQuit", bottomStrip.transform, "QUIT TO DESKTOP", QuitGame, primary: false, height: 36f, fontSize: 13f, isBack: true);
+            quitBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 195f;
 
-            return root.gameObject;
+            return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
-        // ==================================================================== CAMPAIGN
-        private GameObject BuildCampaignScreen(Transform parent)
+        // ==================================================================== CAMPAIGN (MISSIONS + FACTION)
+        private MenuUiKit.MenuPageAnimator BuildCampaignScreen(Transform parent)
         {
-            RectTransform card = CreateSubMenuCard("CampaignScreen", parent, "SECTOR CAMPAIGN", "Lead your custom or core faction across five escalating war-table operations.");
+            RectTransform card = CreateSubMenuCard("CampaignScreen", parent, "CAMPAIGN OPERATIONS",
+                "Select a theater mission, choose your faction, and deploy to the orbital war table.", 980f, 760f);
 
-            var factions = FactionLoader.GetAll();
-            MenuUiKit.CreateSettingCycler(card, "OPERATION SECTOR",
-                () => CampaignSectors[_campaignSectorIndex],
-                d => _campaignSectorIndex = Wrap(_campaignSectorIndex + d, CampaignSectors.Length));
+            MenuUiKit.CreateSettingCycler(card, "SELECT MISSION",
+                () => $"{CampaignMissions[_campaignMissionIndex].Code} — {CampaignMissions[_campaignMissionIndex].Title}",
+                d =>
+                {
+                    _campaignMissionIndex = Wrap(_campaignMissionIndex + d, CampaignMissions.Length);
+                    RefreshCampaignPreview();
+                });
+
+            MenuUiKit.CreateSettingCycler(card, "COMMAND FACTION",
+                () => GetFactionName(_campaignFactionIndex),
+                d =>
+                {
+                    _campaignFactionIndex = Wrap(_campaignFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count));
+                    RefreshCampaignPreview();
+                });
 
             MenuUiKit.CreateSettingCycler(card, "DIFFICULTY",
                 () => Difficulties[_campaignDiffIndex],
                 d => _campaignDiffIndex = Wrap(_campaignDiffIndex + d, Difficulties.Length));
 
-            MenuUiKit.CreateSettingCycler(card, "PLAYER FACTION",
-                () => GetFactionName(_campaignFactionIndex),
-                d => _campaignFactionIndex = Wrap(_campaignFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count)));
+            // Mission Briefing Dossier Box
+            UnityEngine.UI.Image dossier = MenuUiKit.CreatePanel("MissionDossier", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.74f), FactionCommandPalette.UiBorderTeal, 1f);
+            dossier.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 190f;
+            _campaignBriefingText = MenuUiKit.CreateText("BriefingText", dossier.transform, "", 16f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_campaignBriefingText.rectTransform, 20f, 16f, 20f, 16f);
 
-            TextMeshProUGUI briefing = MenuUiKit.CreateText("Briefing", card,
-                "Campaign rules: Persistent roster across sectors, Command Point carry-over bonuses, and full 5-phase turn structure (Command -> Movement -> Shooting -> Charge -> Fight).",
-                15f, FactionCommandPalette.MutedAsh);
-            briefing.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 64f;
+            // Faction Army Rule Box
+            UnityEngine.UI.Image facBox = MenuUiKit.CreatePanel("FactionRuleBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.72f), FactionCommandPalette.UiBorderBrass, 1f);
+            facBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 100f;
+            _campaignFactionRuleText = MenuUiKit.CreateText("FactionRuleText", facBox.transform, "", 15f, FactionCommandPalette.HaloIce, FontStyles.Normal, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_campaignFactionRuleText.rectTransform, 20f, 14f, 20f, 14f);
 
-            CreateActionRow(card, "DEPLOY CAMPAIGN", () =>
+            CreateActionRow(card, "DEPLOY MISSION", () =>
             {
-                EnterTabletopStaging("CAMPAIGN: " + CampaignSectors[_campaignSectorIndex],
-                    $"{GetFactionName(_campaignFactionIndex)}  vs  AI ({Difficulties[_campaignDiffIndex]})  ·  1000 PTS");
+                MissionInfo m = CampaignMissions[_campaignMissionIndex];
+                EnterTabletopStaging($"CAMPAIGN {m.Code} — {m.Title}",
+                    $"{GetFactionName(_campaignFactionIndex)}  vs  AI ({Difficulties[_campaignDiffIndex]})  ·  {m.Points} PTS");
             }, () => ShowScreen(MenuScreen.Main));
 
-            return card.parent.gameObject;
+            RefreshCampaignPreview();
+            return card.parent.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
-        // ==================================================================== SKIRMISH
-        private GameObject BuildSkirmishScreen(Transform parent)
+        private void RefreshCampaignPreview()
         {
-            RectTransform card = CreateSubMenuCard("SkirmishScreen", parent, "SKIRMISH MATCH", "Configure a standalone tabletop battle between any loaded factions.");
+            MissionInfo m = CampaignMissions[_campaignMissionIndex];
+            if (_campaignBriefingText != null)
+            {
+                _campaignBriefingText.text =
+                    $"OPERATION: {m.Code} — {m.Title}   ({m.Points} PTS)\n\n" +
+                    $"{m.Briefing}\n\n" +
+                    $"PRIMARY OBJECTIVE: {m.Objective}";
+            }
+            if (_campaignFactionRuleText != null)
+            {
+                FactionDefinition fac = GetFaction(_campaignFactionIndex);
+                int units = fac.units != null ? fac.units.Count : 0;
+                _campaignFactionRuleText.text =
+                    $"FACTION: {fac.name.ToUpperInvariant()}  ({units} unit datasheet(s))\n" +
+                    $"ARMY RULE — {fac.armyRuleName}: {fac.armyRuleDescription}";
+            }
+        }
+
+        // ==================================================================== SKIRMISH (FACTION SELECT + BATTLE SETUP)
+        private MenuUiKit.MenuPageAnimator BuildSkirmishScreen(Transform parent)
+        {
+            RectTransform card = CreateSubMenuCard("SkirmishScreen", parent, "SKIRMISH BATTLE",
+                "Pit any core or imported custom faction against AI on a configurable 5-phase tabletop battlefield.", 980f, 780f);
 
             MenuUiKit.CreateSettingCycler(card, "YOUR FACTION",
                 () => GetFactionName(_skirmishPlayerFactionIndex),
-                d => _skirmishPlayerFactionIndex = Wrap(_skirmishPlayerFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count)));
+                d =>
+                {
+                    _skirmishPlayerFactionIndex = Wrap(_skirmishPlayerFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count));
+                    RefreshSkirmishPreview();
+                });
 
             MenuUiKit.CreateSettingCycler(card, "OPPONENT FACTION (AI)",
                 () => GetFactionName(_skirmishAiFactionIndex),
-                d => _skirmishAiFactionIndex = Wrap(_skirmishAiFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count)));
+                d =>
+                {
+                    _skirmishAiFactionIndex = Wrap(_skirmishAiFactionIndex + d, Math.Max(1, FactionLoader.GetAll().Count));
+                    RefreshSkirmishPreview();
+                });
 
             MenuUiKit.CreateSettingCycler(card, "ARMY POINTS LIMIT",
                 () => PointLimits[_skirmishPointsIndex] + " PTS",
@@ -320,46 +401,53 @@ namespace FactionCommand.Menu
                 () => RulesModes[_skirmishRulesIndex],
                 d => _skirmishRulesIndex = Wrap(_skirmishRulesIndex + d, RulesModes.Length));
 
-            CreateActionRow(card, "START SKIRMISH", () =>
+            UnityEngine.UI.Image previewBox = MenuUiKit.CreatePanel("SkirmishFactionPreview", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.74f), FactionCommandPalette.UiBorderTeal, 1f);
+            previewBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 160f;
+            _skirmishPreviewText = MenuUiKit.CreateText("SkirmishPreviewText", previewBox.transform, "", 15f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_skirmishPreviewText.rectTransform, 18f, 14f, 18f, 14f);
+
+            RectTransform row = CreateRow(card, 54f, 12f);
+            UnityEngine.UI.Button go = MenuUiKit.CreateButton("StartSkirmishBtn", row, "START SKIRMISH", () =>
             {
                 EnterTabletopStaging($"SKIRMISH — {BattleMaps[_skirmishMapIndex].ToUpperInvariant()}",
                     $"{GetFactionName(_skirmishPlayerFactionIndex)}  vs  {GetFactionName(_skirmishAiFactionIndex)}  ·  {PointLimits[_skirmishPointsIndex]} PTS");
-            }, () => ShowScreen(MenuScreen.Main));
+            }, primary: true, height: 50f, fontSize: 18f);
+            go.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
-            return card.parent.gameObject;
+            UnityEngine.UI.Button packsBtn = MenuUiKit.CreateButton("SkirmishFactionsBtn", row, "MANAGE FACTIONS", () =>
+            {
+                RefreshFactionsText();
+                ShowScreen(MenuScreen.Factions);
+            }, primary: false, height: 50f, fontSize: 15f);
+            packsBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 220f;
+
+            UnityEngine.UI.Button back = MenuUiKit.CreateButton("BackSkirmishBtn", row, "BACK", () => ShowScreen(MenuScreen.Main), primary: false, height: 50f, fontSize: 16f, isBack: true);
+            back.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
+
+            RefreshSkirmishPreview();
+            return card.parent.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
+        }
+
+        private void RefreshSkirmishPreview()
+        {
+            if (_skirmishPreviewText == null) return;
+            FactionDefinition p = GetFaction(_skirmishPlayerFactionIndex);
+            FactionDefinition a = GetFaction(_skirmishAiFactionIndex);
+            _skirmishPreviewText.text =
+                $"PLAYER ARMY — {p.name.ToUpperInvariant()} ({(p.units != null ? p.units.Count : 0)} datasheets)\n" +
+                $"   Rule: {p.armyRuleName} — {p.armyRuleDescription}\n\n" +
+                $"OPPONENT ARMY — {a.name.ToUpperInvariant()} ({(a.units != null ? a.units.Count : 0)} datasheets)\n" +
+                $"   Rule: {a.armyRuleName} — {a.armyRuleDescription}";
         }
 
         // ==================================================================== MULTIPLAYER (HAMACHI / RADMIN VPN)
-        private GameObject BuildMultiplayerScreen(Transform parent)
+        private MenuUiKit.MenuPageAnimator BuildMultiplayerScreen(Transform parent)
         {
-            RectTransform root = MenuUiKit.CreateRect("MultiplayerScreen", parent);
-            MenuUiKit.StretchFill(root);
+            RectTransform card = CreateSubMenuCard("MultiplayerScreen", parent, "MULTIPLAYER — HAMACHI / RADMIN VPN",
+                "Direct TCP/IP hosting with zero cloud servers. Connect over Radmin VPN (26.x.x.x), Hamachi (25.x.x.x), or LAN.", 1220f, 820f);
 
-            UnityEngine.UI.Image panel = MenuUiKit.CreatePanel("MpCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 2f);
-            panel.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
-            panel.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
-            panel.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-            panel.rectTransform.sizeDelta = new Vector2(1240f, 820f);
-
-            RectTransform inner = MenuUiKit.CreateRect("Inner", panel.transform);
-            MenuUiKit.StretchFill(inner, 36f, 28f, 36f, 28f);
-            UnityEngine.UI.VerticalLayoutGroup vlg = inner.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            vlg.spacing = 12f;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
-            vlg.childForceExpandHeight = false;
-
-            TextMeshProUGUI hdr = MenuUiKit.CreateText("Header", inner, "MULTIPLAYER — HAMACHI / RADMIN VPN / LAN", 30f, FactionCommandPalette.BrassGold, FontStyles.Bold);
-            hdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 40f;
-
-            TextMeshProUGUI sub = MenuUiKit.CreateText("Sub", inner,
-                "Direct TCP/IP hosting with zero cloud servers. Both players join the same Radmin VPN (26.x.x.x) or Hamachi (25.x.x.x) network, host starts the lobby, and friends connect via IP.",
-                14f, FactionCommandPalette.MutedAsh);
-            sub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 36f;
-
-            // Detected VPN bar
-            UnityEngine.UI.Image vpnBox = MenuUiKit.CreatePanel("VpnBox", inner, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.9f), FactionCommandPalette.UiBorderTeal, 1f);
-            vpnBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 56f;
+            UnityEngine.UI.Image vpnBox = MenuUiKit.CreatePanel("VpnBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.9f), FactionCommandPalette.UiBorderTeal, 1f);
+            vpnBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 54f;
             UnityEngine.UI.HorizontalLayoutGroup vpnHlg = vpnBox.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
             vpnHlg.padding = new RectOffset(16, 12, 8, 8);
             vpnHlg.spacing = 12f;
@@ -374,25 +462,24 @@ namespace FactionCommand.Menu
             {
                 GUIUtility.systemCopyBuffer = _vpn.PrimaryHostAddress();
                 if (_mpStatusText != null) _mpStatusText.text = $"COPIED {_vpn.PrimaryHostAddress()} TO CLIPBOARD";
-            }, primary: false, height: 38f, fontSize: 14f);
+            }, primary: false, height: 36f, fontSize: 13f);
             copyBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 175f;
 
             UnityEngine.UI.Button rescanBtn = MenuUiKit.CreateButton("RescanBtn", vpnBox.transform, "RESCAN", () =>
             {
                 _vpn.RefreshAdapters();
                 RefreshMultiplayerUi();
-            }, primary: false, height: 38f, fontSize: 14f);
-            rescanBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 110f;
+            }, primary: false, height: 36f, fontSize: 13f);
+            rescanBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 105f;
 
-            // Player Identity + Faction
-            _mpNameField = MenuUiKit.CreateInputField(inner, "COMMANDER NAME", GameSettings.CommanderName, "Enter commander callsign...", val =>
+            _mpNameField = MenuUiKit.CreateInputField(card, "COMMANDER NAME", GameSettings.CommanderName, "Enter commander callsign...", val =>
             {
                 GameSettings.CommanderName = string.IsNullOrWhiteSpace(val) ? "Commander" : val.Trim();
                 GameSettings.Save();
                 PushLocalMpUpdate();
             });
 
-            MenuUiKit.CreateSettingCycler(inner, "YOUR FACTION",
+            MenuUiKit.CreateSettingCycler(card, "YOUR FACTION",
                 () => GetFactionName(_mpFactionIndex),
                 d =>
                 {
@@ -400,10 +487,8 @@ namespace FactionCommand.Menu
                     PushLocalMpUpdate();
                 });
 
-            // Two-column Host / Join layout
-            RectTransform cols = CreateRow(inner, 250f, 18f);
+            RectTransform cols = CreateRow(card, 245f, 18f);
 
-            // Left: HOST
             UnityEngine.UI.Image hostCol = MenuUiKit.CreatePanel("HostColumn", cols, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.72f), FactionCommandPalette.UiBorderBrass, 1f);
             hostCol.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
             UnityEngine.UI.VerticalLayoutGroup hostVlg = hostCol.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
@@ -413,8 +498,8 @@ namespace FactionCommand.Menu
             hostVlg.childControlHeight = true;
             hostVlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI hostHdr = MenuUiKit.CreateText("HostTitle", hostCol.transform, "HOST VPN / LAN MATCH", 18f, FactionCommandPalette.BrassBright, FontStyles.Bold);
-            hostHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 28f;
+            TextMeshProUGUI hostHdr = MenuUiKit.CreateText("HostTitle", hostCol.transform, "HOST VPN / LAN MATCH", 17f, FactionCommandPalette.BrassBright, FontStyles.Bold);
+            hostHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 26f;
 
             _mpPortField = MenuUiKit.CreateInputField(hostCol.transform, "TCP PORT", GameSettings.DefaultMultiplayerPort.ToString(), "7777", val =>
             {
@@ -446,11 +531,10 @@ namespace FactionCommand.Menu
                 int port = ParsePort(_mpPortField.text);
                 _vpn.PointsLimit = PointLimits[_mpPointsIndex];
                 _vpn.MaxPlayers = _mpMaxPlayers;
-                var fac = GetFaction(_mpFactionIndex);
+                FactionDefinition fac = GetFaction(_mpFactionIndex);
                 _vpn.StartHost(port, GameSettings.CommanderName, fac.id, fac.name);
-            }, primary: true, height: 48f, fontSize: 17f);
+            }, primary: true, height: 46f, fontSize: 16f);
 
-            // Right: JOIN
             UnityEngine.UI.Image joinCol = MenuUiKit.CreatePanel("JoinColumn", cols, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.72f), FactionCommandPalette.UiBorderTeal, 1f);
             joinCol.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
             UnityEngine.UI.VerticalLayoutGroup joinVlg = joinCol.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
@@ -460,8 +544,8 @@ namespace FactionCommand.Menu
             joinVlg.childControlHeight = true;
             joinVlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI joinHdr = MenuUiKit.CreateText("JoinTitle", joinCol.transform, "JOIN FRIEND BY IP", 18f, FactionCommandPalette.TacticalTeal, FontStyles.Bold);
-            joinHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 28f;
+            TextMeshProUGUI joinHdr = MenuUiKit.CreateText("JoinTitle", joinCol.transform, "JOIN FRIEND BY IP", 17f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            joinHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 26f;
 
             _mpHostIpField = MenuUiKit.CreateInputField(joinCol.transform, "HOST IP", GameSettings.LastHostIp, "26.x.x.x (Radmin) or 25.x.x.x (Hamachi)", val =>
             {
@@ -470,9 +554,9 @@ namespace FactionCommand.Menu
             });
 
             TextMeshProUGUI hint = MenuUiKit.CreateText("Hint", joinCol.transform,
-                "Tip: Right-click the host's PC in Radmin VPN or Hamachi -> Copy IPv4 Address, paste above, and click CONNECT.",
+                "Tip: Right-click the host in Radmin VPN or Hamachi -> Copy IPv4 Address, paste above, and press CONNECT.",
                 13f, FactionCommandPalette.MutedAsh);
-            hint.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 50f;
+            hint.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 46f;
 
             MenuUiKit.CreateButton("BtnConnect", joinCol.transform, "CONNECT TO HOST", () =>
             {
@@ -481,13 +565,12 @@ namespace FactionCommand.Menu
                 GameSettings.LastHostIp = ip;
                 GameSettings.Save();
                 _mpLocalReady = false;
-                var fac = GetFaction(_mpFactionIndex);
+                FactionDefinition fac = GetFaction(_mpFactionIndex);
                 _vpn.JoinHost(ip, port, GameSettings.CommanderName, fac.id, fac.name);
-            }, primary: false, height: 48f, fontSize: 17f);
+            }, primary: false, height: 46f, fontSize: 16f);
 
-            // Lobby Status & Connected Roster
-            UnityEngine.UI.Image rosterBox = MenuUiKit.CreatePanel("RosterBox", inner, FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, 0.78f), FactionCommandPalette.UiBorderTeal, 1f);
-            rosterBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 148f;
+            UnityEngine.UI.Image rosterBox = MenuUiKit.CreatePanel("RosterBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.78f), FactionCommandPalette.UiBorderTeal, 1f);
+            rosterBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 140f;
             UnityEngine.UI.VerticalLayoutGroup rVlg = rosterBox.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
             rVlg.padding = new RectOffset(16, 16, 10, 10);
             rVlg.spacing = 6f;
@@ -495,31 +578,30 @@ namespace FactionCommand.Menu
             rVlg.childControlHeight = true;
 
             _mpStatusText = MenuUiKit.CreateText("MpStatus", rosterBox.transform, "STATUS: OFFLINE", 15f, FactionCommandPalette.BrassBright, FontStyles.Bold);
-            _mpStatusText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 26f;
+            _mpStatusText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 24f;
 
             _mpRosterText = MenuUiKit.CreateText("MpRoster", rosterBox.transform, "Start hosting or enter a friend's Hamachi / Radmin VPN IP to form a lobby.", 14f, FactionCommandPalette.IvoryLight);
             _mpRosterText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleHeight = 1f;
 
-            // Bottom action bar
-            RectTransform actions = CreateRow(inner, 54f, 12f);
-            _mpLaunchButton = MenuUiKit.CreateButton("BtnLaunchMp", actions, "LAUNCH MULTIPLAYER MATCH", () => _vpn.HostLaunchMatch(), primary: true, height: 50f, fontSize: 17f);
+            RectTransform actions = CreateRow(card, 52f, 12f);
+            _mpLaunchButton = MenuUiKit.CreateButton("BtnLaunchMp", actions, "LAUNCH MULTIPLAYER MATCH", () => _vpn.HostLaunchMatch(), primary: true, height: 48f, fontSize: 16f);
             _mpLaunchButton.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             _mpReadyButton = MenuUiKit.CreateButton("BtnReadyMp", actions, "TOGGLE READY", () =>
             {
                 _mpLocalReady = !_mpLocalReady;
                 PushLocalMpUpdate();
-            }, primary: false, height: 50f, fontSize: 16f);
-            _mpReadyButton.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 200f;
+            }, primary: false, height: 48f, fontSize: 15f);
+            _mpReadyButton.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 190f;
 
-            _mpDisconnectButton = MenuUiKit.CreateButton("BtnLeaveMp", actions, "DISCONNECT", () => _vpn.Shutdown(), primary: false, height: 50f, fontSize: 16f);
-            _mpDisconnectButton.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 170f;
+            _mpDisconnectButton = MenuUiKit.CreateButton("BtnLeaveMp", actions, "DISCONNECT", () => _vpn.Shutdown(), primary: false, height: 48f, fontSize: 15f, isBack: true);
+            _mpDisconnectButton.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 165f;
 
-            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BtnBackMp", actions, "BACK", () => ShowScreen(MenuScreen.Main), primary: false, height: 50f, fontSize: 16f);
-            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
+            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BtnBackMp", actions, "BACK", () => ShowScreen(MenuScreen.Main), primary: false, height: 48f, fontSize: 15f, isBack: true);
+            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 135f;
 
             RefreshMultiplayerUi();
-            return root.gameObject;
+            return card.parent.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
         private void RefreshMultiplayerUi()
@@ -584,37 +666,39 @@ namespace FactionCommand.Menu
             EnterTabletopStaging($"VPN MULTIPLAYER — {_vpn.MapName.ToUpperInvariant()}", $"{summary}  ·  {_vpn.PointsLimit} PTS");
         }
 
-        // ==================================================================== FACTIONS BROWSER
-        private GameObject BuildFactionsScreen(Transform parent)
+        // ==================================================================== CUSTOM FACTIONS BROWSER
+        private MenuUiKit.MenuPageAnimator BuildFactionsScreen(Transform parent)
         {
             RectTransform card = CreateSubMenuCard("FactionsScreen", parent, "LOADED FACTIONS",
-                "Drop custom faction folders (faction.json + standard .glb models) into %LOCALAPPDATA%\\FactionCommand\\Factions.");
+                "Drop custom faction folders (faction.json + standard .glb models) into %LOCALAPPDATA%\\FactionCommand\\Factions.", 960f, 760f);
 
-            UnityEngine.UI.Image box = MenuUiKit.CreatePanel("FactionsBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, 0.78f), FactionCommandPalette.UiBorderTeal, 1f);
-            box.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 360f;
+            UnityEngine.UI.Image box = MenuUiKit.CreatePanel("FactionsBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.78f), FactionCommandPalette.UiBorderTeal, 1f);
+            box.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 420f;
             _factionsListText = MenuUiKit.CreateText("FactionsText", box.transform, "", 15f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
             MenuUiKit.StretchFill(_factionsListText.rectTransform, 18f, 14f, 18f, 14f);
 
-            RectTransform row = CreateRow(card, 54f, 12f);
+            RectTransform row = CreateRow(card, 52f, 12f);
             UnityEngine.UI.Button openBtn = MenuUiKit.CreateButton("OpenFactionsBtn", row, "OPEN FACTIONS FOLDER", () =>
             {
                 Directory.CreateDirectory(FactionLoader.UserFactionsDirectory);
                 Process.Start(new ProcessStartInfo("explorer.exe", "\"" + FactionLoader.UserFactionsDirectory + "\"") { UseShellExecute = true });
-            }, primary: true, height: 50f, fontSize: 16f);
+            }, primary: true, height: 48f, fontSize: 15f);
             openBtn.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             UnityEngine.UI.Button reloadBtn = MenuUiKit.CreateButton("ReloadFactionsBtn", row, "RELOAD PACKS", () =>
             {
                 FactionLoader.GetAll(forceReload: true);
                 RefreshFactionsText();
-            }, primary: false, height: 50f, fontSize: 16f);
-            reloadBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 210f;
+                RefreshSkirmishPreview();
+                RefreshCampaignPreview();
+            }, primary: false, height: 48f, fontSize: 15f);
+            reloadBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 200f;
 
-            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BackFactionsBtn", row, "BACK", () => ShowScreen(MenuScreen.Main), primary: false, height: 50f, fontSize: 16f);
-            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 150f;
+            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BackFactionsBtn", row, "BACK", () => ShowScreen(MenuScreen.Main), primary: false, height: 48f, fontSize: 15f, isBack: true);
+            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
 
             RefreshFactionsText();
-            return card.parent.gameObject;
+            return card.parent.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
         private void RefreshFactionsText()
@@ -635,10 +719,10 @@ namespace FactionCommand.Menu
         }
 
         // ==================================================================== SETTINGS MENU
-        private GameObject BuildSettingsScreen(Transform parent)
+        private MenuUiKit.MenuPageAnimator BuildSettingsScreen(Transform parent)
         {
             RectTransform card = CreateSubMenuCard("SettingsScreen", parent, "SETTINGS",
-                "Display, graphics, audio, tactical camera, and VPN multiplayer defaults (saved automatically).");
+                "Display, graphics, audio, tactical camera, and VPN multiplayer defaults.", 940f, 820f);
 
             _setDisplayVal = MenuUiKit.CreateSettingCycler(card, "DISPLAY MODE",
                 () => GameSettings.DisplayModeNames[GameSettings.DisplayMode],
@@ -649,7 +733,7 @@ namespace FactionCommand.Menu
                 d =>
                 {
                     int len = GameSettings.Resolutions().Length;
-                    int idx = GameSettings.ResolutionIndex + 1; // 0 = DESKTOP
+                    int idx = GameSettings.ResolutionIndex + 1;
                     idx = Wrap(idx + d, len + 1);
                     GameSettings.ResolutionIndex = idx - 1;
                     GameSettings.Apply(true);
@@ -706,26 +790,26 @@ namespace FactionCommand.Menu
                 }
             });
 
-            RectTransform row = CreateRow(card, 54f, 12f);
+            RectTransform row = CreateRow(card, 52f, 12f);
             UnityEngine.UI.Button applyBtn = MenuUiKit.CreateButton("ApplySettingsBtn", row, "APPLY & SAVE", () =>
             {
                 GameSettings.Apply(true);
                 GameSettings.Save();
                 CloseSettings();
-            }, primary: true, height: 50f, fontSize: 17f);
+            }, primary: true, height: 48f, fontSize: 16f);
             applyBtn.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             UnityEngine.UI.Button resetBtn = MenuUiKit.CreateButton("ResetSettingsBtn", row, "RESET DEFAULTS", () =>
             {
                 GameSettings.ResetDefaults();
                 RefreshSettingsWidgets();
-            }, primary: false, height: 50f, fontSize: 15f);
-            resetBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 200f;
+            }, primary: false, height: 48f, fontSize: 14f);
+            resetBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 195f;
 
-            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BackSettingsBtn", row, "BACK", CloseSettings, primary: false, height: 50f, fontSize: 16f);
-            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
+            UnityEngine.UI.Button backBtn = MenuUiKit.CreateButton("BackSettingsBtn", row, "BACK", CloseSettings, primary: false, height: 48f, fontSize: 15f, isBack: true);
+            backBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 135f;
 
-            return card.parent.gameObject;
+            return card.parent.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
         private void RefreshSettingsWidgets()
@@ -745,12 +829,11 @@ namespace FactionCommand.Menu
         }
 
         // ==================================================================== TABLETOP STAGING HUD
-        private GameObject BuildTabletopStagingHud(Transform parent)
+        private MenuUiKit.MenuPageAnimator BuildTabletopStagingHud(Transform parent)
         {
             RectTransform root = MenuUiKit.CreateRect("TabletopStagingHud", parent);
             MenuUiKit.StretchFill(root);
 
-            // Top tactical phase bar
             UnityEngine.UI.Image topBar = MenuUiKit.CreatePanel("PhaseBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
             topBar.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             topBar.rectTransform.anchorMax = new Vector2(0.5f, 1f);
@@ -766,9 +849,8 @@ namespace FactionCommand.Menu
 
             _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 20f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
             _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 14f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
-            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 16f, FactionCommandPalette.TacticalTeal, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 16f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
 
-            // Bottom command bar
             UnityEngine.UI.Image botBar = MenuUiKit.CreatePanel("BottomBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             botBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
@@ -792,7 +874,7 @@ namespace FactionCommand.Menu
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 15f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 150f;
 
-            return root.gameObject;
+            return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
 
         private GameObject BuildPauseOverlay(Transform parent)
@@ -827,34 +909,35 @@ namespace FactionCommand.Menu
             {
                 TogglePause(false);
                 ShowScreen(MenuScreen.Main);
-            }, primary: false, height: 50f, fontSize: 17f);
-            MenuUiKit.CreateButton("QuitFromPauseBtn", card.transform, "QUIT GAME", QuitGame, primary: false, height: 46f, fontSize: 16f);
+            }, primary: false, height: 50f, fontSize: 17f, isBack: true);
+            MenuUiKit.CreateButton("QuitFromPauseBtn", card.transform, "QUIT GAME", QuitGame, primary: false, height: 46f, fontSize: 16f, isBack: true);
 
             return scrim.gameObject;
         }
 
-        // ==================================================================== NAVIGATION & FLOW
+        // ==================================================================== ANIMATED NAVIGATION
         public void ShowScreen(MenuScreen target, bool instant = false)
         {
+            MenuScreen previous = ActiveScreen;
             ActiveScreen = target;
             IsPaused = false;
             Time.timeScale = 1f;
             if (_pauseOverlay != null) _pauseOverlay.SetActive(false);
 
-            foreach (KeyValuePair<MenuScreen, GameObject> kvp in _screens)
+            // Forward from Main slides old screen left & new screen in from right; returning to Main reverses cleanly
+            bool goingBackToMain = (target == MenuScreen.Main && previous != MenuScreen.Main);
+            float outX = goingBackToMain ? 160f : -160f;
+            float inX = goingBackToMain ? -160f : 160f;
+
+            foreach (KeyValuePair<MenuScreen, MenuUiKit.MenuPageAnimator> kvp in _pages)
             {
-                if (kvp.Value != null) kvp.Value.SetActive(kvp.Key == target);
+                if (kvp.Value == null) continue;
+                if (kvp.Key == target) kvp.Value.Show(instant, inX);
+                else kvp.Value.Hide(instant || kvp.Key != previous, outX);
             }
 
             if (_backdrop != null)
-                _backdrop.InteractiveCamera = (target == MenuScreen.TabletopStaging);
-
-            if (!instant && _fadeScrim != null)
-            {
-                _fadeAlpha = 0.72f;
-                _fadeScrim.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, _fadeAlpha);
-                _fadeScrim.gameObject.SetActive(true);
-            }
+                _backdrop.SetMenuCameraPreset(target);
         }
 
         private void OpenSettings(MenuScreen returnTo)
@@ -866,6 +949,7 @@ namespace FactionCommand.Menu
 
         private void CloseSettings()
         {
+            _audio?.PlayBack();
             ShowScreen(_settingsReturnScreen);
         }
 
@@ -925,32 +1009,33 @@ namespace FactionCommand.Menu
         }
 
         // ==================================================================== HELPERS
-        private RectTransform CreateSubMenuCard(string name, Transform parent, string title, string subtitle)
+        private RectTransform CreateSubMenuCard(string name, Transform parent, string title, string subtitle, float width, float height)
         {
             RectTransform root = MenuUiKit.CreateRect(name, parent);
             MenuUiKit.StretchFill(root);
 
-            UnityEngine.UI.Image card = MenuUiKit.CreatePanel("Card", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 2f);
+            UnityEngine.UI.Image card = MenuUiKit.CreatePanel("Card", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             card.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
             card.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
             card.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-            card.rectTransform.sizeDelta = new Vector2(880f, 780f);
+            card.rectTransform.sizeDelta = new Vector2(width, height);
 
             UnityEngine.UI.VerticalLayoutGroup vlg = card.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(36, 36, 28, 28);
-            vlg.spacing = 12f;
+            vlg.padding = new RectOffset(36, 36, 26, 26);
+            vlg.spacing = 11f;
             vlg.childControlWidth = true;
             vlg.childControlHeight = true;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI hdr = MenuUiKit.CreateText("Header", card.transform, title, 32f, FactionCommandPalette.BrassGold, FontStyles.Bold);
-            hdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 42f;
+            TextMeshProUGUI hdr = MenuUiKit.CreateText("Header", card.transform, title, 30f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            hdr.characterSpacing = 5f;
+            hdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 40f;
 
-            TextMeshProUGUI sub = MenuUiKit.CreateText("Subtitle", card.transform, subtitle, 15f, FactionCommandPalette.MutedAsh);
-            sub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 36f;
+            TextMeshProUGUI sub = MenuUiKit.CreateText("Subtitle", card.transform, subtitle, 14f, FactionCommandPalette.MutedAsh);
+            sub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 32f;
 
-            UnityEngine.UI.Image line = MenuUiKit.CreatePanel("Rule", card.transform, FactionCommandPalette.UiBorderTeal);
+            UnityEngine.UI.Image line = MenuUiKit.CreatePanel("Rule", card.transform, FactionCommandPalette.BrassGold);
             line.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 2f;
 
             return card.rectTransform;
@@ -971,12 +1056,12 @@ namespace FactionCommand.Menu
 
         private static void CreateActionRow(Transform parent, string primaryLabel, Action onPrimary, Action onBack)
         {
-            RectTransform row = CreateRow(parent, 56f, 14f);
-            UnityEngine.UI.Button go = MenuUiKit.CreateButton("PrimaryAction", row, primaryLabel, onPrimary, primary: true, height: 52f, fontSize: 18f);
+            RectTransform row = CreateRow(parent, 54f, 14f);
+            UnityEngine.UI.Button go = MenuUiKit.CreateButton("PrimaryAction", row, primaryLabel, onPrimary, primary: true, height: 50f, fontSize: 17f);
             go.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
-            UnityEngine.UI.Button back = MenuUiKit.CreateButton("BackAction", row, "BACK", onBack, primary: false, height: 52f, fontSize: 17f);
-            back.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 160f;
+            UnityEngine.UI.Button back = MenuUiKit.CreateButton("BackAction", row, "BACK", onBack, primary: false, height: 50f, fontSize: 16f, isBack: true);
+            back.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 155f;
         }
 
         private static FactionDefinition GetFaction(int index)

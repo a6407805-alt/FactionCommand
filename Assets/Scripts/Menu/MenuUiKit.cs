@@ -9,12 +9,13 @@ using FactionCommand.Core;
 namespace FactionCommand.Menu
 {
     /// <summary>
-    /// Reusable uGUI + TextMeshPro UI factory styled strictly with FactionCommandPalette.
-    /// Guarantees proper CanvasScaler, InputSystemUIInputModule EventSystem, non-blocking decorative images,
-    /// and crisp tactical brass/teal styling.
+    /// Reusable uGUI + TextMeshPro UI factory styled with Halo / Universe at War clean sci-fi typography
+    /// and FactionCommandPalette colors, including animated central menu words and slide/fade page transitions.
     /// </summary>
     public static class MenuUiKit
     {
+        public static MenuAudioSynth Audio { get; set; }
+
         public static UnityEngine.Canvas CreateRootCanvas(string name)
         {
             EnsureEventSystem();
@@ -90,8 +91,83 @@ namespace FactionCommand.Menu
             return tmp;
         }
 
+        /// <summary>
+        /// Halo / Universe at War style central typographic menu word:
+        /// Clean glowing hover sweep, animated flanking chevrons, subtle scale lift, and click pulse.
+        /// </summary>
+        public static UnityEngine.UI.Button CreateHaloMenuWord(string name, Transform parent, string label, string subtag, Action onClick, float height = 74f)
+        {
+            RectTransform rt = CreateRect(name, parent);
+            UnityEngine.UI.LayoutElement le = rt.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+            le.preferredHeight = height;
+            le.minHeight = height;
+
+            // Invisible hit target + luminous hover highlight wash
+            UnityEngine.UI.Image wash = rt.gameObject.AddComponent<UnityEngine.UI.Image>();
+            wash.color = FactionCommandPalette.UiTransparent;
+            wash.raycastTarget = true;
+
+            // Top & bottom thin glowing scanlines (visible on hover)
+            UnityEngine.UI.Image topBar = CreatePanel("TopGlow", rt, FactionCommandPalette.UiTransparent);
+            topBar.rectTransform.anchorMin = new Vector2(0.08f, 1f);
+            topBar.rectTransform.anchorMax = new Vector2(0.92f, 1f);
+            topBar.rectTransform.pivot = new Vector2(0.5f, 1f);
+            topBar.rectTransform.sizeDelta = new Vector2(0f, 2f);
+
+            UnityEngine.UI.Image botBar = CreatePanel("BotGlow", rt, FactionCommandPalette.UiTransparent);
+            botBar.rectTransform.anchorMin = new Vector2(0.08f, 0f);
+            botBar.rectTransform.anchorMax = new Vector2(0.92f, 0f);
+            botBar.rectTransform.pivot = new Vector2(0.5f, 0f);
+            botBar.rectTransform.sizeDelta = new Vector2(0f, 2f);
+
+            // Flanking Halo/UaW brackets
+            TextMeshProUGUI leftChev = CreateText("LeftChevron", rt, "›", 34f, FactionCommandPalette.UiTransparent, FontStyles.Bold, TextAlignmentOptions.MidlineRight);
+            leftChev.rectTransform.anchorMin = new Vector2(0f, 0f);
+            leftChev.rectTransform.anchorMax = new Vector2(0.18f, 1f);
+            leftChev.rectTransform.offsetMin = Vector2.zero;
+            leftChev.rectTransform.offsetMax = Vector2.zero;
+
+            TextMeshProUGUI rightChev = CreateText("RightChevron", rt, "‹", 34f, FactionCommandPalette.UiTransparent, FontStyles.Bold, TextAlignmentOptions.MidlineLeft);
+            rightChev.rectTransform.anchorMin = new Vector2(0.82f, 0f);
+            rightChev.rectTransform.anchorMax = new Vector2(1f, 1f);
+            rightChev.rectTransform.offsetMin = Vector2.zero;
+            rightChev.rectTransform.offsetMax = Vector2.zero;
+
+            // Primary word label
+            TextMeshProUGUI mainTxt = CreateText("Word", rt, label, 34f, FactionCommandPalette.IvoryLight, FontStyles.Bold, TextAlignmentOptions.Center);
+            mainTxt.characterSpacing = 12f;
+            StretchFill(mainTxt.rectTransform, 20f, 16f, 20f, 4f);
+
+            // Subtle tactical subtag underneath (lights up on hover)
+            TextMeshProUGUI subTxt = CreateText("Subtag", rt, subtag, 12f, FactionCommandPalette.UiTransparent, FontStyles.Bold, TextAlignmentOptions.Center);
+            subTxt.characterSpacing = 5f;
+            subTxt.rectTransform.anchorMin = new Vector2(0f, 0f);
+            subTxt.rectTransform.anchorMax = new Vector2(1f, 0f);
+            subTxt.rectTransform.pivot = new Vector2(0.5f, 0f);
+            subTxt.rectTransform.anchoredPosition = new Vector2(0f, 5f);
+            subTxt.rectTransform.sizeDelta = new Vector2(0f, 18f);
+
+            UnityEngine.UI.Button btn = rt.gameObject.AddComponent<UnityEngine.UI.Button>();
+            btn.targetGraphic = wash;
+            btn.transition = UnityEngine.UI.Selectable.Transition.None;
+
+            HaloWordAnimator anim = rt.gameObject.AddComponent<HaloWordAnimator>();
+            anim.Init(wash, topBar, botBar, mainTxt, subTxt, leftChev, rightChev);
+
+            if (onClick != null)
+            {
+                btn.onClick.AddListener(() =>
+                {
+                    anim.TriggerSelectFlash();
+                    Audio?.PlayConfirm();
+                    onClick();
+                });
+            }
+            return btn;
+        }
+
         public static UnityEngine.UI.Button CreateButton(string name, Transform parent, string label, Action onClick,
-            bool primary = false, float height = 54f, float fontSize = 20f)
+            bool primary = false, float height = 52f, float fontSize = 18f, bool isBack = false)
         {
             RectTransform rt = CreateRect(name, parent);
             UnityEngine.UI.LayoutElement le = rt.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
@@ -111,19 +187,11 @@ namespace FactionCommand.Menu
 
             UnityEngine.UI.Button btn = rt.gameObject.AddComponent<UnityEngine.UI.Button>();
             btn.targetGraphic = bg;
-            UnityEngine.UI.ColorBlock cb = btn.colors;
-            cb.normalColor = FactionCommandPalette.IvoryLight;
-            cb.highlightedColor = FactionCommandPalette.IvoryLight;
-            cb.pressedColor = FactionCommandPalette.MutedAsh;
-            cb.selectedColor = FactionCommandPalette.IvoryLight;
-            cb.disabledColor = FactionCommandPalette.WithAlpha(FactionCommandPalette.MutedAsh, 0.45f);
-            btn.colors = cb;
+            btn.transition = UnityEngine.UI.Selectable.Transition.None;
 
-            // Use explicit hover tint handler so colors stay true to palette
             HoverTint tint = rt.gameObject.AddComponent<HoverTint>();
             tint.Init(bg, normal, hover, pressed);
 
-            // Accent bar on left of non-primary buttons
             if (!primary)
             {
                 RectTransform accent = CreateRect("AccentBar", rt);
@@ -132,16 +200,25 @@ namespace FactionCommand.Menu
                 accent.pivot = new Vector2(0f, 0.5f);
                 accent.sizeDelta = new Vector2(4f, 0f);
                 UnityEngine.UI.Image aImg = accent.gameObject.AddComponent<UnityEngine.UI.Image>();
-                aImg.color = FactionCommandPalette.TacticalTeal;
+                aImg.color = FactionCommandPalette.HaloBlue;
                 aImg.raycastTarget = false;
             }
 
             TextMeshProUGUI txt = CreateText("Label", rt, label, fontSize,
                 primary ? FactionCommandPalette.VoidInk : FactionCommandPalette.IvoryLight,
                 FontStyles.Bold, primary ? TextAlignmentOptions.Center : TextAlignmentOptions.MidlineLeft);
-            StretchFill(txt.rectTransform, primary ? 12f : 22f, 4f, 12f, 4f);
+            txt.characterSpacing = 2.5f;
+            StretchFill(txt.rectTransform, primary ? 12f : 20f, 4f, 12f, 4f);
 
-            if (onClick != null) btn.onClick.AddListener(() => onClick());
+            if (onClick != null)
+            {
+                btn.onClick.AddListener(() =>
+                {
+                    if (isBack) Audio?.PlayBack();
+                    else Audio?.PlayConfirm();
+                    onClick();
+                });
+            }
             return btn;
         }
 
@@ -149,8 +226,8 @@ namespace FactionCommand.Menu
         {
             RectTransform row = CreateRect("Row_" + label, parent);
             UnityEngine.UI.LayoutElement le = row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-            le.preferredHeight = 48f;
-            le.minHeight = 48f;
+            le.preferredHeight = 46f;
+            le.minHeight = 46f;
 
             UnityEngine.UI.HorizontalLayoutGroup hlg = row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
             hlg.spacing = 10f;
@@ -160,7 +237,7 @@ namespace FactionCommand.Menu
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            TextMeshProUGUI lbl = CreateText("Title", row, label, 17f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            TextMeshProUGUI lbl = CreateText("Title", row, label, 16f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             UnityEngine.UI.LayoutElement lblLe = lbl.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             lblLe.flexibleWidth = 1f;
 
@@ -169,23 +246,23 @@ namespace FactionCommand.Menu
             {
                 onDelta(-1);
                 if (valText != null) valText.text = getValue();
-            }, primary: false, height: 42f, fontSize: 18f);
-            prevBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 46f;
+            }, primary: false, height: 40f, fontSize: 18f);
+            prevBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 44f;
             prevBtn.GetComponentInChildren<TextMeshProUGUI>().alignment = TextAlignmentOptions.Center;
             StretchFill(prevBtn.GetComponentInChildren<TextMeshProUGUI>().rectTransform);
 
-            UnityEngine.UI.Image valBg = CreatePanel("ValueBox", row, FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, 0.7f), FactionCommandPalette.UiBorderTeal, 1f);
+            UnityEngine.UI.Image valBg = CreatePanel("ValueBox", row, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.78f), FactionCommandPalette.UiBorderTeal, 1f);
             UnityEngine.UI.LayoutElement valLe = valBg.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-            valLe.preferredWidth = 300f;
-            valText = CreateText("Value", valBg.transform, getValue(), 16f, FactionCommandPalette.TacticalTeal, FontStyles.Bold, TextAlignmentOptions.Center);
+            valLe.preferredWidth = 310f;
+            valText = CreateText("Value", valBg.transform, getValue(), 15f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
             StretchFill(valText.rectTransform, 8f, 2f, 8f, 2f);
 
             UnityEngine.UI.Button nextBtn = CreateButton("Next", row, ">", () =>
             {
                 onDelta(1);
                 if (valText != null) valText.text = getValue();
-            }, primary: false, height: 42f, fontSize: 18f);
-            nextBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 46f;
+            }, primary: false, height: 40f, fontSize: 18f);
+            nextBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 44f;
             nextBtn.GetComponentInChildren<TextMeshProUGUI>().alignment = TextAlignmentOptions.Center;
             StretchFill(nextBtn.GetComponentInChildren<TextMeshProUGUI>().rectTransform);
 
@@ -197,8 +274,8 @@ namespace FactionCommand.Menu
         {
             RectTransform row = CreateRect("SliderRow_" + label, parent);
             UnityEngine.UI.LayoutElement le = row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-            le.preferredHeight = 46f;
-            le.minHeight = 46f;
+            le.preferredHeight = 44f;
+            le.minHeight = 44f;
 
             UnityEngine.UI.HorizontalLayoutGroup hlg = row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
             hlg.spacing = 12f;
@@ -208,12 +285,11 @@ namespace FactionCommand.Menu
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI lbl = CreateText("Title", row, label, 17f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            TextMeshProUGUI lbl = CreateText("Title", row, label, 16f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             UnityEngine.UI.LayoutElement lblLe = lbl.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             lblLe.flexibleWidth = 1f;
-            lblLe.preferredHeight = 40f;
+            lblLe.preferredHeight = 38f;
 
-            // Slider container
             RectTransform sliderRt = CreateRect("Slider", row);
             UnityEngine.UI.LayoutElement sLe = sliderRt.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             sLe.preferredWidth = 290f;
@@ -223,21 +299,18 @@ namespace FactionCommand.Menu
             slider.minValue = min;
             slider.maxValue = max;
 
-            // Track background
-            UnityEngine.UI.Image trackBg = CreatePanel("Background", sliderRt, FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, 0.85f), FactionCommandPalette.UiBorderTeal, 1f);
+            UnityEngine.UI.Image trackBg = CreatePanel("Background", sliderRt, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.85f), FactionCommandPalette.UiBorderTeal, 1f);
             trackBg.rectTransform.anchorMin = new Vector2(0f, 0.32f);
             trackBg.rectTransform.anchorMax = new Vector2(1f, 0.68f);
             trackBg.rectTransform.offsetMin = Vector2.zero;
             trackBg.rectTransform.offsetMax = Vector2.zero;
 
-            // Fill area
             RectTransform fillArea = CreateRect("FillArea", sliderRt);
             StretchFill(fillArea, 2f, 9f, 2f, 9f);
-            UnityEngine.UI.Image fillImg = CreatePanel("Fill", fillArea, FactionCommandPalette.TacticalTeal);
+            UnityEngine.UI.Image fillImg = CreatePanel("Fill", fillArea, FactionCommandPalette.HaloBlue);
             StretchFill(fillImg.rectTransform);
             slider.fillRect = fillImg.rectTransform;
 
-            // Handle slide area
             RectTransform handleArea = CreateRect("HandleSlideArea", sliderRt);
             StretchFill(handleArea, 8f, 0f, 8f, 0f);
             UnityEngine.UI.Image handleImg = CreatePanel("Handle", handleArea, FactionCommandPalette.BrassGold, FactionCommandPalette.BrassBright, 1f);
@@ -246,10 +319,10 @@ namespace FactionCommand.Menu
             slider.handleRect = handleImg.rectTransform;
             slider.targetGraphic = handleImg;
 
-            TextMeshProUGUI valTxt = CreateText("Value", row, format(current), 16f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.MidlineRight);
+            TextMeshProUGUI valTxt = CreateText("Value", row, format(current), 15f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.MidlineRight);
             UnityEngine.UI.LayoutElement vLe = valTxt.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-            vLe.preferredWidth = 96f;
-            vLe.preferredHeight = 40f;
+            vLe.preferredWidth = 90f;
+            vLe.preferredHeight = 38f;
             valueLabel = valTxt;
 
             slider.SetValueWithoutNotify(current);
@@ -265,8 +338,8 @@ namespace FactionCommand.Menu
         {
             RectTransform row = CreateRect("InputRow_" + label, parent);
             UnityEngine.UI.LayoutElement le = row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-            le.preferredHeight = 46f;
-            le.minHeight = 46f;
+            le.preferredHeight = 44f;
+            le.minHeight = 44f;
 
             UnityEngine.UI.HorizontalLayoutGroup hlg = row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
             hlg.spacing = 12f;
@@ -275,11 +348,11 @@ namespace FactionCommand.Menu
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = false;
 
-            TextMeshProUGUI lbl = CreateText("Title", row, label, 16f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            TextMeshProUGUI lbl = CreateText("Title", row, label, 15f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             UnityEngine.UI.LayoutElement lblLe = lbl.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             lblLe.flexibleWidth = 1f;
 
-            UnityEngine.UI.Image fieldBg = CreatePanel("FieldBg", row, FactionCommandPalette.WithAlpha(FactionCommandPalette.VoidInk, 0.88f), FactionCommandPalette.UiBorderTeal, 1.5f);
+            UnityEngine.UI.Image fieldBg = CreatePanel("FieldBg", row, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.88f), FactionCommandPalette.UiBorderTeal, 1.5f);
             fieldBg.raycastTarget = true;
             UnityEngine.UI.LayoutElement fLe = fieldBg.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             fLe.preferredWidth = 340f;
@@ -288,10 +361,10 @@ namespace FactionCommand.Menu
             StretchFill(textArea, 12f, 4f, 12f, 4f);
             textArea.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
 
-            TextMeshProUGUI phText = CreateText("Placeholder", textArea, placeholder, 16f, FactionCommandPalette.WithAlpha(FactionCommandPalette.MutedAsh, 0.7f), FontStyles.Italic);
+            TextMeshProUGUI phText = CreateText("Placeholder", textArea, placeholder, 15f, FactionCommandPalette.WithAlpha(FactionCommandPalette.MutedAsh, 0.7f), FontStyles.Italic);
             StretchFill(phText.rectTransform);
 
-            TextMeshProUGUI inputText = CreateText("Text", textArea, initialValue ?? "", 16f, FactionCommandPalette.IvoryLight, FontStyles.Normal);
+            TextMeshProUGUI inputText = CreateText("Text", textArea, initialValue ?? "", 15f, FactionCommandPalette.IvoryLight, FontStyles.Normal);
             StretchFill(inputText.rectTransform);
 
             TMP_InputField field = fieldBg.gameObject.AddComponent<TMP_InputField>();
@@ -300,9 +373,181 @@ namespace FactionCommand.Menu
             field.placeholder = phText;
             field.text = initialValue ?? "";
             field.caretColor = FactionCommandPalette.BrassBright;
-            field.selectionColor = FactionCommandPalette.WithAlpha(FactionCommandPalette.TacticalTeal, 0.35f);
+            field.selectionColor = FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.35f);
             if (onEndEdit != null) field.onEndEdit.AddListener(v => onEndEdit(v));
             return field;
+        }
+
+        /// <summary>Smooth slide + fade + scale animator attached to every menu screen for Halo/UaW transitions.</summary>
+        public sealed class MenuPageAnimator : MonoBehaviour
+        {
+            private CanvasGroup _cg;
+            private RectTransform _rt;
+            private bool _animating;
+            private bool _showing;
+            private float _t;
+            private float _fromX;
+            private float _toX;
+            private const float Duration = 0.36f;
+
+            private void EnsureRefs()
+            {
+                if (_cg == null) _cg = GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
+                if (_rt == null) _rt = GetComponent<RectTransform>();
+            }
+
+            public void Show(bool instant, float slideFromX)
+            {
+                EnsureRefs();
+                gameObject.SetActive(true);
+                if (instant)
+                {
+                    _animating = false;
+                    _showing = true;
+                    _cg.alpha = 1f;
+                    _cg.interactable = true;
+                    _cg.blocksRaycasts = true;
+                    _rt.anchoredPosition = Vector2.zero;
+                    _rt.localScale = Vector3.one;
+                    return;
+                }
+
+                _showing = true;
+                _animating = true;
+                _t = 0f;
+                _fromX = slideFromX;
+                _toX = 0f;
+                _cg.alpha = 0f;
+                _cg.interactable = true;
+                _cg.blocksRaycasts = true;
+                _rt.anchoredPosition = new Vector2(_fromX, 0f);
+                _rt.localScale = new Vector3(0.97f, 0.97f, 1f);
+            }
+
+            public void Hide(bool instant, float slideToX)
+            {
+                EnsureRefs();
+                if (instant || !gameObject.activeSelf)
+                {
+                    _animating = false;
+                    _showing = false;
+                    _cg.alpha = 0f;
+                    _cg.interactable = false;
+                    _cg.blocksRaycasts = false;
+                    gameObject.SetActive(false);
+                    return;
+                }
+
+                _showing = false;
+                _animating = true;
+                _t = 0f;
+                _fromX = _rt.anchoredPosition.x;
+                _toX = slideToX;
+                _cg.interactable = false;
+                _cg.blocksRaycasts = false;
+            }
+
+            private void Update()
+            {
+                if (!_animating) return;
+                _t = Mathf.Min(1f, _t + Time.unscaledDeltaTime / Duration);
+                float ease = 1f - Mathf.Pow(1f - _t, 3f);
+
+                _rt.anchoredPosition = new Vector2(Mathf.Lerp(_fromX, _toX, ease), 0f);
+                if (_showing)
+                {
+                    _cg.alpha = ease;
+                    float s = Mathf.Lerp(0.97f, 1f, ease);
+                    _rt.localScale = new Vector3(s, s, 1f);
+                }
+                else
+                {
+                    _cg.alpha = 1f - ease;
+                    float s = Mathf.Lerp(1f, 0.96f, ease);
+                    _rt.localScale = new Vector3(s, s, 1f);
+                }
+
+                if (_t >= 1f)
+                {
+                    _animating = false;
+                    if (!_showing) gameObject.SetActive(false);
+                }
+            }
+        }
+
+        private sealed class HaloWordAnimator : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
+        {
+            private UnityEngine.UI.Image _wash, _topBar, _botBar;
+            private TextMeshProUGUI _word, _sub, _left, _right;
+            private float _hoverBlend;
+            private float _flash;
+            private bool _hovered;
+            private bool _pressed;
+
+            public void Init(UnityEngine.UI.Image wash, UnityEngine.UI.Image topBar, UnityEngine.UI.Image botBar,
+                TextMeshProUGUI word, TextMeshProUGUI sub, TextMeshProUGUI left, TextMeshProUGUI right)
+            {
+                _wash = wash;
+                _topBar = topBar;
+                _botBar = botBar;
+                _word = word;
+                _sub = sub;
+                _left = left;
+                _right = right;
+            }
+
+            public void TriggerSelectFlash() => _flash = 1f;
+
+            public void OnPointerEnter(PointerEventData eventData)
+            {
+                _hovered = true;
+                Audio?.PlayHover();
+            }
+
+            public void OnPointerExit(PointerEventData eventData)
+            {
+                _hovered = false;
+                _pressed = false;
+            }
+
+            public void OnPointerDown(PointerEventData eventData) => _pressed = true;
+            public void OnPointerUp(PointerEventData eventData) => _pressed = false;
+
+            private void Update()
+            {
+                float dt = Time.unscaledDeltaTime;
+                _hoverBlend = Mathf.MoveTowards(_hoverBlend, _hovered ? 1f : 0f, dt * 8.5f);
+                if (_flash > 0f) _flash = Mathf.Max(0f, _flash - dt * 4f);
+
+                float glow = Mathf.Clamp01(_hoverBlend + _flash * 0.8f);
+                float scale = _pressed ? 0.98f : Mathf.Lerp(1f, 1.055f, glow);
+                transform.localScale = new Vector3(scale, scale, 1f);
+
+                if (_wash != null)
+                {
+                    Color c = Color.Lerp(FactionCommandPalette.HaloBlue, FactionCommandPalette.BrassBright, _flash);
+                    _wash.color = FactionCommandPalette.WithAlpha(c, glow * 0.16f);
+                }
+                if (_topBar != null) _topBar.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, glow * 0.72f);
+                if (_botBar != null) _botBar.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.BrassGold, glow * 0.72f);
+                if (_word != null)
+                {
+                    _word.color = Color.Lerp(FactionCommandPalette.IvoryLight, FactionCommandPalette.HaloIce, _hoverBlend);
+                    if (_flash > 0.01f) _word.color = Color.Lerp(_word.color, FactionCommandPalette.BrassBright, _flash);
+                    _word.characterSpacing = Mathf.Lerp(11f, 16f, glow);
+                }
+                if (_sub != null) _sub.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.TacticalTeal, _hoverBlend * 0.92f);
+                if (_left != null)
+                {
+                    _left.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.BrassBright, glow);
+                    _left.rectTransform.anchoredPosition = new Vector2(Mathf.Lerp(-16f, 0f, glow), 0f);
+                }
+                if (_right != null)
+                {
+                    _right.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.BrassBright, glow);
+                    _right.rectTransform.anchoredPosition = new Vector2(Mathf.Lerp(16f, 0f, glow), 0f);
+                }
+            }
         }
 
         private sealed class HoverTint : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
@@ -319,10 +564,94 @@ namespace FactionCommand.Menu
                 _pressed = pressed;
             }
 
-            public void OnPointerEnter(PointerEventData eventData) { _inside = true; if (_img != null) _img.color = _hover; }
+            public void OnPointerEnter(PointerEventData eventData) { _inside = true; Audio?.PlayHover(); if (_img != null) _img.color = _hover; }
             public void OnPointerExit(PointerEventData eventData) { _inside = false; if (_img != null) _img.color = _normal; }
             public void OnPointerDown(PointerEventData eventData) { if (_img != null) _img.color = _pressed; }
             public void OnPointerUp(PointerEventData eventData) { if (_img != null) _img.color = _inside ? _hover : _normal; }
+        }
+    }
+
+    /// <summary>
+    /// Synthesizes clean sci-fi Halo/Universe-at-War style menu chimes (hover tick, transition confirm, back)
+    /// procedurally at runtime so the menu feels responsive immediately with zero external audio files.
+    /// </summary>
+    public class MenuAudioSynth : MonoBehaviour
+    {
+        private AudioSource _source;
+        private AudioClip _hoverClip;
+        private AudioClip _confirmClip;
+        private AudioClip _backClip;
+        private float _lastHoverTime;
+
+        private void Awake()
+        {
+            _source = gameObject.AddComponent<AudioSource>();
+            _source.playOnAwake = false;
+            _source.spatialBlend = 0f;
+            _source.ignoreListenerPause = true;
+
+            _hoverClip = BuildTone("UiHover", 0.065f, 680f, 880f, 0.16f);
+            _confirmClip = BuildChord("UiConfirm", 0.24f, 440f, 660f, 880f, 0.22f);
+            _backClip = BuildTone("UiBack", 0.14f, 520f, 310f, 0.18f);
+        }
+
+        public void PlayHover()
+        {
+            if (_source == null || _hoverClip == null) return;
+            if (Time.unscaledTime - _lastHoverTime < 0.045f) return;
+            _lastHoverTime = Time.unscaledTime;
+            _source.PlayOneShot(_hoverClip, Mathf.Clamp01(GameSettings.SfxVolume * 0.55f));
+        }
+
+        public void PlayConfirm()
+        {
+            if (_source == null || _confirmClip == null) return;
+            _source.PlayOneShot(_confirmClip, Mathf.Clamp01(GameSettings.SfxVolume * 0.75f));
+        }
+
+        public void PlayBack()
+        {
+            if (_source == null || _backClip == null) return;
+            _source.PlayOneShot(_backClip, Mathf.Clamp01(GameSettings.SfxVolume * 0.65f));
+        }
+
+        private static AudioClip BuildTone(string name, float duration, float fStart, float fEnd, float amp)
+        {
+            const int sr = 44100;
+            int samples = Mathf.Max(64, Mathf.RoundToInt(sr * duration));
+            float[] data = new float[samples];
+            float phase = 0f;
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)samples;
+                float freq = Mathf.Lerp(fStart, fEnd, t);
+                phase += 2f * Mathf.PI * freq / sr;
+                float env = Mathf.Sin(Mathf.Min(1f, t * 8f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - t, 1.8f);
+                data[i] = Mathf.Sin(phase) * env * amp;
+            }
+            AudioClip clip = AudioClip.Create(name, samples, 1, sr, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        private static AudioClip BuildChord(string name, float duration, float f1, float f2, float f3, float amp)
+        {
+            const int sr = 44100;
+            int samples = Mathf.Max(64, Mathf.RoundToInt(sr * duration));
+            float[] data = new float[samples];
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)samples;
+                float sec = i / (float)sr;
+                float env = Mathf.Min(1f, t * 14f) * Mathf.Pow(1f - t, 1.6f);
+                float s = (Mathf.Sin(2f * Mathf.PI * f1 * sec) * 0.45f
+                         + Mathf.Sin(2f * Mathf.PI * f2 * sec) * 0.35f
+                         + Mathf.Sin(2f * Mathf.PI * f3 * sec) * 0.20f);
+                data[i] = s * env * amp;
+            }
+            AudioClip clip = AudioClip.Create(name, samples, 1, sr, false);
+            clip.SetData(data, 0);
+            return clip;
         }
     }
 }
