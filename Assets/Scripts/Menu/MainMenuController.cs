@@ -10,6 +10,7 @@ using UnityEngine.UI;
 using FactionCommand.Core;
 using FactionCommand.Factions;
 using FactionCommand.Networking;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 using FactionCommand.World;
 
@@ -151,6 +152,12 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _btnOtsGrenade;
         private GameObject _orbitalDeployPanel;
         private int _battleTurn = 1;
+        // Simultaneous-turn HUD (READY button, redo banner)
+        private UnityEngine.UI.Button _btnReady;
+        private GameObject _redoPanel;
+        private TextMeshProUGUI _redoText;
+        private bool _pendingNetworkMatch;
+        private SimultaneousTurnManager _turnsHooked;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
 
@@ -861,6 +868,7 @@ namespace FactionCommand.Menu
 
         private void HandleMultiplayerMatchLaunched()
         {
+            _pendingNetworkMatch = true;
             string summary = _vpn.Players.Count >= 2
                 ? $"{_vpn.Players[0].commanderName} ({_vpn.Players[0].factionName})  vs  {_vpn.Players[1].commanderName} ({_vpn.Players[1].factionName})"
                 : $"{GameSettings.CommanderName} ({GetFactionName(_mpFactionIndex)})  ·  VPN MATCH";
@@ -1066,6 +1074,26 @@ namespace FactionCommand.Menu
             _stageDisasterPanel = disPanel.gameObject;
             _stageDisasterPanel.SetActive(false);
 
+            // Conflict / redo banner: shown when one of your orders broke during resolution.
+            UnityEngine.UI.Image redoPanel = MenuUiKit.CreatePanel("RedoBanner", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.BrassBright, 2f);
+            redoPanel.rectTransform.anchorMin = new Vector2(0.5f, 1f);
+            redoPanel.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            redoPanel.rectTransform.pivot = new Vector2(0.5f, 1f);
+            redoPanel.rectTransform.anchoredPosition = new Vector2(0f, -172f);
+            redoPanel.rectTransform.sizeDelta = new Vector2(1100f, 64f);
+            UnityEngine.UI.HorizontalLayoutGroup rHlg = redoPanel.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            rHlg.padding = new RectOffset(16, 12, 8, 8);
+            rHlg.spacing = 10f;
+            rHlg.childControlWidth = true;
+            rHlg.childControlHeight = true;
+            rHlg.childForceExpandWidth = false;
+            _redoText = MenuUiKit.CreateText("RedoText", redoPanel.transform, "", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold);
+            _redoText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            UnityEngine.UI.Button holdBtn = MenuUiKit.CreateButton("RedoHoldBtn", redoPanel.transform, "HOLD", () => _hexWorld?.Turns?.ToggleReady(), primary: false, height: 44f, fontSize: 13f);
+            holdBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 110f;
+            _redoPanel = redoPanel.gameObject;
+            _redoPanel.SetActive(false);
+
             UnityEngine.UI.Image botBar = MenuUiKit.CreatePanel("BottomBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             botBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
@@ -1119,14 +1147,26 @@ namespace FactionCommand.Menu
 
             UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
             {
+                SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+                if (turns != null && turns.IsNetworked)
+                {
+                    _hexWorld.PostFeedback("NEW SEED is off in multiplayer: the host's seed is shared by everyone.");
+                    return;
+                }
                 _worldSeedText = HexMath.GenerateRandomSeedWord();
                 _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
+                BeginTurnLoop(networked: false);
                 UpdatePhaseDisplay();
             }, primary: false, height: 46f, fontSize: 13f);
             rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
 
-            UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 46f, fontSize: 14f);
-            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 154f;
+            UnityEngine.UI.Button undoBtn = MenuUiKit.CreateButton("UndoOrderBtn", botBar.transform, "UNDO ORDER", () => _hexWorld?.Turns?.UndoLastOrder(),
+                primary: false, height: 46f, fontSize: 12f);
+            undoBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+
+            // Simultaneous turns: plan, then READY. Becomes UN-READY while waiting and HOLD during a redo.
+            _btnReady = MenuUiKit.CreateButton("ReadyBtn", botBar.transform, "READY", () => _hexWorld?.Turns?.ToggleReady(), primary: true, height: 46f, fontSize: 14f);
+            _btnReady.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 154f;
 
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
@@ -1182,7 +1222,7 @@ namespace FactionCommand.Menu
             _otsReticleLabel.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
             _otsReticleLabel.rectTransform.pivot = new Vector2(0.5f, 1f);
             _otsReticleLabel.rectTransform.anchoredPosition = new Vector2(0f, -34f);
-            _otsReticleLabel.rectTransform.sizeDelta = new Vector2(460f, 38f);
+            _otsReticleLabel.rectTransform.sizeDelta = new Vector2(720f, 56f);
 
             UnityEngine.UI.Image otsBar = MenuUiKit.CreatePanel("OtsActionStrip", retRoot, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
             otsBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
@@ -1446,6 +1486,11 @@ namespace FactionCommand.Menu
                     _otsReticleLabel.text = $"{ots.OutOfReachEnemy.DisplayName.ToUpperInvariant()}: {ots.OutOfReachReason}";
                 else
                     _otsReticleLabel.text = $"MANUAL {weaponLabel} ({ots.AimDistanceMeters:0.0}m)  ·  [RMB/WASD] AIM  ·  {shots}";
+
+                // Planning: show where the round will really land with this turn's wind and weather.
+                SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+                if (turns != null && turns.CapturesOrders && !string.IsNullOrEmpty(turns.AimPreviewText))
+                    _otsReticleLabel.text += "\n" + turns.AimPreviewText + "  ·  [LMB] PLAN SHOT";
             }
             if (_btnOtsGrenade != null)
             {
@@ -1567,6 +1612,8 @@ namespace FactionCommand.Menu
                 _music.OnScreenChanged(target);
             if (_hexWorld != null && target != MenuScreen.TabletopStaging)
                 _hexWorld.HideWorld();
+            if (_hexWorld != null && target != MenuScreen.TabletopStaging && target != MenuScreen.Settings)
+                _hexWorld.Turns?.EndMatch();
         }
 
         private void OpenSettings(MenuScreen returnTo)
@@ -1589,6 +1636,8 @@ namespace FactionCommand.Menu
             _currentPhase = TurnPhase.Command;
             _worldSeedText = string.IsNullOrWhiteSpace(seed) ? HexMath.GenerateRandomSeedWord() : seed.Trim();
             _hexWorld?.LoadWorld(_worldSeedText, preset);
+            BeginTurnLoop(_pendingNetworkMatch);
+            _pendingNetworkMatch = false;
             if (_stageTitleText != null) _stageTitleText.text = title;
             if (_stageMatchupText != null) _stageMatchupText.text = $"{matchup}   ·   SEED: {_worldSeedText}";
             UpdateLayerViewButtons(BattlefieldCameraLayer.Ground);
@@ -1609,8 +1658,59 @@ namespace FactionCommand.Menu
             UpdatePhaseDisplay();
         }
 
+        /// <summary>Starts the simultaneous-turn match: lobby players online, you vs an AI commander offline.</summary>
+        private void BeginTurnLoop(bool networked)
+        {
+            SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+            if (turns == null) return;
+            if (_turnsHooked != turns)
+            {
+                if (_turnsHooked != null) _turnsHooked.OnStatusChanged -= UpdatePhaseDisplay;
+                turns.OnStatusChanged += UpdatePhaseDisplay;
+                _turnsHooked = turns;
+            }
+
+            var players = new List<TurnPlayer>();
+            int localId = 1;
+            if (networked && _vpn != null && _vpn.Role != NetworkRole.Offline && _vpn.Players.Count > 0)
+            {
+                var lobby = new List<LobbyPlayerState>(_vpn.Players);
+                lobby.Sort((a, b) => a.playerId.CompareTo(b.playerId));
+                for (int i = 0; i < lobby.Count; i++)
+                    players.Add(new TurnPlayer { playerId = lobby[i].playerId, teamId = i, name = lobby[i].commanderName });
+                localId = _vpn.LocalPlayerId;
+            }
+            else
+            {
+                networked = false;
+                players.Add(new TurnPlayer { playerId = 1, teamId = 0, name = GameSettings.CommanderName });
+                players.Add(new TurnPlayer { playerId = 2, teamId = 1, name = "Obsidian AI", isAI = true });
+            }
+            turns.BeginMatch(players, localId, networked);
+        }
+
         private void UpdatePhaseDisplay()
         {
+            SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+            if (turns != null && turns.IsMatchActive)
+            {
+                if (_stagePhaseText != null) _stagePhaseText.text = turns.StatusLine;
+                if (_stageTurnText != null)
+                    _stageTurnText.text = $"TURN {turns.TurnNumber} · ORDERS: {turns.PlannedOrders.Count} · {turns.DetailLine}";
+                if (_btnReady != null)
+                {
+                    TextMeshProUGUI lbl = _btnReady.GetComponentInChildren<TextMeshProUGUI>();
+                    if (lbl != null) lbl.text = turns.ReadyButtonLabel;
+                    _btnReady.interactable = turns.Phase == TurnLoopPhase.Planning || turns.Phase == TurnLoopPhase.WaitingForPlayers || turns.Phase == TurnLoopPhase.RedoPrompt;
+                }
+                bool redo = turns.Phase == TurnLoopPhase.RedoPrompt;
+                if (_redoPanel != null && _redoPanel.activeSelf != redo) _redoPanel.SetActive(redo);
+                if (redo && _redoText != null) _redoText.text = turns.DetailLine;
+                UpdateWeatherAndFogHud();
+                return;
+            }
+            if (_redoPanel != null && _redoPanel.activeSelf) _redoPanel.SetActive(false);
+
             string[] labels = { "COMMAND", "MOVEMENT", "SHOOTING", "CHARGE", "FIGHT" };
             var sb = new StringBuilder();
             for (int i = 0; i < labels.Length; i++)

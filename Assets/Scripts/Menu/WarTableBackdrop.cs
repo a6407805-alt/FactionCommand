@@ -45,6 +45,16 @@ namespace FactionCommand.Menu
 
         public void AddCameraShake(float intensity) => _shakeIntensity = Mathf.Max(_shakeIntensity, intensity);
 
+        /// <summary>Pans the battle camera over a world point (e.g. your chosen start hex) keeping height and angle.</summary>
+        public void FocusBattleCamera(Vector3 worldPoint)
+        {
+            _focus.x = worldPoint.x;
+            _focus.z = worldPoint.z;
+            _targetFocus.x = worldPoint.x;
+            _targetFocus.z = worldPoint.z;
+            InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
+        }
+
         public void SetBattleCameraLayer(BattlefieldCameraLayer layer, bool instant = false)
         {
             switch (layer)

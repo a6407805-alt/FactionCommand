@@ -27,6 +27,8 @@ namespace FactionCommand.Units
     public class TacticalUnitController : MonoBehaviour
     {
         public UnitProfile Profile { get; private set; }
+        /// <summary>Stable id shared by every machine in a match (assigned in spawn order); used by turn orders and results.</summary>
+        public int UnitId { get; private set; } = -1;
         public string DisplayName => Profile != null ? Profile.name : name;
         public int TeamId { get; private set; } // 0 = Player, 1 = Enemy AI
         public Vector2Int AnchorHex { get; private set; }
@@ -204,6 +206,16 @@ namespace FactionCommand.Units
         }
 
         public void ConsumeManualShot() => ManualShotsUsedThisRound++;
+
+        public void AssignUnitId(int id) => UnitId = id;
+
+        /// <summary>Sets HP from simultaneous-turn results (can reach 0, unlike hazard damage which leaves 1 HP).</summary>
+        public void SetWoundsFromTurn(int wounds)
+        {
+            int clamped = Mathf.Clamp(wounds, 0, MaxWounds);
+            if (clamped < CurrentWounds) _recoil = 1.2f;
+            CurrentWounds = clamped;
+        }
 
         public void MarkMovedThisRound() => MovedThisRound = true;
 
