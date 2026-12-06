@@ -39,8 +39,13 @@ namespace FactionCommand.Units
         public bool IsSelected { get; private set; }
         public int MaxWounds { get; private set; } = 10;
         public int CurrentWounds { get; private set; } = 10;
-        public int CurrentElevationLayer { get; private set; } = 1; // Mole's exact 3D elevation layer (changes strictly ±1 per step!)
-        public int BurrowDepthTiles { get; private set; } = 1;
+        public int MaxActionsPerTurn => 1;
+        public int ActionsRemaining { get; private set; } = 1;
+        public bool CanActThisTurn => ActionsRemaining > 0;
+        public int CurrentElevationLayer { get; private set; } = 1;
+        public int BurrowDepthTiles { get; private set; } = 0;
+        public int PreferredDigSlope { get; set; } = -1; // -1 = 45 deg DOWN, 0 = FLAT 0 deg, +1 = 45 deg UP
+        public string DigSlopeLabel => PreferredDigSlope > 0 ? "45° UP (+1 LV)" : (PreferredDigSlope < 0 ? "45° DOWN (-1 LV)" : "FLAT (0°)");
         // ---- Altitude-layer transit (transatmospheric lifters: Ground -> Air -> Orbit) + per-round budgets
         public UnitDomainLayer CurrentLayer => Profile != null ? Profile.domainLayer : UnitDomainLayer.Ground;
         public bool IsTransiting { get; private set; }
@@ -48,7 +53,21 @@ namespace FactionCommand.Units
         public bool MovedThisRound { get; private set; }
         public int ManualShotsUsedThisRound { get; private set; }
 
-        public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"LV {CurrentElevationLayer} (-{BurrowDepthTiles} BELOW SURFACE)" : $"SURFACE LV {CurrentElevationLayer}";
+        public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"LV {CurrentElevationLayer} (-{BurrowDepthTiles} DEEP · {DigSlopeLabel})" : $"SURFACE LV {CurrentElevationLayer} (MUST ENTER TILE FIRST)";
+
+        public void RefreshTurnActions() => ActionsRemaining = MaxActionsPerTurn;
+
+        public bool TryConsumeAction(out string reason)
+        {
+            if (ActionsRemaining <= 0)
+            {
+                reason = $"{DisplayName.ToUpperInvariant()} HAS 0/1 ACTIONS LEFT THIS TURN — PRESS TAB OR CLICK END TURN!";
+                return false;
+            }
+            ActionsRemaining--;
+            reason = "OK";
+            return true;
+        }
 
         public string CurrentActionLabel
         {
@@ -139,14 +158,15 @@ namespace FactionCommand.Units
             else if (profile.domainLayer == UnitDomainLayer.Space)
                 BuildDomainProjector(glowMat, 16.5f);
 
-            // Underground units default to BURROWED 1 layer below surface with strict ±1 layer-by-layer drilling!
+            // Underground Mole starts ON THE SURFACE — player must spend 1 Action to ENTER THE TILE at surface level,
+            // then dig into adjacent tiles at a 45° angle (±1 stacked layer per adjacent hex, 1 Action per move)!
             if (profile.domainLayer == UnitDomainLayer.Subterranean)
             {
                 HexTileData startTile = HexMath.SampleTile(seed, preset, startHex.x, startHex.y);
-                CurrentElevationLayer = Mathf.Max(-8, startTile.Elevation - 1);
-                BurrowDepthTiles = Mathf.Max(1, startTile.Elevation - CurrentElevationLayer);
-                Stance = UnitStance.Burrowed;
-                HexMath.StampTunnelLayer(startHex, CurrentElevationLayer);
+                CurrentElevationLayer = startTile.Elevation;
+                BurrowDepthTiles = 0;
+                Stance = UnitStance.Surfaced;
+                PreferredDigSlope = -1; // Default 45° DOWN after entering tile
                 _dirtClodMat = FactionCommandPalette.CreateUrpLit("DirtClodMat", FactionCommandPalette.HexTunnelEarth, 0.05f, 0.12f);
                 BuildBurrowSurfaceMarker(glowMat, _dirtClodMat);
             }
@@ -316,13 +336,46 @@ namespace FactionCommand.Units
             if (_selectionRing != null) _selectionRing.gameObject.SetActive(selected);
         }
 
+        private bool _fogVisible = true;
+        private BattlefieldCameraLayer _camLayer = BattlefieldCameraLayer.Ground;
+
         public void SetFogVisibility(bool visible)
         {
-            if (_visualRoot != null) _visualRoot.gameObject.SetActive(visible);
-            if (_groundProjector != null) _groundProjector.gameObject.SetActive(visible);
-            if (_selectionRing != null && !visible) _selectionRing.gameObject.SetActive(false);
+            _fogVisible = visible;
+            ApplyCombinedVisibility();
+        }
+
+        /// <summary>
+        /// Enforces strict 5-view stratum visibility:
+        ///   - Orbital/Space units ONLY visible in [4] ORBITAL view (hidden from Air/Ground/Underground/3rd Person!)
+        ///   - [4] ORBITAL view sees ALL layers EXCEPT Underground (hides burrowed Mole rigs!)
+        ///   - [1] UNDERGROUND view hides Air &amp; Space units
+        /// </summary>
+        public void SetCameraLayerVisibility(BattlefieldCameraLayer layer)
+        {
+            _camLayer = layer;
+            ApplyCombinedVisibility();
+        }
+
+        public void ApplyCombinedVisibility()
+        {
+            bool layerAllows = true;
+            if (Profile != null)
+            {
+                if (Profile.domainLayer == UnitDomainLayer.Space)
+                    layerAllows = (_camLayer == BattlefieldCameraLayer.Orbital);
+                else if (Profile.domainLayer == UnitDomainLayer.Air)
+                    layerAllows = (_camLayer != BattlefieldCameraLayer.Underground);
+                else if (Profile.domainLayer == UnitDomainLayer.Subterranean)
+                    layerAllows = (_camLayer != BattlefieldCameraLayer.Orbital) || (Stance == UnitStance.Surfaced);
+            }
+
+            bool show = _fogVisible && layerAllows;
+            if (_visualRoot != null) _visualRoot.gameObject.SetActive(show);
+            if (_groundProjector != null) _groundProjector.gameObject.SetActive(show);
+            if (_selectionRing != null) _selectionRing.gameObject.SetActive(show && IsSelected);
             BoxCollider col = GetComponent<BoxCollider>();
-            if (col != null) col.enabled = visible;
+            if (col != null) col.enabled = show;
         }
 
         public void SnapToHex(Vector2Int hex, long seed, WorldBiomePreset preset)
@@ -352,6 +405,80 @@ namespace FactionCommand.Units
             CurrentWounds = Mathf.Max(1, CurrentWounds - Mathf.Max(1, damage));
             _recoil = 1.2f;
             return $"{DisplayName} took -{damage} HP from {hazardName} ({CurrentWounds}/{MaxWounds} HP)!";
+        }
+
+        /// <summary>
+        /// Action 1 for Underground Mole: ENTERS the current tile at surface level (costs 1 Action / 1 Turn).
+        /// Once entered underground, the Mole digs into adjacent tiles at a 45° angle (+1 LV / 0° / -1 LV).
+        /// </summary>
+        public string EnterTileAtSurface(long seed, WorldBiomePreset preset)
+        {
+            if (Profile.domainLayer != UnitDomainLayer.Subterranean)
+                return $"{DisplayName} is not an Underground digger.";
+            if (Stance == UnitStance.Burrowed)
+                return $"{DisplayName} is already underground at LV {CurrentElevationLayer} — pick 45° UP / FLAT / 45° DOWN & click an adjacent hex!";
+
+            HexTileData surf = HexMath.SampleTile(seed, preset, AnchorHex.x, AnchorHex.y);
+            CurrentElevationLayer = Mathf.Max(-8, surf.Elevation - 1);
+            BurrowDepthTiles = Mathf.Max(1, surf.Elevation - CurrentElevationLayer);
+            Stance = UnitStance.Burrowed;
+            _targetBodyRot = Quaternion.Euler(45f, 0f, 0f); // Exact 45° entry pitch!
+
+            HexMath.StampTunnelLayer(AnchorHex, CurrentElevationLayer);
+            transform.position = ComputeMoleWorldPosition(AnchorHex, CurrentElevationLayer, seed, preset);
+            InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+            SpawnDiggingBurst(HexMath.HexToWorld(AnchorHex.x, AnchorHex.y, surf.TopY));
+            ApplyCombinedVisibility();
+
+            return $"{DisplayName} ENTERED TILE ({AnchorHex.x},{AnchorHex.y}) AT SURFACE LEVEL -> LV {CurrentElevationLayer} [1 ACTION USED]. Next turn: dig 45° into an adjacent tile!";
+        }
+
+        /// <summary>
+        /// Dig into ONE adjacent hex tile at an exact 45° angle (slope -1 = 45° DOWN, 0 = FLAT 0°, +1 = 45° UP).
+        /// Costs 1 Action / 1 Turn!
+        /// </summary>
+        public bool TryDigAdjacentAt45Deg(Vector2Int nextHex, int slopeDelta, long seed, WorldBiomePreset preset, out string feedback)
+        {
+            if (Stance != UnitStance.Burrowed)
+            {
+                feedback = $"{DisplayName} IS ON THE SURFACE — CLICK 'ENTER TILE' (1 ACTION) BEFORE DIGGING UNDERGROUND!";
+                return false;
+            }
+            if (HexMath.HexDistance(AnchorHex, nextHex) != 1)
+            {
+                feedback = $"TURN-BASED 45° DIGGING: CLICK AN ADJACENT HEX (1 TILE = 1 ACTION)! CURRENT ANGLE: {DigSlopeLabel}";
+                return false;
+            }
+
+            HexTileData nextTile = HexMath.SampleTile(seed, preset, nextHex.x, nextHex.y);
+            if (nextTile.IsImpassableForUnderground)
+            {
+                feedback = $"BLOCKED: CANNOT DIG INTO {nextTile.Biome.ToString().ToUpperInvariant()} AT ({nextHex.x},{nextHex.y})!";
+                return false;
+            }
+
+            int clampedSlope = Mathf.Clamp(slopeDelta, -1, 1);
+            int nextLayer = CurrentElevationLayer + clampedSlope;
+            if (nextLayer < -8)
+            {
+                feedback = "BLOCKED: SOLID BEDROCK AT LV -8 — SWITCH TO FLAT (0°) OR 45° UP (+1 LV)!";
+                return false;
+            }
+            if (nextLayer > nextTile.Elevation)
+            {
+                feedback = $"BLOCKED: DIGGING 45° UP INTO ({nextHex.x},{nextHex.y}) EXCEEDS SURFACE LV {nextTile.Elevation} — SWITCH TO FLAT (0°) OR 45° DOWN!";
+                return false;
+            }
+
+            var singleStep = new List<(Vector2Int hex, int layer)> { (nextHex, nextLayer) };
+            MoveAlongMole3DPath(singleStep, seed, preset);
+
+            bool breaching = (nextLayer == nextTile.Elevation);
+            string angleTxt = clampedSlope > 0 ? "45° UP (+1 LV)" : (clampedSlope < 0 ? "45° DOWN (-1 LV)" : "FLAT (0°)");
+            feedback = breaching
+                ? $"{DisplayName} DUG {angleTxt} INTO ({nextHex.x},{nextHex.y}) & BREACHED SURFACE LV {nextLayer} [1 ACTION USED]!"
+                : $"{DisplayName} DUG {angleTxt} INTO ({nextHex.x},{nextHex.y}) -> LV {nextLayer} ({nextTile.Elevation - nextLayer} LAYER(S) DEEP) [1 ACTION USED]!";
+            return true;
         }
 
         /// <summary>Moves the Underground Mole strictly ±1 elevation layer vertically on its current hex.</summary>
@@ -411,9 +538,9 @@ namespace FactionCommand.Units
                 Quaternion startRot = transform.rotation;
                 Quaternion endRot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : startRot;
 
-                // Tilt drill nose up when climbing +1 layer, down when diving -1 layer, level when boring horizontally!
-                _targetBodyRot = dLayer > 0 ? Quaternion.Euler(-24f, 0f, 0f)
-                               : (dLayer < 0 ? Quaternion.Euler(26f, 0f, 0f) : Quaternion.identity);
+                // Exact 45° pitch when digging UP (+1 layer) or DOWN (-1 layer) into the next tile!
+                _targetBodyRot = dLayer > 0 ? Quaternion.Euler(-45f, 0f, 0f)
+                               : (dLayer < 0 ? Quaternion.Euler(45f, 0f, 0f) : Quaternion.identity);
 
                 float stepDur = 0.28f;
                 float t = 0f;

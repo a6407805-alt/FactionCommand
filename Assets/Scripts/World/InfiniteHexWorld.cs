@@ -241,6 +241,11 @@ namespace FactionCommand.World
                 backdrop?.SetBattleCameraLayer(layer);
             }
 
+            // Enforce strict per-unit layer visibility across all 5 camera views:
+            // Orbital units hidden outside [4] ORBITAL; burrowed Underground units hidden inside [4] ORBITAL!
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i] != null) Units[i].SetCameraLayerVisibility(layer);
+
             OnCameraLayerChanged?.Invoke(layer);
             if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
         }
@@ -456,11 +461,28 @@ namespace FactionCommand.World
             NotifyFeedback($"WEATHER SHIFTED: {_weather.HudSummary()}");
         }
 
+        public int CountReadyPlayerUnits(out int totalPlayerUnits)
+        {
+            totalPlayerUnits = 0;
+            int ready = 0;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                if (Units[i] == null || Units[i].TeamId != 0) continue;
+                totalPlayerUnits++;
+                if (Units[i].CanActThisTurn) ready++;
+            }
+            return ready;
+        }
+
         public void AdvanceBattleTurn(int battleRound)
         {
-            // New Battle Round: every unit gets its move, layer change and manual shots back.
+            // New Battle Round: refresh every unit's turn Action Point (1/1 AP), move, layer change, and manual shots.
             for (int i = 0; i < Units.Count; i++)
-                if (Units[i] != null) Units[i].ResetRoundBudgets();
+            {
+                if (Units[i] == null) continue;
+                Units[i].ResetRoundBudgets();
+                Units[i].RefreshTurnActions();
+            }
 
             // Advance season every 2 Battle Rounds (Spring -> Summer -> Fall -> Winter) so terrain & disasters evolve!
             if (battleRound > 1 && (battleRound % 2 == 1))
@@ -470,7 +492,7 @@ namespace FactionCommand.World
             {
                 _weather.AdvanceTurnWindAndWeather(battleRound);
                 RefreshFogOfWar();
-                NotifyFeedback($"ROUND {battleRound} ({HexMath.ActiveSeason.ToString().ToUpperInvariant()}) — WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}° ({_weather.CurrentWeather.ToString().ToUpperInvariant()})");
+                NotifyFeedback($"TURN {battleRound} STARTED — ALL UNITS REFRESHED (1/1 AP) · {HexMath.ActiveSeason.ToString().ToUpperInvariant()} · WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}°");
             }
             _disasters?.SpreadActiveLava(_streamFocus, this);
             _disasters?.MaybeTriggerTurnDisaster(battleRound, _streamFocus, this);
@@ -591,7 +613,7 @@ namespace FactionCommand.World
                 }
             }
 
-            // 2. Otherwise issue a slope-limited A* MOVE order (or 3D layer-by-layer ±1 tunnel path for Underground Moles!)
+            // 2. Turn-based MOVE / 45° DIG order (every move / dig / entry = 1 Action = 1 Turn for that unit!)
             if (SelectedUnit != null && SelectedUnit.TeamId == LocalTeamId && HasHoveredTile)
             {
                 Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
@@ -603,7 +625,6 @@ namespace FactionCommand.World
                     return;
                 }
 
-                // DESIGN GUESS v1: a transatmospheric lifter's layer change uses its whole move for the round.
                 if (SelectedUnit.IsTransiting)
                 {
                     NotifyFeedback($"{SelectedUnit.DisplayName} is mid-transit between layers.");
@@ -614,29 +635,61 @@ namespace FactionCommand.World
                     NotifyFeedback($"{SelectedUnit.DisplayName} used this round's move to change layer — END TURN to move again.");
                     return;
                 }
+                if (!SelectedUnit.CanActThisTurn)
+                {
+                    NotifyFeedback($"{SelectedUnit.DisplayName.ToUpperInvariant()} HAS 0/1 ACTIONS LEFT THIS TURN — PRESS TAB OR CLICK END TURN!");
+                    return;
+                }
 
                 if (SelectedUnit.Profile.domainLayer == UnitDomainLayer.Subterranean)
                 {
-                    if (Occupancy.FindMole3DPath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<(Vector2Int hex, int layer)> molePath, out string moleReason))
+                    if (SelectedUnit.Stance == UnitStance.Burrowed)
                     {
-                        Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
-                        SelectedUnit.MoveAlongMole3DPath(molePath, ActiveSeed, ActivePreset);
-                        RefreshFogOfWar();
-                        NotifyFeedback($"{SelectedUnit.DisplayName}: {moleReason}");
-                        OnHoveredTileChanged?.Invoke(HoveredTile);
+                        // Underground Mole: strictly digs 1 adjacent hex at 45° Up / Flat 0° / 45° Down (1 Action!)
+                        if (Occupancy.GetOccupant(dest.x, dest.y, UnitDomainLayer.Subterranean) != null)
+                        {
+                            NotifyFeedback($"BLOCKED: ANOTHER UNDERGROUND UNIT ALREADY OCCUPIES ({dest.x},{dest.y}).");
+                            return;
+                        }
+                        if (SelectedUnit.TryDigAdjacentAt45Deg(dest, SelectedUnit.PreferredDigSlope, ActiveSeed, ActivePreset, out string digMsg))
+                        {
+                            SelectedUnit.TryConsumeAction(out _);
+                            Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
+                            RefreshFogOfWar();
+                            NotifyFeedback(digMsg);
+                            OnHoveredTileChanged?.Invoke(HoveredTile);
+                        }
+                        else
+                        {
+                            NotifyFeedback(digMsg);
+                        }
                     }
                     else
                     {
-                        NotifyFeedback(moleReason);
+                        // Surface Mole moves on surface like a ground rig (1 Action) until it clicks ENTER TILE!
+                        if (Occupancy.FindTraversablePath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<Vector2Int> surfPath, out string sReason))
+                        {
+                            SelectedUnit.TryConsumeAction(out _);
+                            Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
+                            SelectedUnit.MoveAlongPath(surfPath, ActiveSeed, ActivePreset);
+                            RefreshFogOfWar();
+                            NotifyFeedback($"{SelectedUnit.DisplayName} ROLLED ON SURFACE TO ({dest.x},{dest.y}) [1 ACTION USED] — CLICK 'ENTER TILE' NEXT TURN TO DIG!");
+                            OnHoveredTileChanged?.Invoke(HoveredTile);
+                        }
+                        else
+                        {
+                            NotifyFeedback(sReason);
+                        }
                     }
                 }
                 else if (Occupancy.FindTraversablePath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<Vector2Int> path, out string reason))
                 {
+                    SelectedUnit.TryConsumeAction(out _);
                     Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
                     SelectedUnit.MoveAlongPath(path, ActiveSeed, ActivePreset);
                     SelectedUnit.MarkMovedThisRound();
                     RefreshFogOfWar();
-                    NotifyFeedback($"{SelectedUnit.DisplayName} MOVING ({path.Count} HEXES) TO ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
+                    NotifyFeedback($"{SelectedUnit.DisplayName} MOVED ({path.Count} HEXES) TO ({dest.x}, {dest.y}) [1 ACTION USED]");
                     OnHoveredTileChanged?.Invoke(HoveredTile);
                 }
                 else
@@ -671,9 +724,26 @@ namespace FactionCommand.World
                 return;
             }
 
+            // Free angle-selection buttons (do NOT spend your turn action — choosing 45° angle prepares your next dig!)
+            if (actionKey == "CYCLE_DIG_ANGLE")
+            {
+                if (SelectedUnit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                {
+                    SelectedUnit.PreferredDigSlope = SelectedUnit.PreferredDigSlope == -1 ? 0 : (SelectedUnit.PreferredDigSlope == 0 ? 1 : -1);
+                    NotifyFeedback($"{SelectedUnit.DisplayName} DRILL ANGLE SET TO {SelectedUnit.DigSlopeLabel} — Click any adjacent hex to dig (1 Action)!");
+                }
+                return;
+            }
+
             if (_turns != null && _turns.IsMatchActive)
             {
                 QueuePlannedAction(actionKey);
+                return;
+            }
+
+            if (!SelectedUnit.TryConsumeAction(out string apErr))
+            {
+                NotifyFeedback(apErr);
                 return;
             }
 
@@ -687,42 +757,40 @@ namespace FactionCommand.World
                         : (HasHoveredTile ? HexMath.HexToWorld(HoveredTile.Q, HoveredTile.R, HoveredTile.TopY) : SelectedUnit.transform.position + SelectedUnit.transform.forward * 6f);
                     SelectedUnit.FireWeaponAt(aimPos);
                     string wLabel = SelectedUnit.Profile.unitClass == UnitClass.Space ? "ORBITAL BARRAGE" : "WEAPON FIRE";
-                    NotifyFeedback($"{SelectedUnit.DisplayName}: {wLabel}" + (target != null ? $" -> {target.DisplayName}!" : "!"));
+                    NotifyFeedback($"{SelectedUnit.DisplayName}: {wLabel}" + (target != null ? $" -> {target.DisplayName} [1 ACTION USED]!" : " [1 ACTION USED]!"));
                     break;
                 }
                 case "COVER":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;
                 case "PRONE":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.ProneInCover, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.ProneInCover, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;
                 case "BRACE":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Braced, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Braced, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;
                 case "OVERWATCH":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.HoverOverwatch, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.HoverOverwatch, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;
                 case "STAND":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Standing, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Standing, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
+                    break;
+                case "ENTER_TILE":
+                    NotifyFeedback(SelectedUnit.EnterTileAtSurface(ActiveSeed, ActivePreset));
+                    RefreshFogOfWar();
                     break;
                 case "BURROW":
-                    NotifyFeedback(SelectedUnit.StepBurrowLayer(-1, ActiveSeed, ActivePreset));
+                case "DIG_DOWN":
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(-1, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     RefreshFogOfWar();
                     break;
                 case "SURFACE":
-                    NotifyFeedback(SelectedUnit.StepBurrowLayer(+1, ActiveSeed, ActivePreset));
-                    RefreshFogOfWar();
-                    break;
                 case "DIG_UP":
-                    NotifyFeedback(SelectedUnit.StepBurrowLayer(+1, ActiveSeed, ActivePreset));
-                    RefreshFogOfWar();
-                    break;
-                case "DIG_DOWN":
-                    NotifyFeedback(SelectedUnit.StepBurrowLayer(-1, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.StepBurrowLayer(+1, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     RefreshFogOfWar();
                     break;
                 case "BROADSIDE":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.NavalBroadside, ActiveSeed, ActivePreset));
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.NavalBroadside, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;
                 case "ASCEND":
                 case "DESCEND":
@@ -1003,16 +1071,13 @@ namespace FactionCommand.World
                 canTakeCover = false, canGoProne = false, canFireWeapon = true
             }, 0, new Vector2Int(-2, -3), 0);
 
-            // 7. Player Underground Siege Drill burrowed at (0, 0) with visible tunnel trail from (-1, 0) — overlaps Ground/Air/Space!
-            HexMath.StampTunnelHex(new Vector2Int(-1, 0));
-            HexMath.StampTunnelHex(new Vector2Int(0, 0));
+            // 7. Player Underground Mole Drill starts ON THE SURFACE at (0,0) — click 'ENTER TILE' (1 Action), then dig 45° into adjacent tiles!
             SpawnUnit(new UnitProfile
             {
                 id = "termite-drill", name = "Termite Siege Drill", unitClass = UnitClass.Underground,
                 domainLayer = UnitDomainLayer.Subterranean, footprint = UnitFootprint.SingleHex,
                 canTakeCover = false, canGoProne = false, canFireWeapon = true, canBurrow = true
             }, 0, new Vector2Int(0, 0), 0);
-            NotifyTunnelHexMutated(new Vector2Int(0, 0));
 
             // 8. Player Lancer Orbital Lifter: spawns on the GROUND, then climbs Ground -> Air -> Orbit one layer per round ([E]/[Q] or LIFT/LAND).
             SpawnUnit(new UnitProfile

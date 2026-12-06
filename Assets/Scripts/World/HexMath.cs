@@ -475,137 +475,124 @@ namespace FactionCommand.World
             out float elevF, out float moisture, out float temp, out float duneWave,
             out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay)
         {
-            float nx = wp.x * 0.030f;
-            float nz = wp.z * 0.030f;
+            // Broad, gentle topographic frequency so hills, mountains & canyons step smoothly ±1 stacked tile per hex (ZERO sheer pits!)
+            float nx = wp.x * 0.017f;
+            float nz = wp.z * 0.017f;
 
             float cont = Fbm(seed, nx * 0.55f, nz * 0.55f, 11u, 3);
-            float detail = Fbm(seed, nx * 1.45f, nz * 1.45f, 53u, 2);
-            moisture = Fbm(seed, nx * 0.65f, nz * 0.65f, 101u, 3);
-            temp = Fbm(seed, nx * 0.42f, nz * 0.42f, 211u, 2);
+            float detail = Fbm(seed, nx * 1.35f, nz * 1.35f, 53u, 2);
+            moisture = Fbm(seed, nx * 0.85f, nz * 0.85f, 101u, 3);
+            temp = Fbm(seed, nx * 0.55f, nz * 0.55f, 211u, 2);
 
-            // Broad smooth mountain massifs (tall & gradual Lv 3 -> 4 -> 5 -> ... -> 18!)
-            float massifRaw = Fbm(seed, nx * 0.56f + 4.2f, nz * 0.56f - 1.9f, 307u, 3);
-            float mountainDome = SmoothStep01(0.54f, 0.90f, massifRaw);
+            // Broad gradual mountain massifs rising gently 1 tile per hex up to towering snow peaks (Lv 12..16)!
+            float massifRaw = Fbm(seed, nx * 0.58f + 4.2f, nz * 0.58f - 1.9f, 307u, 3);
+            float mountainDome = SmoothStep01(0.54f, 0.94f, massifRaw);
             float peakBoost = Mathf.Pow(mountainDome, 1.35f);
 
-            // Winding fault-line canyons / abyssal ravines with wide terraced walls
-            float faultRaw = Fbm(seed, nx * 0.50f - 2.3f, nz * 0.50f + 5.1f, 521u, 3);
+            // Wide terraced canyons / river valleys (gradual stepped descent Lv 2 -> 1 -> 0 -> -1 -> -2 -> -3 -> -4, never vertical black shafts!)
+            float faultRaw = Fbm(seed, nx * 0.52f - 2.3f, nz * 0.52f + 5.1f, 521u, 3);
             float faultDist = Mathf.Abs(faultRaw - 0.50f);
 
-            // Narrow dual orthogonal ramp trails — GUARANTEES >= 2 gradual stepped ways up every peak & down into every ravine!
-            float rampWarp = Fbm(seed, nx * 0.85f, nz * 0.85f, 743u, 2) * 1.4f;
-            float bandA = Mathf.Abs(Mathf.Sin(wp.x * 0.14f + wp.z * 0.06f + rampWarp));
-            float bandB = Mathf.Abs(Mathf.Sin(wp.z * 0.14f - wp.x * 0.06f - rampWarp));
+            // Dual orthogonal winding pass trails — guarantees >=2 gentle switchback paths across every range & canyon
+            float rampWarp = Fbm(seed, nx * 1.1f, nz * 1.1f, 743u, 2) * 1.3f;
+            float bandA = Mathf.Abs(Mathf.Sin(wp.x * 0.11f + wp.z * 0.05f + rampWarp));
+            float bandB = Mathf.Abs(Mathf.Sin(wp.z * 0.11f - wp.x * 0.05f - rampWarp));
             float rampStrength = Mathf.Max(
                 1f - SmoothStep01(0.03f, 0.18f, bandA),
                 1f - SmoothStep01(0.03f, 0.18f, bandB));
 
-            float duneWarp = Fbm(seed, nx * 1.1f, nz * 1.1f, 641u, 2) * 2.1f;
-            duneWave = 0.5f + 0.5f * Mathf.Sin((wp.x * 0.30f + wp.z * 0.18f) + duneWarp);
+            // Rolling wind-sculpted desert sand dune waves
+            float duneWarp = Fbm(seed, nx * 1.4f, nz * 1.4f, 641u, 2) * 1.8f;
+            duneWave = 0.5f + 0.5f * Mathf.Sin((wp.x * 0.24f + wp.z * 0.14f) + duneWarp);
 
             float elevBias = 0f;
-            float mountainScale = 16.5f;
-            float ravineWidth = 0.072f;
+            float mountainScale = 11.5f;
+            float ravineWidth = 0.095f;
             switch (preset)
             {
                 case WorldBiomePreset.Archipelago:
-                    elevBias = -1.6f; moisture += 0.20f; mountainScale = 12.5f; break;
+                    elevBias = -1.4f; moisture += 0.20f; mountainScale = 9.0f; break;
                 case WorldBiomePreset.Highlands:
-                    elevBias = 1.6f; mountainScale = 19.0f; break;
+                    elevBias = 1.4f; mountainScale = 14.0f; break;
                 case WorldBiomePreset.DesertCanyon:
-                    moisture -= 0.38f; temp += 0.28f; ravineWidth = 0.090f; mountainScale = 13.5f; break;
+                    moisture -= 0.38f; temp += 0.28f; ravineWidth = 0.115f; mountainScale = 10.0f; break;
                 case WorldBiomePreset.FrozenPeaks:
-                    temp -= 0.45f; elevBias = 1.2f; mountainScale = 18.5f; break;
+                    temp -= 0.45f; elevBias = 1.0f; mountainScale = 13.5f; break;
                 case WorldBiomePreset.VolcanicCaldera:
-                    temp += 0.34f; elevBias = 1.0f; mountainScale = 18.0f; break;
+                    temp += 0.34f; elevBias = 0.8f; mountainScale = 13.0f; break;
                 case WorldBiomePreset.StormShattered:
-                    elevBias = -0.3f; moisture += 0.24f; ravineWidth = 0.085f; mountainScale = 17.0f; break;
+                    elevBias = -0.2f; moisture += 0.24f; ravineWidth = 0.105f; mountainScale = 12.0f; break;
             }
 
-            // Lush gradual baseline: Lv 1..3 plains -> Lv 4..7 rolling foothills -> Lv 8..19 towering alpine mountains!
-            elevF = 2.2f + (cont - 0.46f) * 6.5f + (detail - 0.5f) * 1.2f + peakBoost * mountainScale + elevBias;
+            // Smooth rolling hills baseline (Lv 1..4) -> terraced foothills (Lv 4..7) -> tall gradual mountains (Lv 8..15)!
+            elevF = 2.0f + (cont - 0.46f) * 5.2f + (detail - 0.5f) * 0.95f + peakBoost * mountainScale + elevBias;
 
-            // Showcase coastal naval bay (south) with gentle sloped beaches around it!
+            // Showcase coastal naval bay (south) with wide, gentle sloped sandy beaches (Lv 0 -> Lv 1 -> Lv 2)!
             isShowcaseBay = (q >= -3 && q <= 0 && r <= -3 && r >= -5) || (q == -2 && r == -2) || (q == -1 && r == -2);
             Vector3 bayCenter = HexToWorld(-2, -3);
             float distBay = Vector3.Distance(wp, bayCenter);
-            if (!isShowcaseBay && distBay < 6.5f)
+            if (!isShowcaseBay && distBay < 10.5f)
             {
-                float beachT = SmoothStep01(2.2f, 6.5f, distBay);
-                elevF = Mathf.Lerp(1.1f, Mathf.Min(elevF, 3.0f), beachT);
+                float beachT = SmoothStep01(2.6f, 10.5f, distBay);
+                elevF = Mathf.Lerp(0.95f, Mathf.Min(elevF, 3.2f), beachT);
             }
 
-            // Smooth central staging valley around (0,0) so starter armies deploy on Lv 2..3 green terrain
+            // Smooth central staging valley around (0,0)
             float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
-            bool inOriginSafe = distOrigin < 7.0f && !isShowcaseBay;
-            if (distOrigin < 7.0f && !isShowcaseBay)
+            bool inOriginSafe = distOrigin < 8.0f && !isShowcaseBay;
+            if (distOrigin < 8.0f && !isShowcaseBay)
             {
-                float blend = SmoothStep01(4.0f, 7.0f, distOrigin);
-                elevF = Mathf.Lerp(2.1f, elevF, blend);
+                float blend = SmoothStep01(4.2f, 8.0f, distOrigin);
+                elevF = Mathf.Lerp(2.0f, elevF, blend);
             }
 
-            // Towering gradual Snow-Capped Mountain to the north-west around (-1, 6) with 2 smooth switchback climbs!
-            Vector3 mtnW = HexToWorld(-1, 6);
+            // Wide gradual terraced Alpine Mountain to the north-west around (-2, 9) — rises smoothly ~1 tile per hex up to Lv 11!
+            Vector3 mtnW = HexToWorld(-2, 9);
             float distShowcaseMtn = Vector3.Distance(wp, mtnW);
-            if (distShowcaseMtn < 9.5f && !isShowcaseBay)
+            if (distShowcaseMtn < 16.5f && !isShowcaseBay)
             {
-                float cone01 = 1f - SmoothStep01(0.4f, 9.5f, distShowcaseMtn);
+                float cone01 = 1f - SmoothStep01(0.5f, 16.5f, distShowcaseMtn);
                 float ang = Mathf.Atan2(wp.z - mtnW.z, wp.x - mtnW.x);
-                float dualRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang - 0.4f)), 5f);
-                float mtnH = 2.0f + cone01 * (13.5f - dualRamp * 2.8f);
+                float dualRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang - 0.4f)), 4f);
+                float mtnH = 2.0f + cone01 * (9.5f - dualRamp * 2.0f);
                 elevF = Mathf.Max(elevF, mtnH);
             }
 
-            // Towering gradual Active Volcano to the north-east around (5, 4) with glowing caldera & 2 rock shoulders!
-            Vector3 volcW = HexToWorld(5, 4);
+            // Wide gradual Active Volcano to the north-east around (8, 5) — rises smoothly ~1 tile per hex to glowing caldera Lv 10!
+            Vector3 volcW = HexToWorld(8, 5);
             float distShowcaseVolc = Vector3.Distance(wp, volcW);
-            if (distShowcaseVolc < 8.5f && !isShowcaseBay)
+            if (distShowcaseVolc < 15.0f && !isShowcaseBay)
             {
-                float cone01 = 1f - SmoothStep01(0.4f, 8.5f, distShowcaseVolc);
+                float cone01 = 1f - SmoothStep01(0.5f, 15.0f, distShowcaseVolc);
                 float ang = Mathf.Atan2(wp.z - volcW.z, wp.x - volcW.x);
-                float volcRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang + 0.5f)), 5f);
-                float volcH = 2.0f + cone01 * (11.8f - volcRamp * 2.6f);
+                float volcRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang + 0.5f)), 4f);
+                float volcH = 2.0f + cone01 * (8.5f - volcRamp * 1.8f);
                 elevF = Mathf.Max(elevF, volcH);
             }
 
-            // Deep gradual terraced Ravine gorge to the west around (-6, 1) with 2 gentle crossing ramps!
-            Vector3 ravW = HexToWorld(-6, 1);
-            float distShowcaseRav = Mathf.Abs((wp.x - ravW.x) * 0.85f + (wp.z - ravW.z) * 0.52f);
-            float alongShowcaseRav = Mathf.Abs((wp.z - ravW.z) * 0.85f - (wp.x - ravW.x) * 0.52f);
-            bool inShowcaseRavine = distOrigin > 5.0f && !isShowcaseBay && distShowcaseRav < 4.8f && alongShowcaseRav < 14f;
-
+            // Wide gradual terraced Canyon Ravine to the west — descends smoothly Lv 2 -> 1 -> 0 -> -1 -> -2 -> -3 -> -4 (NEVER a black pit!)
             isRavine = false;
-            if (inShowcaseRavine)
+            if (!inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f)
             {
-                float depth01 = 1f - SmoothStep01(0.8f, 4.8f, distShowcaseRav);
-                float ravRamp = 1f - SmoothStep01(0.5f, 2.3f, Mathf.Abs(alongShowcaseRav - 4.2f));
-                float targetDepth = Mathf.Lerp(-7.0f, -1.6f, ravRamp * 0.68f);
+                float depth01 = 1f - SmoothStep01(0.010f, ravineWidth, faultDist);
+                float targetDepth = Mathf.Lerp(-4.0f, -1.2f, rampStrength * 0.65f);
                 elevF = Mathf.Lerp(elevF, targetDepth, depth01);
-                if (elevF < -0.3f) isRavine = true;
-            }
-            else if (!inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f)
-            {
-                float depth01 = 1f - SmoothStep01(0.012f, ravineWidth, faultDist);
-                float targetDepth = Mathf.Lerp(-7.5f, -2.2f, rampStrength * 0.62f);
-                elevF = Mathf.Lerp(elevF, targetDepth, depth01);
-                if (elevF < -0.3f) isRavine = true;
+                if (elevF < -0.35f) isRavine = true;
             }
 
-            // Smooth mountain flanks along the 2 dual ramp trails so EVERY peak has >=2 gradual climbs!
             if (elevF > 4.5f && rampStrength > 0.45f)
             {
                 float excess = elevF - 3.5f;
-                elevF = 3.5f + excess * Mathf.Lerp(1f, 0.72f, (rampStrength - 0.45f) / 0.55f);
+                elevF = 3.5f + excess * Mathf.Lerp(1f, 0.78f, (rampStrength - 0.45f) / 0.55f);
             }
 
-            // Only flag narrow, clean switchback ramp hexes on steep mountain slopes or ravine walls
-            isRampPass = rampStrength > 0.84f && (elevF >= 4.5f || elevF <= -1.0f) && !isShowcaseBay;
+            isRampPass = rampStrength > 0.86f && (elevF >= 4.5f || elevF <= -1.0f) && !isShowcaseBay;
 
-            float volcNoise = Fbm(seed, nx * 0.46f + 11.7f, nz * 0.46f - 8.3f, 881u, 2);
-            float volcThreshold = preset == WorldBiomePreset.VolcanicCaldera ? 0.64f : 0.79f;
-            isVolcanoCenter = (q == 5 && r == 4) || (volcNoise > volcThreshold && elevF >= 10.5f && !inOriginSafe && !isShowcaseBay);
+            float volcNoise = Fbm(seed, nx * 0.55f + 11.7f, nz * 0.55f - 8.3f, 881u, 2);
+            float volcThreshold = preset == WorldBiomePreset.VolcanicCaldera ? 0.65f : 0.80f;
+            isVolcanoCenter = (q == 8 && r == 5) || (volcNoise > volcThreshold && elevF >= 8.5f && !inOriginSafe && !isShowcaseBay);
             isVolcanoSlope = (distShowcaseVolc > 0.5f && distShowcaseVolc < 3.4f) ||
-                             (volcNoise > volcThreshold - 0.055f && elevF >= 7.5f && !inOriginSafe && !isShowcaseBay);
+                             (volcNoise > volcThreshold - 0.055f && elevF >= 6.5f && !inOriginSafe && !isShowcaseBay);
         }
 
         /// <summary>
@@ -620,10 +607,10 @@ namespace FactionCommand.World
                 out float elevF, out float moisture, out float temp, out float duneWave,
                 out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay);
 
-            // Local 1-ring smoothing along ramp corridors & steep transitions so gradients step cleanly (±1..2 Lv)
-            if (isRampPass)
+            // Universal gentle 1-ring topographic smoothing (prevents ANY sheer vertical sinkholes or abrupt cliff spikes!)
+            if (!isShowcaseBay && !isVolcanoCenter)
             {
-                float sum = elevF * 2f;
+                float sum = elevF * 2.5f;
                 for (int i = 0; i < 6; i++)
                 {
                     Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
@@ -631,7 +618,7 @@ namespace FactionCommand.World
                         out float nElev, out _, out _, out _, out _, out _, out _, out _, out _);
                     sum += nElev;
                 }
-                elevF = sum / 8f;
+                elevF = sum / 8.5f;
             }
 
             int elevation;

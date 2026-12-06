@@ -119,13 +119,13 @@ namespace FactionCommand.World
             _cameraLayer = layer;
             if (!_active || _root == null) return;
 
-            // Show full Orbital Layer & Grid in Orbital View; keep subtle obstacles visible overhead in Air View; hide in Ground/Underground!
-            bool showObstacles = (layer == BattlefieldCameraLayer.Orbital || layer == BattlefieldCameraLayer.Air);
-            bool showGrid = (layer == BattlefieldCameraLayer.Orbital);
+            // STRICT VISIBILITY RULE: Orbital junk, debris, hulks, satellites & grid are ONLY visible inside [4] ORBITAL view!
+            // Lower views (Air, Ground, Underground, 3rd Person) CANNOT see Orbital clutter overhead.
+            bool showOrbital = (layer == BattlefieldCameraLayer.Orbital);
 
-            _root.gameObject.SetActive(showObstacles);
-            if (_gridObj != null) _gridObj.SetActive(showGrid);
-            if (showObstacles) RefreshAroundFocus(force: true);
+            _root.gameObject.SetActive(showOrbital);
+            if (_gridObj != null) _gridObj.SetActive(showOrbital);
+            if (showOrbital) RefreshAroundFocus(force: true);
         }
 
         private void Update()

@@ -171,50 +171,29 @@ namespace FactionCommand.World
                     Quaternion hexRot = HexRotations[HexMath.HashHex(seed, q, r, 41u) % 6u];
 
                     int topMat, wallMat;
-                    CachedMeshData tileMesh;
                     bool isFlatWater = false;
                     switch (tile.Biome)
                     {
-                        case HexBiome.Water:     topMat = MatWater;       wallMat = MatWater;       tileMesh = _tileWater; isFlatWater = true; break;
-                        case HexBiome.DeepOcean: topMat = MatDeepOcean;   wallMat = MatDeepOcean;   tileMesh = _tileWater; isFlatWater = true; break;
-                        case HexBiome.FrozenIce: topMat = MatFrozenIce;   wallMat = MatFrozenIce;   tileMesh = _tileWater; isFlatWater = true; break;
-                        case HexBiome.Ravine:    topMat = MatRavineFloor; wallMat = MatRavineWall;  tileMesh = _tileRock;  break;
-                        case HexBiome.SandDune:  topMat = MatDuneTop;     wallMat = MatSandWall;    tileMesh = _tileSand;  break;
-                        case HexBiome.Sand:      topMat = MatSandTop;     wallMat = MatSandWall;    tileMesh = _tileSand;  break;
-                        case HexBiome.Swamp:     topMat = MatSwampTop;    wallMat = MatEarthWall;   tileMesh = _tileGrass; break;
-                        case HexBiome.Badlands:  topMat = MatBadlandsTop; wallMat = MatEarthWall;   tileMesh = _tileRock;  break;
-                        case HexBiome.Volcano:   topMat = MatVolcanoRock; wallMat = MatVolcanoRock; tileMesh = _tileRock;  break;
-                        case HexBiome.LavaFlow:  topMat = MatLavaGlow;    wallMat = MatVolcanoRock; tileMesh = _tileRock;  break;
-                        case HexBiome.Highland:  topMat = MatRockTop;     wallMat = MatRockWall;    tileMesh = _tileRock;  break;
-                        case HexBiome.SnowPeak:  topMat = MatSnowTop;     wallMat = MatRockWall;    tileMesh = _tileSnow;  break;
-                        default:                 topMat = MatGrassTop;    wallMat = MatEarthWall;   tileMesh = _tileGrass; break;
+                        case HexBiome.Water:     topMat = MatWater;       wallMat = MatWater;       isFlatWater = true; break;
+                        case HexBiome.DeepOcean: topMat = MatDeepOcean;   wallMat = MatDeepOcean;   isFlatWater = true; break;
+                        case HexBiome.FrozenIce: topMat = MatFrozenIce;   wallMat = MatFrozenIce;   isFlatWater = true; break;
+                        case HexBiome.Ravine:    topMat = MatRavineFloor; wallMat = MatRavineWall;  break;
+                        case HexBiome.SandDune:  topMat = MatDuneTop;     wallMat = MatSandWall;    break;
+                        case HexBiome.Sand:      topMat = MatSandTop;     wallMat = MatSandWall;    break;
+                        case HexBiome.Swamp:     topMat = MatSwampTop;    wallMat = MatEarthWall;   break;
+                        case HexBiome.Badlands:  topMat = MatBadlandsTop; wallMat = MatEarthWall;   break;
+                        case HexBiome.Volcano:   topMat = MatVolcanoRock; wallMat = MatVolcanoRock; break;
+                        case HexBiome.LavaFlow:  topMat = MatLavaGlow;    wallMat = MatVolcanoRock; break;
+                        case HexBiome.Highland:  topMat = MatRockTop;     wallMat = MatRockWall;    break;
+                        case HexBiome.SnowPeak:  topMat = MatSnowTop;     wallMat = MatRockWall;    break;
+                        default:                 topMat = MatGrassTop;    wallMat = MatEarthWall;   break;
                     }
 
-                    if (tileMesh != null)
-                    {
-                        int[] tileSlotMap = isFlatWater
-                            ? new[] { topMat }
-                            : new[] { topMat, wallMat };
-                        AppendMesh(verts, norms, uvs, tris, tileMesh, new Vector3(center.x, topY, center.z), hexRot, tileSlotMap);
-
-                        // Deep cliff skirt down to -6.20 so towering Lv 20 mountains next to Lv -8 ravines never show gaps!
-                        if (!isFlatWater)
-                        {
-                            float skirtTop = topY - 0.48f;
-                            if (skirtTop > -6.20f)
-                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -6.20f, HexMath.HexRadius * 0.968f);
-                        }
-                    }
-                    else
-                    {
-                        float outerR = HexMath.HexRadius * 0.965f;
-                        float innerR = HexMath.HexRadius * 0.865f;
-                        float bevelY = isFlatWater ? topY - 0.03f : topY - 0.075f;
-                        AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
-                        AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
-                        if (!isFlatWater)
-                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -6.20f, outerR);
-                    }
+                    // STACKABLE INTERLOCKING COMBINED HEX TILES:
+                    // Adjacent same-elevation, same-biome tiles seamlessly fuse into ONE LARGE multi-hex plate,
+                    // while every exposed cliff edge builds discrete stacked interlocking hex tiles (1 tile per elevation layer)!
+                    AddStackableCombinedHexTile(verts, norms, uvs, tris[topMat], tris[wallMat],
+                        seed, preset, tile, center, topY, isFlatWater);
 
                     // Active Volcano caldera rim + glowing magma pool + volcanic ash plume emitter!
                     if (tile.Biome == HexBiome.Volcano)
@@ -324,6 +303,159 @@ namespace FactionCommand.World
                 for (int t = 0; t < st.Length; t++)
                     dst.Add(baseIdx + st[t]);
             }
+        }
+
+        // Maps each pointy-top hex edge i (between corner i at 60*i-30 deg and corner i+1 at 60*i+30 deg)
+        // to the exact matching AxialDirection neighbor!
+        // Edge 0 (0 deg, +X): (+1, 0)   | Edge 1 (60 deg, +X+Z): (0, +1)  | Edge 2 (120 deg, -X+Z): (-1, +1)
+        // Edge 3 (180 deg, -X): (-1, 0) | Edge 4 (240 deg, -X-Z): (0, -1) | Edge 5 (300 deg, +X-Z): (+1, -1)
+        private static readonly Vector2Int[] EdgeNeighborDirs =
+        {
+            new Vector2Int( 1,  0),
+            new Vector2Int( 0,  1),
+            new Vector2Int(-1,  1),
+            new Vector2Int(-1,  0),
+            new Vector2Int( 0, -1),
+            new Vector2Int( 1, -1)
+        };
+
+        /// <summary>
+        /// Builds a stackable interlocking hex tile that seamlessly COMBINES with adjacent same-elevation, same-biome
+        /// hexes into one unified large plate, while rendering discrete countable STACKED tile layers along every
+        /// exposed cliff face (each elevation layer = 1 beveled interlocking tile!).
+        /// </summary>
+        private static void AddStackableCombinedHexTile(
+            List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs,
+            List<int> topTris, List<int> wallTris,
+            long seed, WorldBiomePreset preset, HexTileData tile, Vector3 c, float topY, bool isFlatWater)
+        {
+            const float fullR = HexMath.HexRadius * 1.003f;   // Flush join when combined into one large tile plate!
+            const float innerR = HexMath.HexRadius * 0.905f;  // Bevel inner edge on exposed borders
+            const float outerR = HexMath.HexRadius * 0.992f;  // Stackable tile outer rim
+            const float grooveR = HexMath.HexRadius * 0.938f; // Crisp interlocking horizontal seam between stacked tiles!
+
+            // 1. Center top cap shared by all 6 wedges
+            int centerIdx = verts.Count;
+            verts.Add(new Vector3(c.x, topY, c.z));
+            norms.Add(Vector3.up);
+            uvs.Add(new Vector2(c.x * 0.18f, c.z * 0.18f)); // World-space continuous UV so combined plates tile seamlessly!
+
+            for (int i = 0; i < 6; i++)
+            {
+                int n = (i + 1) % 6;
+                Vector2Int nbCoord = new Vector2Int(tile.Q + EdgeNeighborDirs[i].x, tile.R + EdgeNeighborDirs[i].y);
+                HexTileData nb = HexMath.SampleTile(seed, preset, nbCoord.x, nbCoord.y);
+
+                bool nbIsWater = (nb.Biome == HexBiome.Water || nb.Biome == HexBiome.DeepOcean || nb.Biome == HexBiome.FrozenIce);
+                bool samePlate = (isFlatWater && nbIsWater && nb.Biome == tile.Biome)
+                              || (!isFlatWater && !nbIsWater && nb.Elevation == tile.Elevation && SamePlateGroup(tile.Biome, nb.Biome));
+
+                if (samePlate)
+                {
+                    // Seamless flush weld into ONE LARGE COMBINED PLATE (world-space UVs keep grass/rock/sand continuous!)
+                    Vector2 p0 = UnitHex[i] * fullR;
+                    Vector2 p1 = UnitHex[n] * fullR;
+                    int v0 = verts.Count;
+                    verts.Add(new Vector3(c.x + p0.x, topY, c.z + p0.y));
+                    verts.Add(new Vector3(c.x + p1.x, topY, c.z + p1.y));
+                    norms.Add(Vector3.up); norms.Add(Vector3.up);
+                    uvs.Add(new Vector2((c.x + p0.x) * 0.18f, (c.z + p0.y) * 0.18f));
+                    uvs.Add(new Vector2((c.x + p1.x) * 0.18f, (c.z + p1.y) * 0.18f));
+                    topTris.Add(centerIdx);
+                    topTris.Add(v0 + 1);
+                    topTris.Add(v0);
+                }
+                else
+                {
+                    // Exposed border edge: crisp Heroscape top cap + chamfered bevel rim!
+                    Vector2 pi0 = UnitHex[i] * innerR;
+                    Vector2 pi1 = UnitHex[n] * innerR;
+                    int v0 = verts.Count;
+                    verts.Add(new Vector3(c.x + pi0.x, topY, c.z + pi0.y));
+                    verts.Add(new Vector3(c.x + pi1.x, topY, c.z + pi1.y));
+                    norms.Add(Vector3.up); norms.Add(Vector3.up);
+                    uvs.Add(new Vector2((c.x + pi0.x) * 0.18f, (c.z + pi0.y) * 0.18f));
+                    uvs.Add(new Vector2((c.x + pi1.x) * 0.18f, (c.z + pi1.y) * 0.18f));
+                    topTris.Add(centerIdx);
+                    topTris.Add(v0 + 1);
+                    topTris.Add(v0);
+
+                    float bevelDrop = isFlatWater ? 0.03f : 0.065f;
+                    Vector2 po0 = UnitHex[i] * outerR;
+                    Vector2 po1 = UnitHex[n] * outerR;
+                    AddQuad(verts, norms, uvs, isFlatWater ? topTris : wallTris,
+                        new Vector3(c.x + pi0.x, topY,             c.z + pi0.y),
+                        new Vector3(c.x + pi1.x, topY,             c.z + pi1.y),
+                        new Vector3(c.x + po1.x, topY - bevelDrop, c.z + po1.y),
+                        new Vector3(c.x + po0.x, topY - bevelDrop, c.z + po0.y));
+
+                    // Build discrete STACKED INTERLOCKING HEX TILES down the exposed cliff face (1 visible tile per layer!)
+                    if (!isFlatWater)
+                    {
+                        float nbTopY = nb.TopY;
+                        int nbLv = nbIsWater ? 0 : nb.Elevation;
+                        if (tile.Elevation > nbLv)
+                        {
+                            int bottomLv = Mathf.Max(nbLv, tile.Elevation - 16);
+                            for (int lv = tile.Elevation; lv > bottomLv; lv--)
+                            {
+                                float layerTop = (lv == tile.Elevation) ? (topY - bevelDrop) : (lv * HexMath.StepHeight);
+                                float layerBot = (lv - 1) * HexMath.StepHeight;
+                                float lipY = Mathf.Max(layerBot + 0.06f, layerTop - 0.055f);
+                                float grooveY = layerBot + 0.055f;
+
+                                Vector2 pg0 = UnitHex[i] * grooveR;
+                                Vector2 pg1 = UnitHex[n] * grooveR;
+
+                                // Upper chamfer onto stacked tile face (for lower layers below top)
+                                if (lv < tile.Elevation)
+                                {
+                                    AddQuad(verts, norms, uvs, wallTris,
+                                        new Vector3(c.x + pg0.x, layerTop, c.z + pg0.y),
+                                        new Vector3(c.x + pg1.x, layerTop, c.z + pg1.y),
+                                        new Vector3(c.x + po1.x, lipY,     c.z + po1.y),
+                                        new Vector3(c.x + po0.x, lipY,     c.z + po0.y));
+                                }
+
+                                // Solid vertical face of this individual stacked tile!
+                                float faceTop = (lv == tile.Elevation) ? layerTop : lipY;
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, faceTop, c.z + po0.y),
+                                    new Vector3(c.x + po1.x, faceTop, c.z + po1.y),
+                                    new Vector3(c.x + po1.x, grooveY, c.z + po1.y),
+                                    new Vector3(c.x + po0.x, grooveY, c.z + po0.y));
+
+                                // Crisp interlocking undercut seam between stacked tile lv and lv-1!
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, grooveY,  c.z + po0.y),
+                                    new Vector3(c.x + po1.x, grooveY,  c.z + po1.y),
+                                    new Vector3(c.x + pg1.x, layerBot, c.z + pg1.y),
+                                    new Vector3(c.x + pg0.x, layerBot, c.z + pg0.y));
+                            }
+
+                            // Seal bedrock base if neighbor drops slightly below bottomLv
+                            float sealedY = bottomLv * HexMath.StepHeight;
+                            if (sealedY > nbTopY - 0.35f)
+                            {
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, sealedY,        c.z + po0.y),
+                                    new Vector3(c.x + po1.x, sealedY,        c.z + po1.y),
+                                    new Vector3(c.x + po1.x, nbTopY - 0.35f, c.z + po1.y),
+                                    new Vector3(c.x + po0.x, nbTopY - 0.35f, c.z + po0.y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static bool SamePlateGroup(HexBiome a, HexBiome b)
+        {
+            if (a == b) return true;
+            // Grass & Forest share the exact same green grass base plate so forests blend cleanly onto large grass plateaus!
+            if ((a == HexBiome.Grass && b == HexBiome.Forest) || (a == HexBiome.Forest && b == HexBiome.Grass))
+                return true;
+            return false;
         }
 
         private static void AddHexTopCap(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri, Vector3 c, float y, float r)

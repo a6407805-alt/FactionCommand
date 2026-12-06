@@ -67,10 +67,17 @@ namespace FactionCommand.World
         private Material _matSand;
         private Material _matSnow;
         private Material _matCloudRain;
+        private Material _matCloudRainUnder;
         private Material _matCloudClear;
+        private Material _matCloudClearUnder;
         private Material _matCloudSand;
         private Material _matCloudSnow;
         private Material _matWindArrow;
+
+        private Mesh _meshCloudFair;
+        private Mesh _meshCloudRain;
+        private Mesh _meshCloudStorm;
+        private Quaternion _cloudMeshRot = Quaternion.identity;
 
         private sealed class SmogPuff
         {
@@ -87,8 +94,8 @@ namespace FactionCommand.World
         private sealed class TileCloudVisual
         {
             public GameObject Root;
-            public MeshRenderer MainPuff;
-            public MeshRenderer SidePuff;
+            public MeshFilter CloudMf;
+            public MeshRenderer CloudMr;
             public Transform[] Drops;
             public MeshRenderer[] DropMrs;
             public float[] DropY;
@@ -126,36 +133,52 @@ namespace FactionCommand.World
             _matRain       = FactionCommandPalette.CreateUrpLit("WeatherRainMat",FactionCommandPalette.WeatherRain,       0.10f, 0.65f, FactionCommandPalette.WeatherRain * 0.90f);
             _matSand       = FactionCommandPalette.CreateUrpLit("WeatherSandMat",FactionCommandPalette.WeatherSand,       0.05f, 0.15f);
             _matSnow       = FactionCommandPalette.CreateUrpLit("WeatherSnowMat",FactionCommandPalette.WeatherSnow,       0.05f, 0.45f, FactionCommandPalette.WeatherSnow * 0.50f);
-            _matCloudRain  = FactionCommandPalette.CreateUrpLit("CloudRainMat",  FactionCommandPalette.PanelRaised,       0.04f, 0.22f, FactionCommandPalette.HaloBlue * 0.18f);
-            _matCloudClear = FactionCommandPalette.CreateUrpLit("CloudClearMat", FactionCommandPalette.IvoryLight,        0.02f, 0.24f);
-            _matCloudSand  = FactionCommandPalette.CreateUrpLit("CloudSandMat",  FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
-            _matCloudSnow  = FactionCommandPalette.CreateUrpLit("CloudSnowMat",  FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
-            _matWindArrow  = FactionCommandPalette.CreateUrpLit("WindCurrentMat",FactionCommandPalette.WindCurrent,       0.08f, 0.50f, FactionCommandPalette.WindCurrent * 2.2f);
+            _matCloudRain       = FactionCommandPalette.CreateUrpLit("CloudRainMat",       FactionCommandPalette.PanelRaised,       0.04f, 0.22f, FactionCommandPalette.HaloBlue * 0.16f);
+            _matCloudRainUnder  = FactionCommandPalette.CreateUrpLit("CloudRainUnderMat",  FactionCommandPalette.WarboardSlate,     0.05f, 0.16f);
+            _matCloudClear      = FactionCommandPalette.CreateUrpLit("CloudClearMat",      FactionCommandPalette.IvoryLight,        0.02f, 0.24f);
+            _matCloudClearUnder = FactionCommandPalette.CreateUrpLit("CloudClearUnderMat", FactionCommandPalette.MutedAsh,          0.03f, 0.18f);
+            _matCloudSand       = FactionCommandPalette.CreateUrpLit("CloudSandMat",       FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
+            _matCloudSnow       = FactionCommandPalette.CreateUrpLit("CloudSnowMat",       FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
+            _matWindArrow       = FactionCommandPalette.CreateUrpLit("WindCurrentMat",     FactionCommandPalette.WindCurrent,       0.08f, 0.50f, FactionCommandPalette.WindCurrent * 2.2f);
 
-            // Pool 56 per-tile hex cloud objects (each occupies exactly 1 hex at Air Unit altitude Y = 10.6m!)
+            // Load real Blender-sculpted 3D cumulus & storm cloud FBXs!
+            _meshCloudFair  = LoadBlenderCloudMesh("HexMeshes/HexCloud_Fair",  out Quaternion rotA);
+            _meshCloudRain  = LoadBlenderCloudMesh("HexMeshes/HexCloud_Rain",  out _);
+            _meshCloudStorm = LoadBlenderCloudMesh("HexMeshes/HexCloud_Storm", out _);
+            _cloudMeshRot   = rotA;
+
+            // Pool 56 per-tile Blender 3D cloud objects (each occupies 1 hex at Air Unit altitude Y = 10.6m!)
             var rng = new System.Random(4409);
             for (int i = 0; i < 56; i++)
             {
                 var root = new GameObject($"HexCloudTile_{i}");
                 root.transform.SetParent(_cloudsRoot, false);
 
-                GameObject pMain = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                Destroy(pMain.GetComponent<Collider>());
-                pMain.transform.SetParent(root.transform, false);
-                pMain.transform.localPosition = new Vector3(0f, 0.18f, 0f);
-                pMain.transform.localScale = new Vector3(1.55f, 0.72f, 1.50f);
-                MeshRenderer mrMain = pMain.GetComponent<MeshRenderer>();
-                mrMain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                mrMain.receiveShadows = false;
-
-                GameObject pSide = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                Destroy(pSide.GetComponent<Collider>());
-                pSide.transform.SetParent(root.transform, false);
-                pSide.transform.localPosition = new Vector3(0.45f, -0.04f, -0.25f);
-                pSide.transform.localScale = new Vector3(1.10f, 0.54f, 1.05f);
-                MeshRenderer mrSide = pSide.GetComponent<MeshRenderer>();
-                mrSide.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                mrSide.receiveShadows = false;
+                GameObject meshObj;
+                MeshFilter mf;
+                MeshRenderer mr;
+                if (_meshCloudFair != null)
+                {
+                    meshObj = new GameObject("BlenderCloud3D");
+                    meshObj.transform.SetParent(root.transform, false);
+                    meshObj.transform.localPosition = Vector3.zero;
+                    meshObj.transform.localRotation = _cloudMeshRot * Quaternion.Euler(0f, 0f, (i * 60) % 360);
+                    meshObj.transform.localScale = Vector3.one * 1.15f;
+                    mf = meshObj.AddComponent<MeshFilter>();
+                    mf.sharedMesh = _meshCloudFair;
+                    mr = meshObj.AddComponent<MeshRenderer>();
+                }
+                else
+                {
+                    meshObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    Destroy(meshObj.GetComponent<Collider>());
+                    meshObj.transform.SetParent(root.transform, false);
+                    meshObj.transform.localScale = new Vector3(1.55f, 0.72f, 1.50f);
+                    mf = meshObj.GetComponent<MeshFilter>();
+                    mr = meshObj.GetComponent<MeshRenderer>();
+                }
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
 
                 // 3 localized rain/snow streaks dropping strictly INSIDE this 1 hex tile!
                 var drops = new Transform[3];
@@ -180,8 +203,8 @@ namespace FactionCommand.World
                 _cloudPool.Add(new TileCloudVisual
                 {
                     Root = root,
-                    MainPuff = mrMain,
-                    SidePuff = mrSide,
+                    CloudMf = mf,
+                    CloudMr = mr,
                     Drops = drops,
                     DropMrs = dropMrs,
                     DropY = dropY
@@ -507,26 +530,46 @@ namespace FactionCommand.World
                     vis.Root.transform.position = wp;
                     vis.Root.transform.localScale = Vector3.one * cloudScale;
 
-                    Material cMat = _matCloudClear;
+                    Material cMatTop = _matCloudClear;
+                    Material cMatUnder = _matCloudClearUnder;
                     Material dMat = _matRain;
+                    Mesh cMesh = _meshCloudFair;
                     Vector3 dScale = new Vector3(0.04f, 0.85f, 0.04f);
                     bool precip = ct != HexCloudType.FairCloud;
 
                     switch (ct)
                     {
-                        case HexCloudType.RainCloud: cMat = _matCloudRain; dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f); break;
-                        case HexCloudType.SnowCloud: cMat = _matCloudSnow; dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f); break;
-                        case HexCloudType.SandCloud: cMat = _matCloudSand; dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f); break;
-                        case HexCloudType.SmogCloud: cMat = _matSmog;      dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f); break;
+                        case HexCloudType.RainCloud:
+                            cMatTop = _matCloudRain; cMatUnder = _matCloudRainUnder;
+                            dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f);
+                            cMesh = ((HexMath.HashHex(_seed, q, r, 73u) % 3u) == 0u && _meshCloudStorm != null) ? _meshCloudStorm : _meshCloudRain;
+                            break;
+                        case HexCloudType.SnowCloud:
+                            cMatTop = _matCloudSnow; cMatUnder = _matCloudClearUnder;
+                            dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f);
+                            cMesh = _meshCloudRain;
+                            break;
+                        case HexCloudType.SandCloud:
+                            cMatTop = _matCloudSand; cMatUnder = _matCloudRainUnder;
+                            dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f);
+                            cMesh = _meshCloudRain;
+                            break;
+                        case HexCloudType.SmogCloud:
+                            cMatTop = _matSmog; cMatUnder = _matCloudRainUnder;
+                            dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f);
+                            cMesh = _meshCloudStorm != null ? _meshCloudStorm : _meshCloudRain;
+                            break;
                     }
 
-            // In Ground & Third-Person views, hide opaque low cloud puffs so ground squads & OTS sightlines stay crystal clear
-            // while localized rain/snow drops STILL visibly pour onto wet tiles!
-            bool showCanopy = (_cameraLayer == BattlefieldCameraLayer.Air || _cameraLayer == BattlefieldCameraLayer.Orbital);
-                    vis.MainPuff.enabled = showCanopy;
-                    vis.SidePuff.enabled = showCanopy;
-                    vis.MainPuff.sharedMaterial = cMat;
-                    vis.SidePuff.sharedMaterial = cMat;
+                    bool showCanopy = (_cameraLayer == BattlefieldCameraLayer.Air || _cameraLayer == BattlefieldCameraLayer.Orbital);
+                    if (vis.CloudMf != null && cMesh != null) vis.CloudMf.sharedMesh = cMesh;
+                    if (vis.CloudMr != null)
+                    {
+                        vis.CloudMr.enabled = showCanopy;
+                        vis.CloudMr.sharedMaterials = (cMesh != null && cMesh.subMeshCount >= 2)
+                            ? new[] { cMatTop, cMatUnder }
+                            : new[] { cMatTop };
+                    }
                     for (int d = 0; d < vis.Drops.Length; d++)
                     {
                         vis.Drops[d].gameObject.SetActive(precip);
@@ -661,6 +704,22 @@ namespace FactionCommand.World
                     _windArrows[i].rotation = windRot;
                 }
             }
+        }
+
+        private static Mesh LoadBlenderCloudMesh(string resourcePath, out Quaternion rot)
+        {
+            rot = Quaternion.identity;
+            GameObject prefab = Resources.Load<GameObject>(resourcePath);
+            if (prefab != null)
+            {
+                MeshFilter mf = prefab.GetComponentInChildren<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    rot = mf.transform.rotation;
+                    return mf.sharedMesh;
+                }
+            }
+            return Resources.Load<Mesh>(resourcePath);
         }
 
         public string CompassLabel()

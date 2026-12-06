@@ -1160,13 +1160,17 @@ namespace FactionCommand.Menu
             }, primary: false, height: 46f, fontSize: 13f);
             rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
 
-            UnityEngine.UI.Button undoBtn = MenuUiKit.CreateButton("UndoOrderBtn", botBar.transform, "UNDO ORDER", () => _hexWorld?.Turns?.UndoLastOrder(),
+            UnityEngine.UI.Button undoBtn = MenuUiKit.CreateButton("UndoOrderBtn", botBar.transform, "UNDO", () => _hexWorld?.Turns?.UndoLastOrder(),
                 primary: false, height: 46f, fontSize: 12f);
-            undoBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+            undoBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 76f;
 
-            // Simultaneous turns: plan, then READY. Becomes UN-READY while waiting and HOLD during a redo.
-            _btnReady = MenuUiKit.CreateButton("ReadyBtn", botBar.transform, "READY", () => _hexWorld?.Turns?.ToggleReady(), primary: true, height: 46f, fontSize: 14f);
-            _btnReady.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 154f;
+            // Simultaneous turns: plan, then READY (also refreshes 1-action turn economy on round advance!)
+            _btnReady = MenuUiKit.CreateButton("ReadyBtn", botBar.transform, "READY / END TURN", () =>
+            {
+                if (_hexWorld?.Turns != null && _hexWorld.Turns.IsMatchActive) _hexWorld.Turns.ToggleReady();
+                else EndFullBattleTurn();
+            }, primary: true, height: 46f, fontSize: 13f);
+            _btnReady.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 152f;
 
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
@@ -1309,7 +1313,7 @@ namespace FactionCommand.Menu
                 if (u.Profile.canTransitLayers)
                     _hexWorld.ExecuteSelectedUnitAction("ASCEND");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
-                    _hexWorld.ExecuteSelectedUnitAction("DIG_UP");
+                    _hexWorld.ExecuteSelectedUnitAction(u.Stance == UnitStance.Burrowed ? "CYCLE_DIG_ANGLE" : "ENTER_TILE");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Naval)
                     _hexWorld.ExecuteSelectedUnitAction("BROADSIDE");
                 else if (u.Profile.canTakeCover) _hexWorld.ExecuteSelectedUnitAction("COVER");
@@ -1324,7 +1328,7 @@ namespace FactionCommand.Menu
                 if (u != null && u.Profile.canTransitLayers)
                     _hexWorld.ExecuteSelectedUnitAction("DESCEND");
                 else if (u != null && u.Profile.domainLayer == UnitDomainLayer.Subterranean)
-                    _hexWorld.ExecuteSelectedUnitAction("DIG_DOWN");
+                    _hexWorld.ExecuteSelectedUnitAction("CYCLE_DIG_ANGLE");
                 else
                     _hexWorld?.ExecuteSelectedUnitAction("PRONE");
             }, primary: false, height: 38f, fontSize: 12f);
@@ -1508,10 +1512,12 @@ namespace FactionCommand.Menu
                 if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED (CLICK UNIT OR TAB)";
                 return;
             }
-            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{unit.CurrentActionLabel} · {unit.CurrentWounds}/{unit.MaxWounds} HP]";
+            string apTag = unit.CanActThisTurn ? $"AP: {unit.ActionsRemaining}/1" : "AP: 0/1 (ACTED)";
+            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{apTag} · {unit.CurrentWounds}/{unit.MaxWounds} HP]";
             if (_unitMetaText != null)
             {
-                _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {InfiniteHexWorld.FootprintText(unit.Profile.footprint)} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}";
+                string extra = unit.Profile.domainLayer == UnitDomainLayer.Subterranean ? $" · {unit.BurrowDepthLabel}" : "";
+                _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}{extra}";
             }
             if (_btnUnitFire != null)
             {
@@ -1527,7 +1533,7 @@ namespace FactionCommand.Menu
                     if (unit.Profile.canTransitLayers)
                         lbl.text = unit.Profile.domainLayer == UnitDomainLayer.Air ? "TO ORBIT" : "LIFT OFF";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
-                        lbl.text = "DIG UP +1";
+                        lbl.text = unit.Stance == UnitStance.Burrowed ? unit.DigSlopeLabel : "ENTER TILE";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
                         lbl.text = "BROADSIDE";
                     else if (unit.Profile.canTakeCover) lbl.text = "COVER";
@@ -1543,8 +1549,9 @@ namespace FactionCommand.Menu
                 TextMeshProUGUI pLbl = _btnUnitProne.GetComponentInChildren<TextMeshProUGUI>();
                 if (pLbl != null)
                     pLbl.text = isLifter ? (unit.Profile.domainLayer == UnitDomainLayer.Space ? "DE-ORBIT" : "LAND")
-                              : (isMole ? "DIG DN -1" : "PRONE");
+                              : (isMole ? "45° ANGLE" : "PRONE");
             }
+            UpdatePhaseDisplay();
         }
 
         private GameObject BuildPauseOverlay(Transform parent)
@@ -1645,6 +1652,15 @@ namespace FactionCommand.Menu
             ShowScreen(MenuScreen.TabletopStaging);
         }
 
+        private void EndFullBattleTurn()
+        {
+            _battleTurn++;
+            _commandPoints++;
+            _currentPhase = TurnPhase.Command;
+            _hexWorld?.AdvanceBattleTurn(_battleTurn);
+            UpdatePhaseDisplay();
+        }
+
         private void AdvanceTurnPhase()
         {
             int next = ((int)_currentPhase + 1) % 5;
@@ -1720,8 +1736,9 @@ namespace FactionCommand.Menu
                 else sb.Append(labels[i]);
             }
             if (_stagePhaseText != null) _stagePhaseText.text = sb.ToString();
-            int chunks = _hexWorld != null ? _hexWorld.LoadedChunkCount : 0;
-            if (_stageTurnText != null) _stageTurnText.text = $"ROUND {_battleTurn} · CP: {_commandPoints} · SEED: {_worldSeedText} · CHUNKS: {chunks} · WASD PAN";
+            int totalU = 0;
+            int readyU = _hexWorld != null ? _hexWorld.CountReadyPlayerUnits(out totalU) : 0;
+            if (_stageTurnText != null) _stageTurnText.text = $"TURN {_battleTurn} · READY: {readyU}/{totalU} · CP: {_commandPoints} · SEED: {_worldSeedText}";
             UpdateWeatherAndFogHud();
         }
 

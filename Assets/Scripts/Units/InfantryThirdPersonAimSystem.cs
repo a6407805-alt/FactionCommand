@@ -248,6 +248,11 @@ namespace FactionCommand.Units
                 OnOtsFeedback?.Invoke($"{ActiveTrooper.DisplayName.ToUpperInvariant()} HAS NO MANUAL SHOTS LEFT THIS ROUND — END TURN TO RELOAD");
                 return;
             }
+            if (!ActiveTrooper.TryConsumeAction(out string apErr))
+            {
+                OnOtsFeedback?.Invoke(apErr);
+                return;
+            }
             if (WeaponMode == OtsWeaponMode.Rifle)
                 ExecuteManualWeaponShot(world);
             else
