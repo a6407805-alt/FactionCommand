@@ -120,7 +120,7 @@ namespace FactionCommand.Units
             TeamId = teamId;
             AnchorHex = startHex;
             Facing = ((facing % 6) + 6) % 6;
-            MaxWounds = DefaultMaxWounds(profile.unitClass);
+            MaxWounds = string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase) ? 20 : DefaultMaxWounds(profile.unitClass);
             CurrentWounds = MaxWounds;
 
             Material bodyMat = FactionCommandPalette.CreateUrpLit(
@@ -144,7 +144,9 @@ namespace FactionCommand.Units
             _bodyPivot = new GameObject("BodyPivot").transform;
             _bodyPivot.SetParent(_visualRoot, false);
 
-            if (profile.canTransitLayers)
+            if (string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase))
+                BuildHqModel(bodyMat, accentMat, darkMat, glowMat);
+            else if (profile.canTransitLayers)
                 BuildLifterModel(bodyMat, accentMat, darkMat, glowMat);
             else
                 BuildClassModel(profile.unitClass, bodyMat, accentMat, darkMat, glowMat);
@@ -931,6 +933,33 @@ namespace FactionCommand.Units
         }
 
         // ------------------------------------------------------------------ 3D Unit Silhouettes per Class
+        private void BuildHqModel(Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
+        {
+            GameObject Part(PrimitiveType t, string n, Vector3 pos, Vector3 scl, Material m, Transform p)
+            {
+                GameObject g = GameObject.CreatePrimitive(t);
+                g.name = n;
+                Destroy(g.GetComponent<Collider>());
+                g.transform.SetParent(p, false);
+                g.transform.localPosition = pos;
+                g.transform.localScale = scl;
+                g.GetComponent<Renderer>().sharedMaterial = m;
+                return g;
+            }
+            _muzzlePoint = new GameObject("MuzzlePoint").transform;
+            _muzzlePoint.SetParent(_bodyPivot, false);
+            _muzzlePoint.localPosition = new Vector3(0f, 1.35f, 0.55f);
+
+            // Fortified armored Command HQ Citadel Spire + glowing faction beacon!
+            Part(PrimitiveType.Cylinder, "HqBase", new Vector3(0f, 0.14f, 0f), new Vector3(1.38f, 0.14f, 1.38f), darkMat, _visualRoot);
+            Part(PrimitiveType.Cube, "HqBunker", new Vector3(0f, 0.52f, 0f), new Vector3(1.06f, 0.62f, 1.06f), bodyMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "HqTrim", new Vector3(0f, 0.88f, 0f), new Vector3(1.14f, 0.14f, 1.14f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "HqTower", new Vector3(0f, 1.24f, 0f), new Vector3(0.58f, 0.34f, 0.58f), bodyMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "HqCrown", new Vector3(0f, 1.56f, 0f), new Vector3(0.64f, 0.08f, 0.64f), glowMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "HqSpire", new Vector3(0f, 2.02f, 0f), new Vector3(0.08f, 0.44f, 0.08f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Sphere, "HqBeacon", new Vector3(0f, 2.52f, 0f), new Vector3(0.24f, 0.24f, 0.24f), glowMat, _bodyPivot);
+        }
+
         private void BuildClassModel(UnitClass cls, Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
         {
             _muzzlePoint = new GameObject("MuzzlePoint").transform;

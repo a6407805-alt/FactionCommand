@@ -58,6 +58,10 @@ namespace FactionCommand.World
         private UndergroundXRaySystem _xray;
         private InfantryThirdPersonAimSystem _ots;
         private SimultaneousTurnManager _turns;
+        private MatchEconomyAndVictorySystem _economy;
+        public int MatchPointsBudget { get; set; } = 1000;
+        public string PlayerFactionName { get; set; } = "Vanguard Coalition";
+        public string EnemyFactionName { get; set; } = "Obsidian Directorate";
         private int _nextUnitId = 1;
         private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
@@ -147,6 +151,9 @@ namespace FactionCommand.World
             if (_turns == null) _turns = new GameObject("SimultaneousTurnManager").AddComponent<SimultaneousTurnManager>();
             _turns.Initialize(this);
 
+            _economy = FindFirstObjectByType<MatchEconomyAndVictorySystem>();
+            if (_economy == null) _economy = new GameObject("MatchEconomyAndVictorySystem").AddComponent<MatchEconomyAndVictorySystem>();
+
             BuildHoverCursor();
         }
 
@@ -213,6 +220,7 @@ namespace FactionCommand.World
         public UndergroundXRaySystem XRay => _xray;
         public InfantryThirdPersonAimSystem OtsAim => _ots;
         public SimultaneousTurnManager Turns => _turns;
+        public MatchEconomyAndVictorySystem Economy => _economy;
 
         public void SetCameraLayer(BattlefieldCameraLayer layer)
         {
@@ -523,6 +531,16 @@ namespace FactionCommand.World
                 NotifyFeedback($"TURN {battleRound} STARTED — ALL UNITS REFRESHED (1/1 AP) · {HexMath.ActiveSeason.ToString().ToUpperInvariant()} · WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}°");
             }
             _disasters?.AdvanceDisastersForNewTurn(battleRound, _streamFocus, this);
+            if (_turns == null || !_turns.IsMatchActive)
+            {
+                if (_economy != null)
+                {
+                    if (_economy.EvaluateEndOfTurn(this, battleRound, out string ecoReport))
+                        NotifyFeedback(_economy.VictorySummary);
+                    else if (!string.IsNullOrEmpty(ecoReport))
+                        NotifyFeedback(ecoReport);
+                }
+            }
         }
 
         /// <summary>Checks if expanding molten lava engulfed any Ground/Naval/Underground unit, applies damage, and evacuates to safety.</summary>
@@ -970,7 +988,9 @@ namespace FactionCommand.World
             EnsureInitialized();
             bool vanguard = teamId % 2 == 0;
             string tag = vanguard ? "vanguard" : "obsidian";
-            string side = vanguard ? "Vanguard" : "Obsidian";
+            string side = vanguard
+                ? (string.IsNullOrWhiteSpace(PlayerFactionName) ? "Vanguard" : PlayerFactionName.Split(' ')[0])
+                : (string.IsNullOrWhiteSpace(EnemyFactionName) ? "Obsidian" : EnemyFactionName.Split(' ')[0]);
             int facing = vanguard ? 0 : 3;
             var spawned = new List<TacticalUnitController>();
 
@@ -980,23 +1000,66 @@ namespace FactionCommand.World
                 if (u != null) spawned.Add(u);
             }
 
+            // 1. Fortified Command HQ (20 HP Regicide target + Reinforcement deployment anchor!)
+            TacticalUnitController hq = SpawnUnitNear(new UnitProfile
+            {
+                id = $"{tag}-hq-t{teamId}", name = $"{side} Command HQ", role = "HQ",
+                unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
+                footprint = UnitFootprint.SingleHex, canFireWeapon = true
+            }, teamId, center, facing);
+            if (hq != null)
+            {
+                spawned.Add(hq);
+                _economy?.RegisterTeamHq(teamId, hq);
+            }
+
+            // 2. Point-Buy Starting Roster scaled cleanly to MatchPointsBudget (500 / 1000 / 1500 / 2000 PTS)!
+            int budget = Mathf.Max(500, MatchPointsBudget);
             Add(new UnitProfile { id = $"{tag}-riflemen-t{teamId}", name = $"{side} Riflemen", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, Vector2Int.zero);
+                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, 0));
             Add(new UnitProfile { id = $"{tag}-marksman-t{teamId}", name = $"{side} Marksman", role = "Sniper", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
                                   footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, -1));
-            Add(new UnitProfile { id = $"{tag}-tank-t{teamId}", name = $"{side} Heavy Tank", unitClass = UnitClass.Tank, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.DualHex2, canFireWeapon = true }, new Vector2Int(-2, 1));
             Add(new UnitProfile { id = $"{tag}-walker-t{teamId}", name = $"{side} Siege Walker", unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(1, 1));
-            Add(new UnitProfile { id = $"{tag}-gunship-t{teamId}", name = $"{side} Gunship", unitClass = UnitClass.Air, domainLayer = UnitDomainLayer.Air,
-                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(-1, 0));
-            Add(new UnitProfile { id = $"{tag}-lifter-t{teamId}", name = $"{side} Orbital Lifter", role = "Orbital", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true, canTransitLayers = true }, new Vector2Int(-1, 2));
+                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(0, 1));
+            if (budget >= 800)
+            {
+                Add(new UnitProfile { id = $"{tag}-tank-t{teamId}", name = $"{side} Heavy Tank", unitClass = UnitClass.Tank, domainLayer = UnitDomainLayer.Ground,
+                                      footprint = UnitFootprint.DualHex2, canFireWeapon = true }, new Vector2Int(-2, 1));
+                Add(new UnitProfile { id = $"{tag}-gunship-t{teamId}", name = $"{side} Gunship", unitClass = UnitClass.Air, domainLayer = UnitDomainLayer.Air,
+                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(-1, 0));
+            }
+            if (budget >= 1000)
+            {
+                Add(new UnitProfile { id = $"{tag}-mole-t{teamId}", name = $"{side} Termite Mole", unitClass = UnitClass.Underground, domainLayer = UnitDomainLayer.Subterranean,
+                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true, canBurrow = true }, new Vector2Int(0, -1));
+                Add(new UnitProfile { id = $"{tag}-lifter-t{teamId}", name = $"{side} Orbital Lifter", role = "Orbital", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Ground,
+                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true, canTransitLayers = true }, new Vector2Int(-1, 2));
+            }
+            if (budget >= 1500)
+            {
+                Add(new UnitProfile { id = $"{tag}-riflemen2-t{teamId}", name = $"{side} Vanguard Guard", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
+                                      footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(2, -1));
+                Add(new UnitProfile { id = $"{tag}-cruiser-t{teamId}", name = $"{side} Sovereign Cruiser", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Space,
+                                      footprint = UnitFootprint.TriangleHex3, canFireWeapon = true }, new Vector2Int(-2, 0));
+            }
 
-            if (teamId == LocalTeamId && spawned.Count > 0)
-                SelectUnit(spawned[0], $"{side.ToUpperInvariant()} ARMY DEPLOYED AT ({center.x}, {center.y})");
+            if (teamId == LocalTeamId && spawned.Count > 1)
+                SelectUnit(spawned[1], $"{side.ToUpperInvariant()} ARMY ({budget} PTS) + COMMAND HQ DEPLOYED AT ({center.x}, {center.y})!");
             RefreshFogOfWar();
             return spawned;
+        }
+
+        public TacticalUnitController SpawnReinforcementUnit(UnitProfile profile, int teamId, Vector2Int originHex, int facing)
+        {
+            TacticalUnitController u = SpawnUnitNear(profile, teamId, originHex, facing);
+            if (u != null)
+            {
+                u.SetCameraLayerVisibility(ActiveCameraLayer);
+                RefreshFogOfWar();
+                if (teamId == LocalTeamId)
+                    SelectUnit(u, $"REINFORCEMENT DEPLOYED: {u.DisplayName.ToUpperInvariant()} AT ({u.AnchorHex.x}, {u.AnchorHex.y})!");
+            }
+            return u;
         }
 
         /// <summary>Spawns a unit on the nearest hex (up to 4 rings out) where it can legally stand.</summary>

@@ -57,6 +57,8 @@ namespace FactionCommand.Turns
         public IReadOnlyList<TurnOrder> PlannedOrders => _myOrders;
         public IReadOnlyList<TurnPlayer> Players => _players;
         public int MinStartDistance { get; set; } = StartLocationRules.DefaultMinDistance;
+        public float PlanningSecondsRemaining { get; private set; }
+        public bool HasActivePlanningTimer => Phase == TurnLoopPhase.Planning && GameSettings.PlanningTimerSeconds > 0;
 
         /// <summary>Raised whenever the phase, status text or order list changes (the HUD listens).</summary>
         public event Action OnStatusChanged;
@@ -144,6 +146,7 @@ namespace FactionCommand.Turns
             _orderCounter = 0;
 
             _world?.ClearUnitsForMatch();
+            _world?.Economy?.ResetForMatch(MatchEconomyAndVictorySystem.DefaultTargetVp);
             // With no units yet, fog of war would hide the whole map: lift it while everyone picks.
             _restoreFogAfterPick = _world != null && _world.IsFogEnabled;
             if (_restoreFogAfterPick) _world.ToggleFogOfWar();
@@ -320,6 +323,7 @@ namespace FactionCommand.Turns
             _turnCompleteReceived = false;
             _incomingFinals = null;
             _incomingConflict = null;
+            PlanningSecondsRemaining = GameSettings.PlanningTimerSeconds;
             SetPhase(TurnLoopPhase.Planning, $"TURN {TurnNumber}: PLAN YOUR ORDERS, THEN PRESS READY",
                      "Click a hex to move, click an enemy (or use 3rd person) to shoot. Nothing happens until everyone is READY.");
         }
@@ -576,6 +580,7 @@ namespace FactionCommand.Turns
             var positioner = new WorldHexPositioner(_world.ActiveSeed, _world.ActivePreset, byId);
             int seed = unchecked((int)(_world.ActiveSeed ^ (_world.ActiveSeed >> 32)) * 31 + TurnNumber);
             _resolver = new SimultaneousTurnResolver(units, _plans.Values, env, terrain, positioner, seed);
+            _resolver.UseDiceRolls = (GameSettings.CombatRulesMode == 1);
             // Fog of war feeds the resolver: a shot whose target nobody on the shooter's team can see becomes a conflict.
             // The host's map and weather decide (host-authoritative), so every PC gets the same result.
             _resolver.Vision = new HexVisionMap(_world.ActiveSeed, _world.ActivePreset);
@@ -914,6 +919,18 @@ namespace FactionCommand.Turns
             }
             _world.RefreshFogOfWar();
 
+            // Score captured Buildings (RP income), Objective Beacons (+3 VP), Command HQ Regicide & Total Annihilation!
+            if (_world.Economy != null)
+            {
+                bool ended = _world.Economy.EvaluateEndOfTurn(_world, TurnNumber, out string ecoReport);
+                if (!string.IsNullOrEmpty(ecoReport)) Feedback(ecoReport);
+                if (ended)
+                {
+                    SetPhase(TurnLoopPhase.Resolving, _world.Economy.VictorySummary, "Use the Victory menu to play a Rematch or return to Main Menu.");
+                    return;
+                }
+            }
+
             if (CheckForWinner()) return;
 
             TurnNumber++;
@@ -937,6 +954,12 @@ namespace FactionCommand.Turns
         private void Update()
         {
             UpdateAimPreview();
+            if (HasActivePlanningTimer && Time.timeScale > 0f)
+            {
+                PlanningSecondsRemaining = Mathf.Max(0f, PlanningSecondsRemaining - Time.unscaledDeltaTime);
+                if (PlanningSecondsRemaining <= 0f)
+                    ToggleReady();
+            }
         }
 
         /// <summary>

@@ -113,6 +113,14 @@ namespace FactionCommand.Menu
         // Factions browser ref
         private TextMeshProUGUI _factionsListText;
 
+        // v0.1.15 Match Economy, Planning Timer, Reinforcements & Victory HUD
+        private TextMeshProUGUI _stageEconomyText;
+        private GameObject _reinforcePanel;
+        private UnityEngine.UI.Button _btnReinforce;
+        private GameObject _victoryOverlay;
+        private TextMeshProUGUI _victoryTitleText;
+        private TextMeshProUGUI _victoryBodyText;
+
         // Settings refs
         private TextMeshProUGUI _setDisplayVal;
         private TextMeshProUGUI _setResVal;
@@ -251,6 +259,12 @@ namespace FactionCommand.Menu
                         {
                             EndFullBattleTurn();
                         }
+                        if (string.Equals(args[j], "--reinforce", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _hexWorld?.Turns?.TryPickStart(new Vector2Int(0, 0));
+                            if (_reinforcePanel != null) _reinforcePanel.SetActive(true);
+                            RefreshMatchEconomyAndVictoryHud();
+                        }
                     }
                     break;
                 }
@@ -294,6 +308,9 @@ namespace FactionCommand.Menu
 
             if (ActiveScreen == MenuScreen.TabletopStaging && _otsReticleRoot != null && _otsReticleRoot.activeSelf)
                 UpdateOtsReticleHud();
+
+            if (ActiveScreen == MenuScreen.TabletopStaging)
+                RefreshMatchEconomyAndVictoryHud();
 
             Keyboard kb = Keyboard.current;
             if (kb != null)
@@ -615,20 +632,38 @@ namespace FactionCommand.Menu
             }, primary: false, height: 44f, fontSize: 14f);
             randBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 175f;
 
-            MenuUiKit.CreateSettingCycler(card, "TURN RULESET",
-                () => RulesModes[_skirmishRulesIndex],
-                d => _skirmishRulesIndex = Wrap(_skirmishRulesIndex + d, RulesModes.Length));
+            MenuUiKit.CreateSettingCycler(card, "COMBAT RESOLUTION",
+                () => GameSettings.CombatRulesNames[GameSettings.CombatRulesMode],
+                d =>
+                {
+                    GameSettings.CombatRulesMode = Wrap(GameSettings.CombatRulesMode + d, GameSettings.CombatRulesNames.Length);
+                    GameSettings.Save();
+                });
+
+            MenuUiKit.CreateSettingCycler(card, "PLANNING TURN TIMER",
+                () => GameSettings.PlanningTimerSeconds <= 0 ? "OFF (UNLIMITED)" : $"{GameSettings.PlanningTimerSeconds} SECONDS",
+                d =>
+                {
+                    GameSettings.PlanningTimerIndex = Wrap(GameSettings.PlanningTimerIndex + d, GameSettings.PlanningTimerOptions.Length);
+                    GameSettings.Save();
+                });
 
             UnityEngine.UI.Image previewBox = MenuUiKit.CreatePanel("SkirmishFactionPreview", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.74f), FactionCommandPalette.UiBorderTeal, 1f);
-            previewBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 148f;
-            _skirmishPreviewText = MenuUiKit.CreateText("SkirmishPreviewText", previewBox.transform, "", 15f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
-            MenuUiKit.StretchFill(_skirmishPreviewText.rectTransform, 18f, 14f, 18f, 14f);
+            previewBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 112f;
+            _skirmishPreviewText = MenuUiKit.CreateText("SkirmishPreviewText", previewBox.transform, "", 14f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_skirmishPreviewText.rectTransform, 18f, 10f, 18f, 10f);
 
             RectTransform row = CreateRow(card, 54f, 12f);
             UnityEngine.UI.Button go = MenuUiKit.CreateButton("StartSkirmishBtn", row, "DEPLOY TO INFINITE MAP", () =>
             {
                 string seed = (_skirmishSeedField != null && !string.IsNullOrWhiteSpace(_skirmishSeedField.text)) ? _skirmishSeedField.text.Trim() : _worldSeedText;
                 _worldSeedText = seed;
+                if (_hexWorld != null)
+                {
+                    _hexWorld.MatchPointsBudget = PointLimits[_skirmishPointsIndex];
+                    _hexWorld.PlayerFactionName = GetFactionName(_skirmishPlayerFactionIndex);
+                    _hexWorld.EnemyFactionName = GetFactionName(_skirmishAiFactionIndex);
+                }
                 EnterTabletopStaging($"SKIRMISH — {HexMath.PresetNames[_skirmishPresetIndex]}",
                     $"{GetFactionName(_skirmishPlayerFactionIndex)}  vs  {GetFactionName(_skirmishAiFactionIndex)}  ·  {PointLimits[_skirmishPointsIndex]} PTS",
                     seed, (WorldBiomePreset)_skirmishPresetIndex);
@@ -1069,27 +1104,28 @@ namespace FactionCommand.Menu
             topBar.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             topBar.rectTransform.anchorMax = new Vector2(0.5f, 1f);
             topBar.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topBar.rectTransform.anchoredPosition = new Vector2(0f, -14f);
-            topBar.rectTransform.sizeDelta = new Vector2(1240f, 108f);
+            topBar.rectTransform.anchoredPosition = new Vector2(0f, -10f);
+            topBar.rectTransform.sizeDelta = new Vector2(1260f, 126f);
 
             UnityEngine.UI.VerticalLayoutGroup tVlg = topBar.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            tVlg.padding = new RectOffset(22, 22, 8, 8);
-            tVlg.spacing = 3f;
+            tVlg.padding = new RectOffset(20, 20, 6, 6);
+            tVlg.spacing = 2f;
             tVlg.childControlWidth = true;
             tVlg.childControlHeight = true;
 
-            _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 19f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
-            _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 13f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
-            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 15f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
-            _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 12f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 18f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 12f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
+            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 14f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageEconomyText = MenuUiKit.CreateText("StageEconomy", topBar.transform, "VP: YOU 0/15 · ENEMY 0/15   |   HQ: 20/20 vs 20/20   |   RP: 150 (+50/T)   |   COMBAT: DETERMINISTIC", 12f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 11.5f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
 
             // Live Natural Disaster Alert Banner (only visible when an Earthquake / Tsunami / Volcano / Hurricane / Wildfire / Tornado strikes!)
             UnityEngine.UI.Image disPanel = MenuUiKit.CreatePanel("DisasterBanner", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.SignalCrimson, 0.88f), FactionCommandPalette.BrassBright, 1.5f);
             disPanel.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             disPanel.rectTransform.anchorMax = new Vector2(0.5f, 1f);
             disPanel.rectTransform.pivot = new Vector2(0.5f, 1f);
-            disPanel.rectTransform.anchoredPosition = new Vector2(0f, -128f);
-            disPanel.rectTransform.sizeDelta = new Vector2(960f, 38f);
+            disPanel.rectTransform.anchoredPosition = new Vector2(0f, -142f);
+            disPanel.rectTransform.sizeDelta = new Vector2(960f, 36f);
             _stageDisasterText = MenuUiKit.CreateText("DisasterText", disPanel.transform, "", 14f, FactionCommandPalette.IvoryLight, FontStyles.Bold, TextAlignmentOptions.Center);
             MenuUiKit.StretchFill(_stageDisasterText.rectTransform, 14f, 4f, 14f, 4f);
             _stageDisasterPanel = disPanel.gameObject;
@@ -1156,8 +1192,14 @@ namespace FactionCommand.Menu
             UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", botBar.transform, "ARTILLERY", () =>
             {
                 _hexWorld?.CallArtilleryStrike();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(artilleryBtn, 102f);
+            }, primary: false, height: 46f, fontSize: 10.5f);
+            SizeBtn(artilleryBtn, 94f);
+
+            _btnReinforce = MenuUiKit.CreateButton("ReinforceBtn", botBar.transform, "REINFORCE", () =>
+            {
+                if (_reinforcePanel != null) _reinforcePanel.SetActive(!_reinforcePanel.activeSelf);
+            }, primary: false, height: 46f, fontSize: 10.5f);
+            SizeBtn(_btnReinforce, 98f);
 
             _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
             {
@@ -1207,8 +1249,85 @@ namespace FactionCommand.Menu
             }, primary: true, height: 46f, fontSize: 12f);
             SizeBtn(_btnReady, 148f);
 
-            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 11.5f);
-            SizeBtn(pauseBtn, 108f);
+            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 11f);
+            SizeBtn(pauseBtn, 102f);
+
+            // Right-side Reinforcements Deployment Drawer (spend RP earned from captured Factories / Silos / Power Plants / Citadels!)
+            UnityEngine.UI.Image reinfCard = MenuUiKit.CreatePanel("ReinforcementsDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
+            reinfCard.rectTransform.anchorMin = new Vector2(1f, 0.5f);
+            reinfCard.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+            reinfCard.rectTransform.pivot = new Vector2(1f, 0.5f);
+            reinfCard.rectTransform.anchoredPosition = new Vector2(-18f, 40f);
+            reinfCard.rectTransform.sizeDelta = new Vector2(286f, 360f);
+            UnityEngine.UI.VerticalLayoutGroup rvlg = reinfCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            rvlg.padding = new RectOffset(14, 14, 12, 12);
+            rvlg.spacing = 6f;
+            rvlg.childControlWidth = true;
+            rvlg.childControlHeight = true;
+            rvlg.childForceExpandHeight = false;
+
+            TextMeshProUGUI rHdr = MenuUiKit.CreateText("ReinforceHdr", reinfCard.transform, "DEPLOY REINFORCEMENTS", 14f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            rHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 24f;
+            TextMeshProUGUI rSub = MenuUiKit.CreateText("ReinforceSub", reinfCard.transform, "Deploys at Controlled Building or HQ", 11f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
+            rSub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
+
+            for (int c = 0; c < MatchEconomyAndVictorySystem.Catalog.Length; c++)
+            {
+                int idx = c;
+                ReinforcementCatalogEntry entry = MatchEconomyAndVictorySystem.Catalog[c];
+                MenuUiKit.CreateButton($"DeployReinf_{entry.Id}", reinfCard.transform, $"{entry.DisplayName}  ({entry.CostRp} RP)", () =>
+                {
+                    if (_hexWorld?.Economy != null)
+                    {
+                        _hexWorld.Economy.TryDeployReinforcement(_hexWorld, InfiniteHexWorld.LocalTeamId, idx, out string msg);
+                        _hexWorld.PostFeedback(msg);
+                        RefreshMatchEconomyAndVictoryHud();
+                    }
+                }, primary: false, height: 38f, fontSize: 12f);
+            }
+            _reinforcePanel = reinfCard.gameObject;
+            _reinforcePanel.SetActive(false);
+
+            // Victory / Defeat Modal Overlay (Objective Dominance / Regicide HQ Destroyed / Total Annihilation!)
+            UnityEngine.UI.Image vScrim = MenuUiKit.CreatePanel("VictoryOverlay", root, FactionCommandPalette.UiOverlayDim);
+            vScrim.raycastTarget = true;
+            MenuUiKit.StretchFill(vScrim.rectTransform);
+            UnityEngine.UI.Image vCard = MenuUiKit.CreatePanel("VictoryCard", vScrim.transform, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.BrassBright, 2f);
+            vCard.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            vCard.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            vCard.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            vCard.rectTransform.sizeDelta = new Vector2(620f, 320f);
+            UnityEngine.UI.VerticalLayoutGroup vVlg = vCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            vVlg.padding = new RectOffset(32, 32, 28, 28);
+            vVlg.spacing = 14f;
+            vVlg.childControlWidth = true;
+            vVlg.childControlHeight = true;
+            vVlg.childForceExpandHeight = false;
+
+            _victoryTitleText = MenuUiKit.CreateText("VictoryTitle", vCard.transform, "VICTORY", 30f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
+            _victoryTitleText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 44f;
+            _victoryBodyText = MenuUiKit.CreateText("VictoryBody", vCard.transform, "", 16f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.Center);
+            _victoryBodyText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 96f;
+
+            RectTransform vBtns = CreateRow(vCard.transform, 52f, 14f);
+            UnityEngine.UI.Button rematchBtn = MenuUiKit.CreateButton("RematchBtn", vBtns, "PLAY REMATCH", () =>
+            {
+                _victoryOverlay.SetActive(false);
+                EnterTabletopStaging(_stageTitleText != null ? _stageTitleText.text : "SKIRMISH",
+                    $"{GetFactionName(_skirmishPlayerFactionIndex)}  vs  {GetFactionName(_skirmishAiFactionIndex)}  ·  {PointLimits[_skirmishPointsIndex]} PTS",
+                    HexMath.GenerateRandomSeedWord(), (WorldBiomePreset)_skirmishPresetIndex);
+            }, primary: true, height: 48f, fontSize: 16f);
+            rematchBtn.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            UnityEngine.UI.Button menuBtn = MenuUiKit.CreateButton("VictoryMenuBtn", vBtns, "MAIN MENU", () =>
+            {
+                _victoryOverlay.SetActive(false);
+                _hexWorld?.Turns?.EndMatch();
+                _hexWorld?.HideWorld();
+                ShowScreen(MenuScreen.Main);
+            }, primary: false, height: 48f, fontSize: 16f);
+            menuBtn.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            _victoryOverlay = vScrim.gameObject;
+            _victoryOverlay.SetActive(false);
 
             // Left-side 5-View Camera Switcher ([4] ORBITAL / [3] AIR / [2] GROUND / [1] UNDERGROUND / [5] 3RD PERSON OTS)
             UnityEngine.UI.Image layerPanel = MenuUiKit.CreatePanel("LayerSwitcherPanel", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
@@ -1422,14 +1541,22 @@ namespace FactionCommand.Menu
 
             NaturalDisasterSystem dSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
             string disasterNote = dSys != null ? dSys.DescribeDisasterAtHex(new Vector2Int(tile.Q, tile.R)) : null;
-            string disasterLine = string.IsNullOrEmpty(disasterNote) ? "" : $"\n6. HAZARD: {disasterNote}";
+            string bldEcoNote = "";
+            if (tile.HasBuilding && tile.BuildingType != HexBuildingType.None)
+            {
+                int rp = MatchEconomyAndVictorySystem.BuildingRpIncome(tile.BuildingType);
+                string own = _hexWorld?.Economy != null ? _hexWorld.Economy.DescribeBuildingOwnership(tile.BuildingAnchorHex) : "NEUTRAL";
+                string vpBonus = tile.BuildingType == HexBuildingType.CitadelHQ3Hex ? " + 1 VP/T" : "";
+                bldEcoNote = $"\n6. ECONOMY: +{rp} RP/TURN{vpBonus} · {own}";
+            }
+            string disasterLine = string.IsNullOrEmpty(disasterNote) ? "" : $"\n{(string.IsNullOrEmpty(bldEcoNote) ? "6" : "7")}. HAZARD: {disasterNote}";
 
             _hexInspectorText.text =
                 $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. STATUS: {overlayLine}\n" +
-                $"5. {stratumLine}{disasterLine}";
+                $"5. {stratumLine}{bldEcoNote}{disasterLine}";
         }
 
         private void SwitchBattleCameraLayer(BattlefieldCameraLayer layer)
@@ -1820,6 +1947,50 @@ namespace FactionCommand.Menu
                 bool show = !string.IsNullOrEmpty(msg);
                 _stageDisasterPanel.SetActive(show);
                 if (show) _stageDisasterText.text = "DISASTER ALERT: " + msg;
+            }
+        }
+
+        private void RefreshMatchEconomyAndVictoryHud()
+        {
+            MatchEconomyAndVictorySystem eco = _hexWorld != null ? _hexWorld.Economy : MatchEconomyAndVictorySystem.Instance;
+            SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+            if (_stageEconomyText != null && eco != null)
+            {
+                string line = eco.BuildScoreboardSummary(InfiniteHexWorld.LocalTeamId);
+                if (turns != null && turns.HasActivePlanningTimer)
+                {
+                    int sec = Mathf.CeilToInt(turns.PlanningSecondsRemaining);
+                    line += $"   |   TIMER: {sec / 60:00}:{sec % 60:00}";
+                }
+                _stageEconomyText.text = line;
+            }
+            if (_btnReinforce != null && eco != null)
+            {
+                TextMeshProUGUI lbl = _btnReinforce.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null) lbl.text = $"REINF ({eco.GetRp(InfiniteHexWorld.LocalTeamId)})";
+            }
+            if (_victoryOverlay != null && eco != null)
+            {
+                if (eco.MatchEnded && !_victoryOverlay.activeSelf)
+                {
+                    bool won = eco.WinningTeamId == InfiniteHexWorld.LocalTeamId;
+                    if (_victoryTitleText != null)
+                    {
+                        _victoryTitleText.text = eco.WinningTeamId < 0 ? "MUTUAL DESTRUCTION" : (won ? "COMMAND VICTORY" : "COMMAND DEFEAT");
+                        _victoryTitleText.color = won ? FactionCommandPalette.ConfirmEmerald : FactionCommandPalette.SignalCrimson;
+                    }
+                    if (_victoryBodyText != null)
+                    {
+                        _victoryBodyText.text = $"{eco.VictorySummary}\n\n" +
+                            $"FINAL SCORE — YOU: {eco.GetVp(InfiniteHexWorld.LocalTeamId)}/{eco.TargetVp} VP  ·  ENEMY: {eco.GetVp(InfiniteHexWorld.LocalTeamId == 0 ? 1 : 0)}/{eco.TargetVp} VP\n" +
+                            $"BUILDINGS CONTROLLED: {eco.CountControlledBuildings(InfiniteHexWorld.LocalTeamId)}  ·  REINFORCEMENT POINTS: {eco.GetRp(InfiniteHexWorld.LocalTeamId)} RP";
+                    }
+                    _victoryOverlay.SetActive(true);
+                }
+                else if (!eco.MatchEnded && _victoryOverlay.activeSelf)
+                {
+                    _victoryOverlay.SetActive(false);
+                }
             }
         }
 

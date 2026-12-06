@@ -54,6 +54,15 @@ namespace FactionCommand.Turns
         /// </summary>
         public IVisionMap Vision { get; set; }
 
+        /// <summary>False = Deterministic Tactical Math (no RNG); True = Classic Stat/Dice Rolls (d6 hit/save with High Ground & Cover modifiers).</summary>
+        public bool UseDiceRolls { get; set; }
+
+        private static readonly HexKey[] AxialDirs =
+        {
+            new HexKey(1, 0), new HexKey(0, 1), new HexKey(-1, 1),
+            new HexKey(-1, 0), new HexKey(0, -1), new HexKey(1, -1)
+        };
+
         private enum Stage { Movement, Attacks, Done }
 
         private sealed class Scheduled
@@ -374,24 +383,121 @@ namespace FactionCommand.Turns
             ev.intValue = (int)s.order.kind;
             ev.splashRadius = s.weapon.splashRadius;
 
+            bool isExplosive = s.weapon.splashRadius > 0f && s.weapon.splashDamage > 0;
             SimUnit direct = s.flight.hitUnit ? GetUnit(s.flight.hitUnitId) : null;
             if (direct != null && direct.alive)
-                Damage(direct, s.weapon.damage, s);
+            {
+                int dmg = ComputeTacticalDamage(s.shooter, direct, s.weapon.damage, isSplash: isExplosive, out string modNote);
+                if (dmg > 0)
+                {
+                    Damage(direct, dmg, s, modNote);
+                    if (isExplosive && direct.alive)
+                        ApplyBlastKnockback(direct, s.flight.impactPoint, s);
+                }
+                else
+                {
+                    var miss = Add(ResolutionEventKind.OrderCancelled, direct, s.order);
+                    miss.text = $"{s.shooter.name}'s {s.weapon.label} deflected by {direct.name}'s cover/armor ({modNote})";
+                }
+            }
 
-            if (s.weapon.splashRadius > 0f && s.weapon.splashDamage > 0)
+            if (isExplosive)
             {
                 for (int i = 0; i < Units.Count; i++)
                 {
                     SimUnit v = Units[i];
-                    if (!v.alive || v == direct || v.teamId == s.shooter.teamId) continue;
-                    if (!SimCombatRules.CanAttack(s.shooter, v)) continue;
+                    if (!v.alive || v == direct) continue;
+                    // Friendly Fire enabled on explosive blasts (grenades / artillery / orbital)!
+                    bool friendlyFire = v.teamId == s.shooter.teamId;
+                    if (!friendlyFire && !SimCombatRules.CanAttack(s.shooter, v)) continue;
+                    if (friendlyFire && v.layer != SimLayer.Ground && v.layer != SimLayer.Naval) continue;
                     if (SimVec3.Distance(v.position, s.flight.impactPoint) <= s.weapon.splashRadius + v.hitRadius * 0.5f)
-                        Damage(v, s.weapon.splashDamage, s);
+                    {
+                        string ffTag = friendlyFire ? "FRIENDLY FIRE!" : "BLAST SPLASH";
+                        Damage(v, s.weapon.splashDamage, s, ffTag);
+                        if (v.alive)
+                            ApplyBlastKnockback(v, s.flight.impactPoint, s);
+                    }
                 }
             }
         }
 
-        private void Damage(SimUnit v, int amount, Scheduled s)
+        private int ComputeTacticalDamage(SimUnit shooter, SimUnit target, int baseDamage, bool isSplash, out string modNote)
+        {
+            int dmg = Math.Max(1, baseDamage);
+            bool highGround = (shooter.position.y - target.position.y) >= 1.15f;
+            bool inCover = !isSplash && Vision != null && Vision.SightBlockAt(target.hex) > 0;
+
+            if (UseDiceRolls)
+            {
+                int hitRoll = _rng.Next(1, 7) + (highGround ? 1 : 0);
+                int saveRoll = inCover ? _rng.Next(1, 7) : 0;
+                if (hitRoll <= 2)
+                {
+                    modNote = $"DICE MISS (rolled {hitRoll})";
+                    return 0;
+                }
+                if (inCover && saveRoll >= 5)
+                {
+                    modNote = $"COVER SAVE {saveRoll}+";
+                    return 0;
+                }
+                if (highGround) dmg += 1;
+                modNote = highGround ? $"DICE HIT {hitRoll}+ · HIGH GROUND +1" : $"DICE HIT {hitRoll}+";
+                return dmg;
+            }
+            else
+            {
+                // Deterministic Tactical Math: exact range/high-ground/cover modifiers, zero RNG!
+                if (highGround) dmg += 1;
+                if (inCover && dmg > 1) dmg -= 1;
+                modNote = highGround && inCover ? "HIGH GROUND +1 · COVER -1"
+                        : (highGround ? "HIGH GROUND +1"
+                        : (inCover ? "COVER -1" : "DIRECT HIT"));
+                return dmg;
+            }
+        }
+
+        private void ApplyBlastKnockback(SimUnit v, SimVec3 blastCenter, Scheduled s)
+        {
+            if (v == null || !v.alive || v.layer != SimLayer.Ground) return;
+            SimVec3 push = new SimVec3(v.position.x - blastCenter.x, 0f, v.position.z - blastCenter.z);
+            if (push.SqrLength < 0.01f) push = new SimVec3(1f, 0f, 0f);
+            push = push.Normalized;
+
+            // Pick the axial neighbor hex most aligned with the blast push direction
+            int bestDir = 0;
+            float bestDot = -2f;
+            const float sqrt3 = 1.7320508f;
+            for (int i = 0; i < 6; i++)
+            {
+                float dx = sqrt3 * (AxialDirs[i].q + AxialDirs[i].r * 0.5f);
+                float dz = 1.5f * AxialDirs[i].r;
+                float len = (float)Math.Sqrt(dx * dx + dz * dz);
+                float dot = (dx / len) * push.x + (dz / len) * push.z;
+                if (dot > bestDot) { bestDot = dot; bestDir = i; }
+            }
+
+            HexKey dest = new HexKey(v.hex.q + AxialDirs[bestDir].q, v.hex.r + AxialDirs[bestDir].r);
+            int plane = SimLayer.Plane(v.layer);
+            if (_claims.TryGetValue((plane, dest), out int other) && other != v.unitId && GetUnit(other) is SimUnit ou && ou.alive)
+                return; // Blocked by another unit
+
+            float oldY = v.position.y;
+            _claims.Remove((plane, v.hex));
+            v.hex = dest;
+            _claims[(plane, dest)] = v.unitId;
+            if (_positioner != null) v.position = _positioner.PositionFor(v, dest, v.layer);
+
+            float newY = _terrain != null ? _terrain.GroundHeightAt(v.position.x, v.position.z) : v.position.y;
+            float drop = oldY - newY;
+            if (drop >= 1.2f)
+                Damage(v, 2, s, "KNOCKED OFF CLIFF (+2 FALL DMG)");
+            else if (newY <= 0.16f)
+                Damage(v, 3, s, "BLASTED INTO WATER/HAZARD (+3 DMG)");
+        }
+
+        private void Damage(SimUnit v, int amount, Scheduled s, string note = "")
         {
             amount = Math.Max(1, amount);
             v.hp = Math.Max(0, v.hp - amount);
@@ -400,7 +506,8 @@ namespace FactionCommand.Turns
             ev.targetUnitId = s.shooter.unitId;
             ev.amount = amount;
             ev.hpAfter = v.hp;
-            ev.text = $"{v.name} takes {amount} from {s.weapon.label} ({v.hp}/{v.maxHp})";
+            string tag = string.IsNullOrEmpty(note) ? "" : $" [{note}]";
+            ev.text = $"{v.name} takes {amount} from {s.weapon.label}{tag} ({v.hp}/{v.maxHp})";
             if (v.hp <= 0)
             {
                 v.alive = false;
