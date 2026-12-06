@@ -55,8 +55,26 @@ namespace FactionCommand.World
         private long _seed;
         private WorldBiomePreset _preset;
         private Vector3 _focus;
-        private Vector2 _windDriftAccum;
+        private Vector2Int _cloudHexShift; // STRICT TURN-BASED: Clouds shift exact integer hex tiles ONLY on turn advance!
+        private Vector2Int _lastCloudCenter;
+        private bool _hasCloudCenter;
         private BattlefieldCameraLayer _cameraLayer = BattlefieldCameraLayer.Ground;
+
+        public Vector2Int WindAxialStep => QuantizeWindToAxialDir(TargetWindAngleDeg);
+
+        public static Vector2Int QuantizeWindToAxialDir(float angleDeg)
+        {
+            Vector3 w = new Vector3(Mathf.Sin(angleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(angleDeg * Mathf.Deg2Rad));
+            int best = 0;
+            float bestDot = -2f;
+            for (int i = 0; i < 6; i++)
+            {
+                Vector3 dir = HexMath.HexToWorld(HexMath.AxialDirections[i].x, HexMath.AxialDirections[i].y, 0f).normalized;
+                float d = Vector3.Dot(w, dir);
+                if (d > bestDot) { bestDot = d; best = i; }
+            }
+            return HexMath.AxialDirections[best];
+        }
 
         private Transform _cloudsRoot;
         private Transform _windCurrentsRoot;
@@ -105,7 +123,6 @@ namespace FactionCommand.World
         private readonly List<TileCloudVisual> _cloudPool = new List<TileCloudVisual>(64);
         private readonly List<Transform> _windArrows = new List<Transform>(24);
         private readonly List<Vector2> _windArrowOffsets = new List<Vector2>(24);
-        private float _cloudRefreshTimer;
 
         private void Awake()
         {
@@ -257,7 +274,8 @@ namespace FactionCommand.World
             _preset = preset;
             _active = true;
             _focus = Vector3.zero;
-            _windDriftAccum = Vector2.zero;
+            _cloudHexShift = Vector2Int.zero;
+            _hasCloudCenter = false;
 
             WindAngleDeg = (HexMath.HashHex(seed, 17, 29, 1u) % 360u);
             TargetWindAngleDeg = WindAngleDeg;
@@ -307,13 +325,16 @@ namespace FactionCommand.World
         public void SetFocus(Vector3 worldFocus) => _focus = worldFocus;
         public void ReapplyVisuals() => ApplyWeatherVisuals();
 
-        /// <summary>Deterministic per-tile cloud evaluation shifted smoothly downwind by _windDriftAccum.</summary>
+        /// <summary>
+        /// Deterministic TURN-BASED per-tile cloud evaluation: clouds stay locked on exact hex coordinates
+        /// during your turn, then step discretely tile-by-tile downwind when a new Turn begins!
+        /// </summary>
         public HexCloudType GetHexCloudType(int q, int r)
         {
             if (!_active) return HexCloudType.None;
-            Vector3 wp = HexMath.HexToWorld(q, r, 0f);
-            float sx = (wp.x - _windDriftAccum.x) * 0.085f;
-            float sz = (wp.z - _windDriftAccum.y) * 0.085f;
+            Vector3 wp = HexMath.HexToWorld(q - _cloudHexShift.x, r - _cloudHexShift.y, 0f);
+            float sx = wp.x * 0.085f;
+            float sz = wp.z * 0.085f;
 
             // Smooth clustered cloud patches (3–6 hexes wide) separated by clear dry skies!
             float n1 = Mathf.PerlinNoise(sx + 17.3f + (_seed & 0xFF) * 0.13f, sz + 29.1f + ((_seed >> 8) & 0xFF) * 0.17f);
@@ -384,8 +405,10 @@ namespace FactionCommand.World
             TargetWindAngleDeg = (TargetWindAngleDeg + stepDeg * dirSign + 360f) % 360f;
             WindStrength = Mathf.Clamp(WindStrength + (HexMath.Hash01(_seed, battleRound, 83, 913u) - 0.5f) * 0.35f, 0.25f, 1.0f);
 
-            // Shift per-tile clouds downwind by 1–2 hexes every turn!
-            _windDriftAccum += new Vector2(WindVector.x, WindVector.z) * (1.8f + WindStrength * 2.2f);
+            // TURN-BASED TILE-BY-TILE CLOUD ADVANCE: step clouds 1 hex tile downwind (2 in gale/hurricane winds)!
+            int tileStep = WindStrength > 0.78f ? 2 : 1;
+            _cloudHexShift += WindAxialStep * tileStep;
+            _hasCloudCenter = false;
 
             if (battleRound % 2 == 0)
             {
@@ -504,6 +527,8 @@ namespace FactionCommand.World
             if (!_active || _cloudPool.Count == 0) return;
 
             Vector2Int centerHex = HexMath.WorldToHex(_focus);
+            _lastCloudCenter = centerHex;
+            _hasCloudCenter = true;
             int used = 0;
             // Air View shows full atmospheric cloud tiles; Ground View shows slightly tighter/cleaner high deck so ground stays readable!
             float cloudScale = _cameraLayer == BattlefieldCameraLayer.Air ? 1.05f
@@ -624,12 +649,12 @@ namespace FactionCommand.World
             WindAngleDeg = Mathf.LerpAngle(WindAngleDeg, TargetWindAngleDeg, 1f - Mathf.Exp(-2.5f * dt));
             Vector3 windDir = WindVector;
 
-            // Gentle continuous downwind drift of per-tile cloud patches!
-            _windDriftAccum += new Vector2(windDir.x, windDir.z) * ((0.22f + WindStrength * 0.45f) * dt);
-            _cloudRefreshTimer += dt;
-            if (_cloudRefreshTimer >= 0.45f)
+            // STRICT TURN-BASED: Clouds NEVER drift during your turn — only refresh pool when camera pans to a new hex!
+            Vector2Int curFocusHex = HexMath.WorldToHex(_focus);
+            if (!_hasCloudCenter || HexMath.HexDistance(curFocusHex, _lastCloudCenter) >= 2)
             {
-                _cloudRefreshTimer = 0f;
+                _lastCloudCenter = curFocusHex;
+                _hasCloudCenter = true;
                 RefreshPerTileClouds();
             }
 

@@ -230,6 +230,15 @@ namespace FactionCommand.Menu
                         {
                             _hexWorld?.OtsAim?.SetWeaponMode(OtsWeaponMode.Grenade);
                         }
+                        if (string.Equals(args[j], "--disaster", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _hexWorld?.Disasters?.SpawnTurnBasedDisaster(NaturalDisasterType.Tornado, Vector3.zero, _hexWorld);
+                            UpdateWeatherAndFogHud();
+                        }
+                        if (string.Equals(args[j], "--advance-turn", StringComparison.OrdinalIgnoreCase))
+                        {
+                            EndFullBattleTurn();
+                        }
                     }
                     break;
                 }
@@ -1115,35 +1124,35 @@ namespace FactionCommand.Menu
             {
                 _hexWorld?.CycleSeason();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 12f);
-            seasonBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
+            }, primary: false, height: 46f, fontSize: 11f);
+            seasonBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 90f;
 
             UnityEngine.UI.Button disasterBtn = MenuUiKit.CreateButton("DisasterBtn", botBar.transform, "DISASTER!", () =>
             {
                 _hexWorld?.TriggerNaturalDisaster();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 12f);
-            disasterBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
+            }, primary: false, height: 46f, fontSize: 11f);
+            disasterBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 114f;
 
             UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", botBar.transform, "ARTILLERY", () =>
             {
                 _hexWorld?.CallArtilleryStrike();
-            }, primary: false, height: 46f, fontSize: 12f);
-            artilleryBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
+            }, primary: false, height: 46f, fontSize: 11f);
+            artilleryBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 114f;
 
             _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
             {
                 _hexWorld?.ToggleFogOfWar();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 12f);
+            }, primary: false, height: 46f, fontSize: 11f);
             _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
 
             UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
             {
                 _hexWorld?.CycleWeather();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 12f);
-            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 104f;
+            }, primary: false, height: 46f, fontSize: 11f);
+            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
 
             UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
             {
@@ -1385,12 +1394,16 @@ namespace FactionCommand.Menu
                 stratumLine = $"LOCAL AIR/SKY: {skyLine}";
             }
 
+            NaturalDisasterSystem dSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
+            string disasterNote = dSys != null ? dSys.DescribeDisasterAtHex(new Vector2Int(tile.Q, tile.R)) : null;
+            string disasterLine = string.IsNullOrEmpty(disasterNote) ? "" : $"\n6. HAZARD: {disasterNote}";
+
             _hexInspectorText.text =
                 $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. STATUS: {overlayLine}\n" +
-                $"5. {stratumLine}";
+                $"5. {stratumLine}{disasterLine}";
         }
 
         private void SwitchBattleCameraLayer(BattlefieldCameraLayer layer)
@@ -1753,10 +1766,14 @@ namespace FactionCommand.Menu
             if (_stageWeatherText != null)
             {
                 WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
+                NaturalDisasterSystem dCountSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
                 string wSummary = wSys != null
                     ? wSys.HudSummary()
                     : "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)";
-                _stageWeatherText.text = $"{wSummary}  ·  FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
+                string dTag = (dCountSys != null && dCountSys.ActiveDisasterCount > 0)
+                    ? $"  ·  ACTIVE DISASTERS: {dCountSys.ActiveDisasterCount} (1 TILE/TURN)"
+                    : "";
+                _stageWeatherText.text = $"{wSummary}{dTag}  ·  FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
             }
             if (_stageDisasterPanel != null && _stageDisasterText != null)
             {

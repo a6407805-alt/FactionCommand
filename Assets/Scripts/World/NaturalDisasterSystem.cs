@@ -3,7 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using FactionCommand.Core;
+using FactionCommand.Factions;
 using FactionCommand.Menu;
+using FactionCommand.Units;
 
 namespace FactionCommand.World
 {
@@ -18,32 +20,45 @@ namespace FactionCommand.World
     }
 
     /// <summary>
-    /// Live Natural Disasters engine that physically TERRAFORMS the 3D hex battlefield in real time
-    /// and interacts with Wind Direction and Seasons:
-    ///   - Volcanic Eruption: raises a glowing obsidian volcano cone & pours molten LavaFlow downwind
-    ///   - Earthquake: tears a jagged deep Ravine fault-line across the map & heaves flanking ridges upward
-    ///   - Tsunami: sweeps a towering 3D tidal wave wall across the battlefield, flooding low hexes into Water/Swamp
-    ///   - Hurricane: spawns a rotating 3D cyclone vortex funnel moving downwind, ripping forests & cranking wind to 98 KT
-    ///   - Wildfire: ignites forests downwind (strongest in Summer/Fall), leaving scorched Badlands & rising ash
-    ///   - Tornado: a narrow twisting funnel that scours a permanent debris scar hex-by-hex as it travels
-    ///     (forests flattened to Grass, bunkers reduced to Badlands rubble, high ground eroded one level)
+    /// 100% TURN-BASED, TILE-BY-TILE Natural Disasters engine!
+    /// Every disaster (Tornado, Hurricane, Tsunami, Earthquake, Wildfire, Volcanic Eruption) spawns as a
+    /// persistent 3D board entity anchored on exact hex tile(s) with a glowing Next-Turn Forecast Ring.
+    /// During your turn, disasters stay parked on their current hexes so you can plan around them;
+    /// when a Turn advances, every active disaster steps discretely 1 hex tile forward along the wind/track,
+    /// terraforming ONLY the tiles it enters that turn and damaging units caught in its path!
     /// </summary>
     public class NaturalDisasterSystem : MonoBehaviour
     {
         public static NaturalDisasterSystem Instance { get; private set; }
 
         public string ActiveDisasterBanner { get; private set; } = "";
+        public int ActiveDisasterCount => _activeDisasters.Count;
         public event Action<string> OnDisasterEvent;
 
+        private sealed class ActiveBoardDisaster
+        {
+            public NaturalDisasterType Type;
+            public Vector2Int CurrentHex;
+            public Vector2Int StepDir;
+            public int TurnsRemaining;
+            public int StepsTaken;
+            public Transform VisualRoot;
+            public Transform ForecastRing;
+            public Vector3 TargetWorldPos;
+        }
+
+        private readonly List<ActiveBoardDisaster> _activeDisasters = new List<ActiveBoardDisaster>();
         private Transform _vfxRoot;
         private int _manualCycleIdx;
         private float _bannerTimer;
+
         private Material _matLava;
         private Material _matWave;
         private Material _matFunnel;
         private Material _matAsh;
         private Material _matTornado;
         private Material _matDebris;
+        private Material _matForecast;
 
         private const int DisasterTypeCount = 6;
 
@@ -61,15 +76,16 @@ namespace FactionCommand.World
         {
             if (Instance == null) Instance = this;
             if (_vfxRoot != null) return;
-            _vfxRoot = new GameObject("NaturalDisasterVfx").transform;
+            _vfxRoot = new GameObject("TurnBasedDisasters").transform;
             _vfxRoot.SetParent(transform, false);
 
-            _matLava   = FactionCommandPalette.CreateUrpLit("DisasterLava",   FactionCommandPalette.HexLavaGlow,     0.10f, 0.35f, FactionCommandPalette.HexLavaGlow * 2.6f);
-            _matWave   = FactionCommandPalette.CreateUrpLit("DisasterWave",   FactionCommandPalette.TsunamiFoam,     0.15f, 0.85f, FactionCommandPalette.TsunamiFoam * 0.9f);
-            _matFunnel = FactionCommandPalette.CreateUrpLit("DisasterFunnel", FactionCommandPalette.HurricaneFunnel, 0.05f, 0.20f);
-            _matAsh    = FactionCommandPalette.CreateUrpLit("DisasterAsh",    FactionCommandPalette.SmogCloud,       0.02f, 0.10f);
-            _matTornado = FactionCommandPalette.CreateUrpLit("DisasterTornado", FactionCommandPalette.TornadoFunnel, 0.02f, 0.15f);
-            _matDebris  = FactionCommandPalette.CreateUrpLit("DisasterDebris",  FactionCommandPalette.TornadoDebris, 0.05f, 0.25f);
+            _matLava     = FactionCommandPalette.CreateUrpLit("DisasterLava",     FactionCommandPalette.HexLavaGlow,     0.10f, 0.35f, FactionCommandPalette.HexLavaGlow * 2.6f);
+            _matWave     = FactionCommandPalette.CreateUrpLit("DisasterWave",     FactionCommandPalette.TsunamiFoam,     0.15f, 0.85f, FactionCommandPalette.TsunamiFoam * 1.1f);
+            _matFunnel   = FactionCommandPalette.CreateUrpLit("DisasterFunnel",   FactionCommandPalette.HurricaneFunnel, 0.05f, 0.20f);
+            _matAsh      = FactionCommandPalette.CreateUrpLit("DisasterAsh",      FactionCommandPalette.SmogCloud,       0.02f, 0.10f);
+            _matTornado  = FactionCommandPalette.CreateUrpLit("DisasterTornado",  FactionCommandPalette.TornadoFunnel,   0.02f, 0.15f);
+            _matDebris   = FactionCommandPalette.CreateUrpLit("DisasterDebris",   FactionCommandPalette.TornadoDebris,   0.05f, 0.25f);
+            _matForecast = FactionCommandPalette.CreateUrpLit("DisasterForecast", FactionCommandPalette.SignalCrimson,   0.10f, 0.50f, FactionCommandPalette.SignalCrimson * 2.5f);
         }
 
         public void ResetForWorld()
@@ -78,6 +94,7 @@ namespace FactionCommand.World
             StopAllCoroutines();
             for (int i = _vfxRoot.childCount - 1; i >= 0; i--)
                 Destroy(_vfxRoot.GetChild(i).gameObject);
+            _activeDisasters.Clear();
             ActiveDisasterBanner = "";
             _bannerTimer = 0f;
             _manualCycleIdx = 0;
@@ -85,6 +102,7 @@ namespace FactionCommand.World
 
         private void Update()
         {
+            float dt = Time.deltaTime;
             if (_bannerTimer > 0f)
             {
                 _bannerTimer -= Time.unscaledDeltaTime;
@@ -94,120 +112,375 @@ namespace FactionCommand.World
                     OnDisasterEvent?.Invoke("");
                 }
             }
+
+            // Ambient in-place animation ONLY (spin funnel / smooth glide after turn step — NEVER advances hexes in real time!)
+            for (int i = 0; i < _activeDisasters.Count; i++)
+            {
+                ActiveBoardDisaster d = _activeDisasters[i];
+                if (d.VisualRoot == null) continue;
+
+                // Smoothly glide onto the newly stepped hex right after Turn End, then stay locked on that hex!
+                d.VisualRoot.position = Vector3.Lerp(d.VisualRoot.position, d.TargetWorldPos, 1f - Mathf.Exp(-10f * dt));
+
+                if (d.Type == NaturalDisasterType.Tornado || d.Type == NaturalDisasterType.Hurricane)
+                    d.VisualRoot.Rotate(Vector3.up, (d.Type == NaturalDisasterType.Tornado ? 380f : 220f) * dt, Space.Self);
+                else if (d.Type == NaturalDisasterType.Wildfire || d.Type == NaturalDisasterType.VolcanicEruption)
+                {
+                    float pulse = 1f + 0.12f * Mathf.Sin(Time.time * 7f + i);
+                    d.VisualRoot.localScale = new Vector3(1f, pulse, 1f);
+                }
+
+                if (d.ForecastRing != null)
+                {
+                    float rp = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 6f + i);
+                    d.ForecastRing.localScale = new Vector3(rp, 1f, rp);
+                }
+            }
         }
 
-        /// <summary>Cycles through all terraforming Natural Disasters on demand (HUD DISASTER button).</summary>
+        /// <summary>Spawns the next Turn-Based Disaster on the board on demand (HUD DISASTER! button).</summary>
         public void TriggerNextDisaster(Vector3 focusWorldPos, InfiniteHexWorld world)
         {
             NaturalDisasterType type = (NaturalDisasterType)(_manualCycleIdx % DisasterTypeCount);
             _manualCycleIdx++;
-            TriggerDisaster(type, focusWorldPos, world);
+            SpawnTurnBasedDisaster(type, focusWorldPos, world);
         }
 
-        /// <summary>Season-weighted automatic disaster strike on Battle Round transitions.</summary>
-        public void MaybeTriggerTurnDisaster(int battleRound, Vector3 focusWorldPos, InfiniteHexWorld world)
+        /// <summary>
+        /// Called ONCE per Battle Round / Turn End:
+        /// 1. Steps EVERY active disaster 1 exact hex tile forward (terraforming ONLY the tiles entered this turn!),
+        /// 2. Advances active downhill LavaFlow 1 tile,
+        /// 3. Optionally spawns a new season-weighted disaster if fewer than 2 are currently active.
+        /// </summary>
+        public void AdvanceDisastersForNewTurn(int battleRound, Vector3 focusWorldPos, InfiniteHexWorld world)
         {
-            if (world == null || battleRound < 2) return;
+            if (world == null) return;
+            EnsureInitialized();
+
+            var affectedChunks = new HashSet<Vector2Int>();
+            var hitMessages = new List<string>();
+            Vector2Int windStep = WeatherAndWindSystem.Instance != null
+                ? WeatherAndWindSystem.Instance.WindAxialStep
+                : HexMath.AxialDirections[0];
+
+            // 1. Step every persistent board disaster 1 exact hex tile forward!
+            for (int i = _activeDisasters.Count - 1; i >= 0; i--)
+            {
+                ActiveBoardDisaster d = _activeDisasters[i];
+                d.TurnsRemaining--;
+                if (d.TurnsRemaining <= 0)
+                {
+                    if (d.VisualRoot != null) Destroy(d.VisualRoot.gameObject);
+                    if (d.ForecastRing != null) Destroy(d.ForecastRing.gameObject);
+                    _activeDisasters.RemoveAt(i);
+                    continue;
+                }
+
+                // Update direction slightly with turn-based wind / tornado wobble
+                d.StepDir = ComputeNextStepDir(d, world.ActiveSeed, battleRound, windStep);
+                d.CurrentHex += d.StepDir;
+                d.StepsTaken++;
+
+                // Terraform ONLY the hex tile(s) stepped onto THIS turn!
+                List<Vector2Int> struckHexes = ApplySingleTurnTileTerraform(d, world, affectedChunks);
+
+                // Reposition 3D disaster visual onto new CurrentHex and update Next-Turn Forecast Ring!
+                HexTileData newTile = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, d.CurrentHex.x, d.CurrentHex.y);
+                d.TargetWorldPos = HexMath.HexToWorld(d.CurrentHex.x, d.CurrentHex.y, newTile.TopY);
+                if (d.Type == NaturalDisasterType.Tsunami && d.VisualRoot != null)
+                {
+                    Vector3 fwd = HexMath.HexToWorld(d.StepDir.x, d.StepDir.y, 0f).normalized;
+                    if (fwd.sqrMagnitude > 0.01f) d.VisualRoot.rotation = Quaternion.LookRotation(fwd, Vector3.up);
+                }
+                UpdateForecastRing(d, world);
+
+                // Apply turn-based hazard damage to any unit standing on a struck tile!
+                ApplyDisasterDamageToUnits(d.Type, struckHexes, world, hitMessages);
+            }
+
+            if (affectedChunks.Count > 0)
+            {
+                world.RebuildChunksAndUnits(affectedChunks);
+                ShakeCamera(0.55f);
+            }
+
+            // 2. Spread active molten lava strictly 1 tile downhill per turn
+            SpreadActiveLavaOneTile(focusWorldPos, world);
+
+            // 3. Spawn a new season-weighted disaster if the board has room (< 2 active)
+            if (_activeDisasters.Count < 2 && battleRound >= 2)
+                MaybeSpawnTurnDisaster(battleRound, focusWorldPos, world);
+
+            if (hitMessages.Count > 0)
+                Announce(string.Join("  ·  ", hitMessages));
+            else if (_activeDisasters.Count > 0)
+                Announce($"TURN {battleRound}: {_activeDisasters.Count} ACTIVE DISASTER(S) ADVANCED 1 TILE!");
+        }
+
+        public void MaybeSpawnTurnDisaster(int battleRound, Vector3 focusWorldPos, InfiniteHexWorld world)
+        {
+            if (world == null) return;
             uint roll = HexMath.HashHex(world.ActiveSeed, battleRound, 419, 991u) % 100u;
-            if (roll > 55u) return; // ~55% chance per round so the battlefield stays thrillingly dynamic
+            if (roll > 48u) return;
 
             NaturalDisasterType type;
             switch (HexMath.ActiveSeason)
             {
                 case WorldSeason.Summer:
-                    type = (roll < 16u) ? NaturalDisasterType.Wildfire
-                         : (roll < 30u ? NaturalDisasterType.Hurricane
-                         : (roll < 44u ? NaturalDisasterType.Tornado : NaturalDisasterType.VolcanicEruption));
+                    type = (roll < 14u) ? NaturalDisasterType.Wildfire
+                         : (roll < 26u ? NaturalDisasterType.Hurricane
+                         : (roll < 38u ? NaturalDisasterType.Tornado : NaturalDisasterType.VolcanicEruption));
                     break;
                 case WorldSeason.Fall:
-                    type = (roll < 26u) ? NaturalDisasterType.Hurricane : NaturalDisasterType.Tsunami;
+                    type = (roll < 22u) ? NaturalDisasterType.Hurricane : NaturalDisasterType.Tsunami;
                     break;
                 case WorldSeason.Winter:
-                    type = (roll < 28u) ? NaturalDisasterType.Earthquake : NaturalDisasterType.VolcanicEruption;
+                    type = (roll < 24u) ? NaturalDisasterType.Earthquake : NaturalDisasterType.VolcanicEruption;
                     break;
-                default: // Spring (peak tornado season)
-                    type = (roll < 22u) ? NaturalDisasterType.Tornado
-                         : (roll < 36u ? NaturalDisasterType.Tsunami
-                         : (roll < 46u ? NaturalDisasterType.Earthquake : NaturalDisasterType.Hurricane));
+                default: // Spring
+                    type = (roll < 18u) ? NaturalDisasterType.Tornado
+                         : (roll < 30u ? NaturalDisasterType.Tsunami
+                         : (roll < 40u ? NaturalDisasterType.Earthquake : NaturalDisasterType.Hurricane));
                     break;
             }
-            TriggerDisaster(type, focusWorldPos, world);
+            SpawnTurnBasedDisaster(type, focusWorldPos, world);
         }
 
-        public void TriggerDisaster(NaturalDisasterType type, Vector3 focusWorldPos, InfiniteHexWorld world)
+        public void SpawnTurnBasedDisaster(NaturalDisasterType type, Vector3 focusWorldPos, InfiniteHexWorld world)
         {
             if (world == null) return;
             EnsureInitialized();
 
             Vector2Int centerHex = HexMath.WorldToHex(focusWorldPos);
-            Vector3 windDir = WeatherAndWindSystem.Instance != null ? WeatherAndWindSystem.Instance.WindVector : Vector3.forward;
+            Vector2Int windStep = WeatherAndWindSystem.Instance != null
+                ? WeatherAndWindSystem.Instance.WindAxialStep
+                : HexMath.AxialDirections[0];
+
+            // Pick a dramatic starting hex 3–4 tiles away from focus so it marches across the battlefield turn by turn!
+            Vector2Int startHex;
+            int turns;
+            if (type == NaturalDisasterType.VolcanicEruption)
+            {
+                startHex = HexMath.HexDistance(centerHex, new Vector2Int(8, 5)) <= 12
+                    ? new Vector2Int(8, 5)
+                    : centerHex + new Vector2Int(3, 2);
+                turns = 5;
+                WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.85f);
+            }
+            else if (type == NaturalDisasterType.Tsunami)
+            {
+                startHex = centerHex - windStep * 3;
+                turns = 5;
+                WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 0.88f);
+            }
+            else if (type == NaturalDisasterType.Hurricane)
+            {
+                startHex = centerHex - windStep * 3;
+                turns = 5;
+                WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 1.0f);
+            }
+            else if (type == NaturalDisasterType.Tornado)
+            {
+                startHex = centerHex - windStep * 2 + HexMath.AxialDirections[1];
+                turns = 6;
+                WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 0.82f);
+            }
+            else if (type == NaturalDisasterType.Wildfire)
+            {
+                startHex = centerHex + new Vector2Int(2, -1);
+                turns = 5;
+                WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.78f);
+            }
+            else // Earthquake
+            {
+                startHex = centerHex - windStep * 2 + new Vector2Int(0, 2);
+                turns = 4;
+            }
+
+            var d = new ActiveBoardDisaster
+            {
+                Type = type,
+                CurrentHex = startHex,
+                StepDir = windStep,
+                TurnsRemaining = turns,
+                StepsTaken = 0
+            };
+
             var affectedChunks = new HashSet<Vector2Int>();
+            List<Vector2Int> struck = ApplySingleTurnTileTerraform(d, world, affectedChunks);
 
-            switch (type)
-            {
-                case NaturalDisasterType.VolcanicEruption:
-                    ExecuteVolcanicEruption(centerHex, windDir, world, affectedChunks);
-                    break;
-                case NaturalDisasterType.Earthquake:
-                    ExecuteEarthquake(centerHex, windDir, world, affectedChunks);
-                    break;
-                case NaturalDisasterType.Tsunami:
-                    ExecuteTsunami(centerHex, windDir, world, affectedChunks);
-                    break;
-                case NaturalDisasterType.Hurricane:
-                    ExecuteHurricane(centerHex, windDir, world, affectedChunks);
-                    break;
-                case NaturalDisasterType.Wildfire:
-                    ExecuteWildfire(centerHex, windDir, world, affectedChunks);
-                    break;
-                case NaturalDisasterType.Tornado:
-                    // Terraforms progressively as the funnel travels; chunks rebuild inside the coroutine.
-                    ExecuteTornado(centerHex, windDir, world);
-                    break;
-            }
+            HexTileData tile = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, startHex.x, startHex.y);
+            Vector3 worldPos = HexMath.HexToWorld(startHex.x, startHex.y, tile.TopY);
+            d.TargetWorldPos = worldPos;
+            d.VisualRoot = BuildDisasterVisual(type, worldPos, windStep);
+            d.ForecastRing = BuildForecastRing();
+            UpdateForecastRing(d, world);
 
-            if (affectedChunks.Count > 0) world.RebuildChunksAndUnits(affectedChunks);
-        }
+            _activeDisasters.Add(d);
+            if (affectedChunks.Count > 0)
+                world.RebuildChunksAndUnits(affectedChunks);
 
-        // ------------------------------------------------------------------ 1. VOLCANIC ERUPTION
-        private void ExecuteVolcanicEruption(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
-        {
-            // Pick a dramatic nearby rim hex (preferring the showcase volcano at (5,4) if close!)
-            Vector2Int epic = HexMath.HexDistance(center, new Vector2Int(5, 4)) <= 10
-                ? new Vector2Int(5, 4)
-                : center + new Vector2Int(4, 3);
-
-            MutateHex(epic, new HexTileMutation { ElevationDelta = 3, HasBiomeOverride = true, BiomeOverride = HexBiome.Volcano, StripProps = true }, chunks);
-
-            // Pour molten LavaFlow + scorched volcanic rock downhill & downwind!
-            Vector3 epicW = HexMath.HexToWorld(epic.x, epic.y, 0f);
-            for (int step = 1; step <= 5; step++)
-            {
-                Vector3 flowPos = epicW + windDir * (step * 1.65f);
-                Vector2Int fh = HexMath.WorldToHex(flowPos);
-                MutateHex(fh, new HexTileMutation
-                {
-                    ElevationDelta = step <= 2 ? 1 : 0,
-                    HasBiomeOverride = true,
-                    BiomeOverride = step <= 4 ? HexBiome.LavaFlow : HexBiome.Badlands,
-                    StripProps = true
-                }, chunks);
-
-                Vector2Int side = fh + HexMath.AxialDirections[step % 6];
-                MutateHex(side, new HexTileMutation { ElevationDelta = 0, HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, chunks);
-            }
-
-            WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.85f);
+            var hitMsgs = new List<string>();
+            ApplyDisasterDamageToUnits(type, struck, world, hitMsgs);
             ShakeCamera(0.75f);
-            Announce("VOLCANIC ERUPTION! Molten lava flows spreading downhill & downwind — LETHAL HAZARD!");
-            StartCoroutine(AnimateVolcanicPlume(HexMath.HexToWorld(epic.x, epic.y, 7.5f), windDir));
+
+            string extra = hitMsgs.Count > 0 ? " · " + string.Join(" · ", hitMsgs) : "";
+            Announce($"{type.ToString().ToUpperInvariant()} SPAWNED AT ({startHex.x},{startHex.y}) [{turns} TURNS] — MOVES 1 TILE PER TURN!{extra}");
         }
 
-        /// <summary>
-        /// Called every Battle Round: active Volcano &amp; LavaFlow hexes actively spread molten lava downhill
-        /// (cooling into volcanic rock when hitting water!) and scorch any ground/underground unit caught in its path.
-        /// </summary>
-        public int SpreadActiveLava(Vector3 focusWorldPos, InfiniteHexWorld world)
+        /// <summary>Returns a live inspector string if hex (q, r) currently holds a disaster or lies in its next-turn path.</summary>
+        public string DescribeDisasterAtHex(Vector2Int hex)
+        {
+            for (int i = 0; i < _activeDisasters.Count; i++)
+            {
+                ActiveBoardDisaster d = _activeDisasters[i];
+                if (d.CurrentHex == hex)
+                    return $"ACTIVE {d.Type.ToString().ToUpperInvariant()} HERE ({d.TurnsRemaining} TURNS LEFT)";
+                if (d.CurrentHex + d.StepDir == hex)
+                    return $"NEXT-TURN DANGER: {d.Type.ToString().ToUpperInvariant()} MOVING HERE NEXT TURN!";
+            }
+            return "";
+        }
+
+        private Vector2Int ComputeNextStepDir(ActiveBoardDisaster d, long seed, int turn, Vector2Int windStep)
+        {
+            if (d.Type == NaturalDisasterType.Tornado)
+            {
+                // Tornado weaves ±1 axial hex direction deterministically per turn while generally following wind!
+                int curIdx = IndexOfAxial(d.StepDir);
+                uint h = HexMath.HashHex(seed, d.CurrentHex.x + turn, d.CurrentHex.y, 823u);
+                int turnDelta = (h % 3u == 0u) ? 1 : (h % 3u == 1u ? -1 : 0);
+                return HexMath.AxialDirections[(curIdx + turnDelta + 6) % 6];
+            }
+            if (d.Type == NaturalDisasterType.Hurricane || d.Type == NaturalDisasterType.Wildfire || d.Type == NaturalDisasterType.Tsunami)
+                return windStep;
+            return d.StepDir;
+        }
+
+        private static int IndexOfAxial(Vector2Int dir)
+        {
+            for (int i = 0; i < 6; i++)
+                if (HexMath.AxialDirections[i] == dir) return i;
+            return 0;
+        }
+
+        /// <summary>Terraforms ONLY the exact hex tile(s) entered during THIS turn step!</summary>
+        private List<Vector2Int> ApplySingleTurnTileTerraform(ActiveBoardDisaster d, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
+        {
+            var struck = new List<Vector2Int>();
+            Vector2Int h = d.CurrentHex;
+            HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
+
+            switch (d.Type)
+            {
+                case NaturalDisasterType.Tornado:
+                    // Scours ONLY this hex tile as the funnel steps onto it!
+                    ScourTornadoTile(h, cur, chunks);
+                    struck.Add(h);
+                    break;
+
+                case NaturalDisasterType.Hurricane:
+                    // Eye + immediate 1-ring strips forests & floods lowlands (Lv <= 2) tile-by-tile!
+                    struck.Add(h);
+                    ApplyHurricaneToTile(h, cur, chunks);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        Vector2Int nb = h + HexMath.AxialDirections[i];
+                        HexTileData nt = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, nb.x, nb.y);
+                        ApplyHurricaneToTile(nb, nt, chunks);
+                        struck.Add(nb);
+                    }
+                    break;
+
+                case NaturalDisasterType.Tsunami:
+                    // 5-hex-wide tidal wave row perpendicular to step direction floods low hexes (Lv <= 2)!
+                    int dirIdx = IndexOfAxial(d.StepDir);
+                    Vector2Int sideA = HexMath.AxialDirections[(dirIdx + 1) % 6];
+                    Vector2Int sideB = HexMath.AxialDirections[(dirIdx + 4) % 6];
+                    Vector2Int[] row = { h, h + sideA, h + sideA * 2, h + sideB, h + sideB * 2 };
+                    for (int i = 0; i < row.Length; i++)
+                    {
+                        HexTileData rt = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, row[i].x, row[i].y);
+                        if (rt.Elevation <= 1 && rt.Biome != HexBiome.DeepOcean && rt.Biome != HexBiome.Volcano)
+                            MutateHex(row[i], new HexTileMutation { ElevationDelta = -rt.Elevation, HasBiomeOverride = true, BiomeOverride = HexBiome.Water, StripProps = true }, chunks);
+                        else if (rt.Elevation == 2 && rt.Biome != HexBiome.Volcano)
+                            MutateHex(row[i], new HexTileMutation { ElevationDelta = -1, HasBiomeOverride = true, BiomeOverride = HexBiome.Swamp, StripProps = true }, chunks);
+                        struck.Add(row[i]);
+                    }
+                    break;
+
+                case NaturalDisasterType.Earthquake:
+                    // Extends canyon rift 1 hex per turn (gentle -2 Lv drop + flanking +1 Lv ridge!)
+                    MutateHex(h, new HexTileMutation { ElevationDelta = -2, HasBiomeOverride = true, BiomeOverride = HexBiome.Ravine, StripProps = true }, chunks);
+                    int qIdx = IndexOfAxial(d.StepDir);
+                    Vector2Int flank = h + HexMath.AxialDirections[(qIdx + 2) % 6];
+                    MutateHex(flank, new HexTileMutation { ElevationDelta = 1, HasBiomeOverride = true, BiomeOverride = HexBiome.Highland }, chunks);
+                    struck.Add(h);
+                    break;
+
+                case NaturalDisasterType.Wildfire:
+                    // Scorches this hex tile + 1 adjacent forest tile into Badlands ash!
+                    if (cur.Biome != HexBiome.Water && cur.Biome != HexBiome.DeepOcean)
+                        MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = true, BiomeOverride = HexBiome.Badlands }, chunks);
+                    struck.Add(h);
+                    break;
+
+                case NaturalDisasterType.VolcanicEruption:
+                    if (d.StepsTaken == 0)
+                        MutateHex(h, new HexTileMutation { ElevationDelta = 2, HasBiomeOverride = true, BiomeOverride = HexBiome.Volcano, StripProps = true }, chunks);
+                    else
+                        MutateHex(h, new HexTileMutation { HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, chunks);
+                    struck.Add(h);
+                    break;
+            }
+            return struck;
+        }
+
+        private static void ScourTornadoTile(Vector2Int h, HexTileData cur, HashSet<Vector2Int> chunks)
+        {
+            if (cur.Biome == HexBiome.Water || cur.Biome == HexBiome.DeepOcean || cur.Biome == HexBiome.Volcano || cur.Biome == HexBiome.LavaFlow)
+                return;
+            if (cur.HasBuilding)
+                MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = true, BiomeOverride = HexBiome.Badlands }, chunks);
+            else if (cur.HasForest)
+                MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = true, BiomeOverride = HexBiome.Grass }, chunks);
+            else if (cur.Biome == HexBiome.SandDune)
+                MutateHex(h, new HexTileMutation { ElevationDelta = -1, HasBiomeOverride = true, BiomeOverride = HexBiome.Sand, StripProps = true }, chunks);
+            else if (cur.Elevation >= 4)
+                MutateHex(h, new HexTileMutation { ElevationDelta = -1, StripProps = true }, chunks);
+            else
+                MutateHex(h, new HexTileMutation { StripProps = true }, chunks);
+        }
+
+        private static void ApplyHurricaneToTile(Vector2Int h, HexTileData cur, HashSet<Vector2Int> chunks)
+        {
+            if (cur.Biome == HexBiome.DeepOcean || cur.Biome == HexBiome.Volcano || cur.Biome == HexBiome.LavaFlow) return;
+            if (cur.Elevation <= 1 && cur.Biome != HexBiome.Water)
+                MutateHex(h, new HexTileMutation { ElevationDelta = -cur.Elevation, HasBiomeOverride = true, BiomeOverride = HexBiome.Water, StripProps = true }, chunks);
+            else if (cur.Elevation == 2 || cur.HasForest || cur.HasBuilding)
+                MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = (cur.Elevation <= 2), BiomeOverride = HexBiome.Swamp }, chunks);
+        }
+
+        private void ApplyDisasterDamageToUnits(NaturalDisasterType type, List<Vector2Int> struckHexes, InfiniteHexWorld world, List<string> messages)
+        {
+            if (world == null || struckHexes == null) return;
+            for (int i = 0; i < world.Units.Count; i++)
+            {
+                TacticalUnitController u = world.Units[i];
+                if (u == null) continue;
+                if (u.Profile.domainLayer == UnitDomainLayer.Space) continue;
+                if (u.Profile.domainLayer == UnitDomainLayer.Subterranean && u.Stance == UnitStance.Burrowed && type != NaturalDisasterType.Earthquake)
+                    continue; // Burrowed underground moles are shielded from surface storms (only Earthquakes hit underground!)
+
+                if (struckHexes.Contains(u.AnchorHex))
+                {
+                    messages.Add(u.ApplyHazardDamage(2, type.ToString().ToUpperInvariant()));
+                }
+            }
+        }
+
+        /// <summary>Spreads active molten lava strictly 1 hex tile downhill per turn!</summary>
+        public int SpreadActiveLavaOneTile(Vector3 focusWorldPos, InfiniteHexWorld world)
         {
             if (world == null) return 0;
             EnsureInitialized();
@@ -226,18 +499,17 @@ namespace FactionCommand.World
                         lavaSources.Add(t);
                 }
             }
-
             if (lavaSources.Count == 0) return 0;
 
             var newlyLava = new List<Vector2Int>();
-            var newlyCooledRock = new List<Vector2Int>();
+            var newlyCooled = new List<Vector2Int>();
             var affectedChunks = new HashSet<Vector2Int>();
-            int maxNewSpread = 8; // Controlled tactical expansion per round
+            const int maxPerTurn = 4;
 
-            for (int i = 0; i < lavaSources.Count && (newlyLava.Count + newlyCooledRock.Count) < maxNewSpread; i++)
+            for (int i = 0; i < lavaSources.Count && (newlyLava.Count + newlyCooled.Count) < maxPerTurn; i++)
             {
                 HexTileData src = lavaSources[i];
-                Vector2Int bestTarget = Vector2Int.zero;
+                Vector2Int best = Vector2Int.zero;
                 int bestElev = int.MaxValue;
                 bool found = false;
                 bool hitsWater = false;
@@ -247,316 +519,136 @@ namespace FactionCommand.World
                     Vector2Int nbCoord = new Vector2Int(src.Q, src.R) + HexMath.AxialDirections[d];
                     HexTileData nb = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, nbCoord.x, nbCoord.y);
                     if (nb.Biome == HexBiome.Volcano || nb.Biome == HexBiome.LavaFlow) continue;
-                    // Lava flows downhill (or across level ground)
                     if (nb.Elevation > src.Elevation) continue;
                     if (nb.Elevation < bestElev)
                     {
                         bestElev = nb.Elevation;
-                        bestTarget = nbCoord;
+                        best = nbCoord;
                         found = true;
                         hitsWater = (nb.Biome == HexBiome.Water || nb.Biome == HexBiome.DeepOcean || nb.Biome == HexBiome.FrozenIce);
                     }
                 }
-
                 if (!found) continue;
-                if (hitsWater)
-                {
-                    if (!newlyCooledRock.Contains(bestTarget)) newlyCooledRock.Add(bestTarget);
-                }
-                else
-                {
-                    if (!newlyLava.Contains(bestTarget)) newlyLava.Add(bestTarget);
-                }
+                if (hitsWater) { if (!newlyCooled.Contains(best)) newlyCooled.Add(best); }
+                else { if (!newlyLava.Contains(best)) newlyLava.Add(best); }
             }
 
             for (int i = 0; i < newlyLava.Count; i++)
-            {
                 MutateHex(newlyLava[i], new HexTileMutation { HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, affectedChunks);
-            }
-            for (int i = 0; i < newlyCooledRock.Count; i++)
-            {
-                // Molten lava meeting water cools into new volcanic basalt land!
-                MutateHex(newlyCooledRock[i], new HexTileMutation { ElevationDelta = 1, HasBiomeOverride = true, BiomeOverride = HexBiome.Highland, StripProps = true }, affectedChunks);
-            }
+            for (int i = 0; i < newlyCooled.Count; i++)
+                MutateHex(newlyCooled[i], new HexTileMutation { ElevationDelta = 1, HasBiomeOverride = true, BiomeOverride = HexBiome.Highland, StripProps = true }, affectedChunks);
 
             if (affectedChunks.Count > 0)
             {
                 world.RebuildChunksAndUnits(affectedChunks);
                 world.ResolveLavaHazardOnUnits();
-                if (newlyLava.Count > 0)
-                    Announce($"LAVA SPREADING! {newlyLava.Count} more hex(es) engulfed by molten magma — avoid LavaFlow!");
             }
-
             return newlyLava.Count;
         }
 
-        // ------------------------------------------------------------------ 2. EARTHQUAKE
-        private void ExecuteEarthquake(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
+        // ------------------------------------------------------------------ Persistent 3D Board Disaster Models + Next-Turn Ring
+        private Transform BuildDisasterVisual(NaturalDisasterType type, Vector3 worldPos, Vector2Int stepDir)
         {
-            Vector3 perp = new Vector3(-windDir.z, 0f, windDir.x).normalized;
-            Vector3 baseW = HexMath.HexToWorld(center.x, center.y, 0f) + perp * 3.8f;
-
-            // Tear a jagged 13-hex fault-line ravine across the battlefield and heave adjacent cliffs upward!
-            for (int i = -6; i <= 6; i++)
-            {
-                Vector3 p = baseW + windDir * (i * 1.55f) + perp * Mathf.Sin(i * 0.9f) * 1.1f;
-                Vector2Int riftHex = HexMath.WorldToHex(p);
-                MutateHex(riftHex, new HexTileMutation
-                {
-                    ElevationDelta = -4,
-                    HasBiomeOverride = true,
-                    BiomeOverride = HexBiome.Ravine,
-                    StripProps = true
-                }, chunks);
-
-                // Thrust flanking ridges upward
-                Vector2Int flankA = HexMath.WorldToHex(p + perp * 1.85f);
-                Vector2Int flankB = HexMath.WorldToHex(p - perp * 1.85f);
-                MutateHex(flankA, new HexTileMutation { ElevationDelta = 2, HasBiomeOverride = true, BiomeOverride = HexBiome.Highland, StripProps = (i % 2 == 0) }, chunks);
-                MutateHex(flankB, new HexTileMutation { ElevationDelta = 1, StripProps = (i % 3 == 0) }, chunks);
-            }
-
-            ShakeCamera(1.15f);
-            Announce("MAGNITUDE 8.4 EARTHQUAKE! Deep fault-line ravine ripped across the battlefield!");
-            StartCoroutine(AnimateQuakeDust(baseW, windDir));
-        }
-
-        // ------------------------------------------------------------------ 3. TSUNAMI
-        private void ExecuteTsunami(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
-        {
-            Vector3 origin = HexMath.HexToWorld(center.x, center.y, 0f);
-            Vector3 perp = new Vector3(-windDir.z, 0f, windDir.x).normalized;
-
-            // Flood low-lying hexes (Elevation <= 2) into Water/Swamp along the sweeping tsunami front!
-            for (int along = -6; along <= 6; along++)
-            {
-                for (int across = -4; across <= 4; across++)
-                {
-                    Vector3 wp = origin + windDir * (along * 1.6f) + perp * (across * 1.6f);
-                    Vector2Int h = HexMath.WorldToHex(wp);
-                    HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
-                    if (cur.Elevation <= 1 && cur.Biome != HexBiome.DeepOcean && cur.Biome != HexBiome.Volcano)
-                    {
-                        MutateHex(h, new HexTileMutation { ElevationDelta = -cur.Elevation, HasBiomeOverride = true, BiomeOverride = HexBiome.Water, StripProps = true }, chunks);
-                    }
-                    else if (cur.Elevation == 2 && Mathf.Abs(across) <= 2 && cur.Biome != HexBiome.Volcano)
-                    {
-                        MutateHex(h, new HexTileMutation { ElevationDelta = -1, HasBiomeOverride = true, BiomeOverride = HexBiome.Swamp, StripProps = true }, chunks);
-                    }
-                }
-            }
-
-            WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 0.90f);
-            ShakeCamera(0.85f);
-            Announce("TSUNAMI SURGE! Coastal lowlands flooded into Water & Swamp!");
-            StartCoroutine(AnimateTsunamiWave(origin - windDir * 14f, windDir));
-        }
-
-        // ------------------------------------------------------------------ 4. HURRICANE
-        private void ExecuteHurricane(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
-        {
-            Vector3 origin = HexMath.HexToWorld(center.x, center.y, 0f);
-            Vector3 perp = new Vector3(-windDir.z, 0f, windDir.x).normalized;
-
-            // Rip down forests along the cyclone corridor & saturate terrain into muddy swamp/water
-            for (int step = -5; step <= 6; step++)
-            {
-                for (int w = -2; w <= 2; w++)
-                {
-                    Vector3 wp = origin + windDir * (step * 1.6f) + perp * (w * 1.5f);
-                    Vector2Int h = HexMath.WorldToHex(wp);
-                    HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
-                    if (cur.HasForest || cur.HasBuilding)
-                    {
-                        MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = (cur.Elevation <= 2), BiomeOverride = HexBiome.Swamp }, chunks);
-                    }
-                }
-            }
-
-            // Storm surge: the wider cyclone footprint drowns beaches and lowlands and erodes the coastline inland.
-            for (int step = -5; step <= 6; step++)
-            {
-                for (int w = -3; w <= 3; w++)
-                {
-                    Vector3 wp = origin + windDir * (step * 1.6f) + perp * (w * 1.5f);
-                    Vector2Int h = HexMath.WorldToHex(wp);
-                    HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
-                    if (cur.Biome == HexBiome.Water || cur.Biome == HexBiome.DeepOcean || cur.Biome == HexBiome.FrozenIce ||
-                        cur.Biome == HexBiome.Volcano || cur.Biome == HexBiome.LavaFlow || cur.Biome == HexBiome.Ravine)
-                        continue;
-
-                    if (cur.Elevation <= 1 || (cur.Biome == HexBiome.Sand && cur.Elevation <= 2))
-                    {
-                        MutateHex(h, new HexTileMutation { ElevationDelta = -cur.Elevation, HasBiomeOverride = true, BiomeOverride = HexBiome.Water, StripProps = true }, chunks);
-                    }
-                    else if (cur.Elevation == 2 && Mathf.Abs(w) <= 2)
-                    {
-                        MutateHex(h, new HexTileMutation { HasBiomeOverride = true, BiomeOverride = HexBiome.Swamp, StripProps = true }, chunks);
-                    }
-                }
-            }
-
-            WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 1.0f);
-            ShakeCamera(0.70f);
-            Announce("CATEGORY 5 HURRICANE (98 KT)! Cyclone tearing forests & flooding lowlands downwind!");
-            StartCoroutine(AnimateHurricaneFunnel(origin - windDir * 11f, windDir));
-        }
-
-        // ------------------------------------------------------------------ 5. WILDFIRE
-        private void ExecuteWildfire(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
-        {
-            Vector3 origin = HexMath.HexToWorld(center.x, center.y, 0f);
-            Vector3 perp = new Vector3(-windDir.z, 0f, windDir.x).normalized;
-            int burned = 0;
-
-            for (int step = -3; step <= 6; step++)
-            {
-                for (int w = -3; w <= 3; w++)
-                {
-                    Vector3 wp = origin + windDir * (step * 1.55f) + perp * (w * 1.55f);
-                    Vector2Int h = HexMath.WorldToHex(wp);
-                    HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
-                    if (cur.HasForest || cur.Biome == HexBiome.Grass)
-                    {
-                        if (cur.HasForest || (Mathf.Abs(w) <= 1 && step >= 0))
-                        {
-                            MutateHex(h, new HexTileMutation { StripProps = true, HasBiomeOverride = true, BiomeOverride = HexBiome.Badlands }, chunks);
-                            burned++;
-                        }
-                    }
-                }
-            }
-
-            WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.80f);
-            Announce($"WIND-DRIVEN WILDFIRE! {Mathf.Max(6, burned)} hexes scorched downwind!");
-            StartCoroutine(AnimateVolcanicPlume(origin + windDir * 3f + Vector3.up * 1.6f, windDir));
-        }
-
-        // ------------------------------------------------------------------ 6. TORNADO
-        private void ExecuteTornado(Vector2Int center, Vector3 windDir, InfiniteHexWorld world)
-        {
-            // Plot a narrow, twisting, wind-steered track. The wobble is hashed from the world seed and the
-            // touchdown hex so the same seed + touchdown always carves the same scar.
-            const int pathLength = 16;
-            var path = new List<Vector2Int>(pathLength);
-            float heading = Mathf.Atan2(windDir.z, windDir.x);
-            Vector3 pos = HexMath.HexToWorld(center.x, center.y, 0f) - windDir * 6f;
-            var visited = new HashSet<Vector2Int>();
-            for (int i = 0; i < pathLength * 3 && path.Count < pathLength; i++)
-            {
-                uint h = HexMath.HashHex(world.ActiveSeed, center.x * 31 + i, center.y, 6007u);
-                heading += ((h % 1000u) / 1000f - 0.5f) * 0.9f; // up to ~±26° swerve per step
-                pos += new Vector3(Mathf.Cos(heading), 0f, Mathf.Sin(heading)) * 0.95f;
-                Vector2Int hex = HexMath.WorldToHex(pos);
-                if (!visited.Add(hex)) continue;
-                path.Add(hex);
-            }
-
-            ShakeCamera(0.55f);
-            Announce("TORNADO TOUCHDOWN! Twisting funnel scouring a permanent debris scar across the battlefield!");
-            StartCoroutine(AnimateTornado(path, world));
-        }
-
-        private static HexTileMutation TornadoScour(HexTileData cur, bool core)
-        {
-            var m = new HexTileMutation { StripProps = true };
-            bool wet = cur.Biome == HexBiome.Water || cur.Biome == HexBiome.DeepOcean || cur.Biome == HexBiome.FrozenIce;
-            if (!core || wet || cur.Biome == HexBiome.Volcano || cur.Biome == HexBiome.LavaFlow || cur.Biome == HexBiome.Ravine)
-                return m; // waterspouts and fringe winds only rip props
-
-            if (cur.HasBuilding)
-            {
-                m.HasBiomeOverride = true;
-                m.BiomeOverride = HexBiome.Badlands; // flattened bunker rubble
-            }
-            else if (cur.Biome == HexBiome.Forest)
-            {
-                m.HasBiomeOverride = true;
-                m.BiomeOverride = HexBiome.Grass; // timber flattened
-            }
-            else if (cur.Biome == HexBiome.SandDune)
-            {
-                m.HasBiomeOverride = true;
-                m.BiomeOverride = HexBiome.Sand; // dune crest blown away
-            }
-            if (cur.Elevation >= 3 && cur.Elevation < 9)
-                m.ElevationDelta = -1; // scour exposed high ground down one level
-            return m;
-        }
-
-        private IEnumerator AnimateTornado(List<Vector2Int> path, InfiniteHexWorld world)
-        {
-            if (path.Count == 0) yield break;
-            var root = new GameObject("TornadoFunnel").transform;
+            var root = new GameObject($"BoardDisaster_{type}").transform;
             root.SetParent(_vfxRoot, false);
+            root.position = worldPos;
 
-            // Inverted cone of stacked rings: thin at the ground, wide at the cloud base.
-            for (int i = 0; i < 10; i++)
+            switch (type)
             {
-                GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                Destroy(ring.GetComponent<Collider>());
-                ring.transform.SetParent(root, false);
-                float r = 0.18f + i * i * 0.035f + i * 0.08f;
-                ring.transform.localPosition = new Vector3(Mathf.Sin(i * 0.7f) * 0.12f * i, 0.25f + i * 0.62f, Mathf.Cos(i * 0.7f) * 0.12f * i);
-                ring.transform.localScale = new Vector3(r, 0.32f, r);
-                ring.GetComponent<Renderer>().sharedMaterial = (i % 3 == 2) ? _matDebris : _matTornado;
+                case NaturalDisasterType.Tornado:
+                    for (int i = 0; i < 8; i++)
+                    {
+                        GameObject seg = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                        Destroy(seg.GetComponent<Collider>());
+                        seg.transform.SetParent(root, false);
+                        float r = 0.24f + i * 0.22f;
+                        seg.transform.localPosition = new Vector3(Mathf.Sin(i * 0.8f) * 0.14f, 0.45f + i * 0.82f, Mathf.Cos(i * 0.8f) * 0.14f);
+                        seg.transform.localScale = new Vector3(r, 0.44f, r);
+                        seg.GetComponent<Renderer>().sharedMaterial = (i % 3 == 0) ? _matDebris : _matTornado;
+                    }
+                    break;
+
+                case NaturalDisasterType.Hurricane:
+                    for (int i = 0; i < 7; i++)
+                    {
+                        GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                        Destroy(ring.GetComponent<Collider>());
+                        ring.transform.SetParent(root, false);
+                        float r = 1.15f + i * 0.55f;
+                        ring.transform.localPosition = new Vector3(0f, 0.65f + i * 0.90f, 0f);
+                        ring.transform.localScale = new Vector3(r, 0.42f, r);
+                        ring.GetComponent<Renderer>().sharedMaterial = (i % 2 == 0) ? _matFunnel : _matWave;
+                    }
+                    break;
+
+                case NaturalDisasterType.Tsunami:
+                    Vector3 fwd = HexMath.HexToWorld(stepDir.x, stepDir.y, 0f).normalized;
+                    if (fwd.sqrMagnitude > 0.01f) root.rotation = Quaternion.LookRotation(fwd, Vector3.up);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        GameObject tier = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                        Destroy(tier.GetComponent<Collider>());
+                        tier.transform.SetParent(root, false);
+                        tier.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                        tier.transform.localPosition = new Vector3(0f, 0.75f + i * 0.65f, -i * 0.40f);
+                        tier.transform.localScale = new Vector3(1.1f - i * 0.22f, 4.2f, 1.1f - i * 0.22f);
+                        tier.GetComponent<Renderer>().sharedMaterial = _matWave;
+                    }
+                    break;
+
+                case NaturalDisasterType.Wildfire:
+                case NaturalDisasterType.VolcanicEruption:
+                    for (int i = 0; i < 5; i++)
+                    {
+                        GameObject plume = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                        Destroy(plume.GetComponent<Collider>());
+                        plume.transform.SetParent(root, false);
+                        plume.transform.localPosition = new Vector3((i % 2 == 0 ? 0.18f : -0.18f), 0.55f + i * 0.62f, (i % 3 == 0 ? 0.14f : -0.14f));
+                        float s = 0.72f - i * 0.08f;
+                        plume.transform.localScale = new Vector3(s, s * 1.3f, s);
+                        plume.GetComponent<Renderer>().sharedMaterial = (i < 3) ? _matLava : _matAsh;
+                    }
+                    break;
+
+                default: // Earthquake fissure dust pillar
+                    for (int i = 0; i < 4; i++)
+                    {
+                        GameObject puff = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                        Destroy(puff.GetComponent<Collider>());
+                        puff.transform.SetParent(root, false);
+                        puff.transform.localPosition = new Vector3(0f, 0.45f + i * 0.55f, 0f);
+                        puff.transform.localScale = Vector3.one * (0.85f - i * 0.14f);
+                        puff.GetComponent<Renderer>().sharedMaterial = _matAsh;
+                    }
+                    break;
             }
-            // Orbiting debris chunks.
-            var debris = new List<Transform>();
-            for (int i = 0; i < 12; i++)
+            return root;
+        }
+
+        private Transform BuildForecastRing()
+        {
+            var ring = new GameObject("NextTurnDisasterForecast").transform;
+            ring.SetParent(_vfxRoot, false);
+            for (int i = 0; i < 6; i++)
             {
-                GameObject d = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Destroy(d.GetComponent<Collider>());
-                d.transform.SetParent(root, false);
-                d.transform.localScale = Vector3.one * (0.08f + (i % 4) * 0.05f);
-                d.GetComponent<Renderer>().sharedMaterial = _matDebris;
-                debris.Add(d.transform);
+                float a = (60f * i) * Mathf.Deg2Rad;
+                GameObject edge = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(edge.GetComponent<Collider>());
+                edge.transform.SetParent(ring, false);
+                edge.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.82f, 0.10f, Mathf.Sin(a) * 0.82f);
+                edge.transform.localRotation = Quaternion.Euler(0f, -60f * i, 0f);
+                edge.transform.localScale = new Vector3(0.08f, 0.06f, 0.90f);
+                edge.GetComponent<Renderer>().sharedMaterial = _matForecast;
             }
+            return ring;
+        }
 
-            const float secondsPerHex = 0.28f;
-            int nextHex = 0;
-            float t = 0f;
-            float total = path.Count * secondsPerHex;
-            while (t < total + 0.6f)
-            {
-                t += Time.deltaTime;
-                float f = Mathf.Clamp(t / secondsPerHex, 0f, path.Count - 1);
-                int a = Mathf.FloorToInt(f);
-                int b = Mathf.Min(a + 1, path.Count - 1);
-                Vector3 pa = HexMath.HexToWorld(path[a].x, path[a].y, 0f);
-                Vector3 pb = HexMath.HexToWorld(path[b].x, path[b].y, 0f);
-                HexTileData ground = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, path[a].x, path[a].y);
-                Vector3 p = Vector3.Lerp(pa, pb, f - a);
-                p.y = ground.TopY;
-                root.position = p;
-                root.Rotate(Vector3.up, 620f * Time.deltaTime, Space.Self);
-
-                float lift = t > total ? Mathf.Clamp01((t - total) / 0.6f) : 0f; // funnel ropes out and lifts at the end
-                root.localScale = new Vector3(1f - lift * 0.7f, 1f + lift * 0.5f, 1f - lift * 0.7f);
-                for (int i = 0; i < debris.Count; i++)
-                {
-                    float ang = t * (5f + i * 0.4f) + i * 0.52f;
-                    float rad = 0.45f + (i % 5) * 0.22f;
-                    debris[i].localPosition = new Vector3(Mathf.Cos(ang) * rad, 0.3f + (i % 6) * 0.45f + Mathf.Sin(t * 3f + i) * 0.15f, Mathf.Sin(ang) * rad);
-                    debris[i].Rotate(Vector3.one, 400f * Time.deltaTime, Space.Self);
-                }
-
-                // Terraform each hex the moment the funnel reaches it, so the scar visibly follows the vortex.
-                var chunks = new HashSet<Vector2Int>();
-                while (nextHex < path.Count && nextHex <= a)
-                {
-                    Vector2Int h = path[nextHex];
-                    HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
-                    MutateHex(h, TornadoScour(cur, core: true), chunks);
-                    Vector2Int side = h + HexMath.AxialDirections[(nextHex * 5) % 6];
-                    HexTileData sideCur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, side.x, side.y);
-                    MutateHex(side, TornadoScour(sideCur, core: false), chunks);
-                    nextHex++;
-                }
-                if (chunks.Count > 0) world.RebuildChunksAndUnits(chunks);
-                yield return null;
-            }
-            Destroy(root.gameObject);
+        private static void UpdateForecastRing(ActiveBoardDisaster d, InfiniteHexWorld world)
+        {
+            if (d.ForecastRing == null || world == null) return;
+            Vector2Int nextHex = d.CurrentHex + d.StepDir;
+            HexTileData nt = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, nextHex.x, nextHex.y);
+            d.ForecastRing.position = HexMath.HexToWorld(nextHex.x, nextHex.y, nt.TopY + 0.05f);
         }
 
         private static void MutateHex(Vector2Int hex, HexTileMutation delta, HashSet<Vector2Int> affectedChunks)
@@ -578,134 +670,6 @@ namespace FactionCommand.World
         {
             WarTableBackdrop backdrop = FindFirstObjectByType<WarTableBackdrop>();
             backdrop?.AddCameraShake(amount);
-        }
-
-        // ------------------------------------------------------------------ 3D Disaster Spectacle Coroutines
-        private IEnumerator AnimateTsunamiWave(Vector3 startPos, Vector3 dir)
-        {
-            var root = new GameObject("TsunamiWaveWall").transform;
-            root.SetParent(_vfxRoot, false);
-            root.position = startPos;
-            root.rotation = Quaternion.LookRotation(dir, Vector3.up);
-
-            for (int i = 0; i < 3; i++)
-            {
-                GameObject tier = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                Destroy(tier.GetComponent<Collider>());
-                tier.transform.SetParent(root, false);
-                tier.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                tier.transform.localPosition = new Vector3(0f, 0.9f + i * 0.85f, -i * 0.55f);
-                tier.transform.localScale = new Vector3(1.5f - i * 0.28f, 11.5f, 1.5f - i * 0.28f);
-                tier.GetComponent<Renderer>().sharedMaterial = _matWave;
-            }
-
-            float t = 0f;
-            while (t < 3.6f)
-            {
-                t += Time.deltaTime;
-                root.position = startPos + dir * (t * 8.2f);
-                float hScale = Mathf.Sin(Mathf.Clamp01(t / 3.6f) * Mathf.PI);
-                root.localScale = new Vector3(1f, Mathf.Max(0.15f, hScale * 1.45f), 1f);
-                yield return null;
-            }
-            Destroy(root.gameObject);
-        }
-
-        private IEnumerator AnimateHurricaneFunnel(Vector3 startPos, Vector3 dir)
-        {
-            var root = new GameObject("HurricaneCyclone").transform;
-            root.SetParent(_vfxRoot, false);
-            root.position = startPos;
-
-            for (int i = 0; i < 8; i++)
-            {
-                GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                Destroy(ring.GetComponent<Collider>());
-                ring.transform.SetParent(root, false);
-                float r = 0.7f + i * 0.62f;
-                ring.transform.localPosition = new Vector3(Mathf.Sin(i * 0.8f) * 0.28f, 0.6f + i * 0.95f, Mathf.Cos(i * 0.8f) * 0.28f);
-                ring.transform.localScale = new Vector3(r, 0.42f, r);
-                ring.GetComponent<Renderer>().sharedMaterial = (i % 2 == 0) ? _matFunnel : _matWave;
-            }
-
-            float t = 0f;
-            while (t < 5.5f)
-            {
-                t += Time.deltaTime;
-                root.position = startPos + dir * (t * 4.4f);
-                root.Rotate(Vector3.up, 340f * Time.deltaTime, Space.Self);
-                yield return null;
-            }
-            Destroy(root.gameObject);
-        }
-
-        private IEnumerator AnimateVolcanicPlume(Vector3 origin, Vector3 windDir)
-        {
-            var root = new GameObject("VolcanoEruptionVfx").transform;
-            root.SetParent(_vfxRoot, false);
-
-            var bombs = new List<(Transform tf, Vector3 vel)>();
-            var rng = new System.Random();
-            for (int i = 0; i < 18; i++)
-            {
-                GameObject b = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                Destroy(b.GetComponent<Collider>());
-                b.transform.SetParent(root, false);
-                b.transform.position = origin;
-                float s = 0.22f + (float)rng.NextDouble() * 0.42f;
-                b.transform.localScale = Vector3.one * s;
-                b.GetComponent<Renderer>().sharedMaterial = (i % 3 == 0) ? _matAsh : _matLava;
-                Vector3 vel = windDir * (2.5f + (float)rng.NextDouble() * 4.5f)
-                    + new Vector3((float)(rng.NextDouble() * 5.0 - 2.5), 5.5f + (float)rng.NextDouble() * 5.5f, (float)(rng.NextDouble() * 5.0 - 2.5));
-                bombs.Add((b.transform, vel));
-            }
-
-            float t = 0f;
-            while (t < 3.4f)
-            {
-                float dt = Time.deltaTime;
-                t += dt;
-                for (int i = 0; i < bombs.Count; i++)
-                {
-                    var item = bombs[i];
-                    item.vel.y -= 9.5f * dt;
-                    item.tf.position += item.vel * dt;
-                    bombs[i] = item;
-                }
-                yield return null;
-            }
-            Destroy(root.gameObject);
-        }
-
-        private IEnumerator AnimateQuakeDust(Vector3 origin, Vector3 dir)
-        {
-            var root = new GameObject("QuakeDustVfx").transform;
-            root.SetParent(_vfxRoot, false);
-            var puffs = new List<Transform>();
-            for (int i = -5; i <= 5; i++)
-            {
-                GameObject p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                Destroy(p.GetComponent<Collider>());
-                p.transform.SetParent(root, false);
-                p.transform.position = origin + dir * (i * 1.5f) + Vector3.up * 0.4f;
-                p.transform.localScale = Vector3.one * 0.65f;
-                p.GetComponent<Renderer>().sharedMaterial = _matAsh;
-                puffs.Add(p.transform);
-            }
-
-            float t = 0f;
-            while (t < 2.6f)
-            {
-                t += Time.deltaTime;
-                for (int i = 0; i < puffs.Count; i++)
-                {
-                    puffs[i].position += Vector3.up * (1.2f * Time.deltaTime);
-                    float s = Mathf.Lerp(0.75f, 0.05f, t / 2.6f);
-                    puffs[i].localScale = Vector3.one * s;
-                }
-                yield return null;
-            }
-            Destroy(root.gameObject);
         }
     }
 }

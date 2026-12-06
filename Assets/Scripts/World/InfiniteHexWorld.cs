@@ -494,8 +494,7 @@ namespace FactionCommand.World
                 RefreshFogOfWar();
                 NotifyFeedback($"TURN {battleRound} STARTED — ALL UNITS REFRESHED (1/1 AP) · {HexMath.ActiveSeason.ToString().ToUpperInvariant()} · WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}°");
             }
-            _disasters?.SpreadActiveLava(_streamFocus, this);
-            _disasters?.MaybeTriggerTurnDisaster(battleRound, _streamFocus, this);
+            _disasters?.AdvanceDisastersForNewTurn(battleRound, _streamFocus, this);
         }
 
         /// <summary>Checks if expanding molten lava engulfed any Ground/Naval/Underground unit, applies damage, and evacuates to safety.</summary>
