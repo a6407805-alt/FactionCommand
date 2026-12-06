@@ -57,6 +57,7 @@ namespace FactionCommand.Units
         private Material _matBlastRing;
         private Material _matGrenade;
         private Material _matExplosion;
+        private int _blastSalt;
         private Material _matSpark;
         private float _fireCooldown;
         private UnitDomainLayer _lastRigLayer;
@@ -480,6 +481,9 @@ namespace FactionCommand.Units
                     }
                 }
                 if (splashed > 0) msg += $" +{splashed} SPLASHED (-{w.SplashDamage} HP)";
+
+                // Explosive rounds crater the ground and wreck cover at the impact.
+                ExplosionTerraform.ApplyImpact(CurrentAimPoint, ExplosionTerraform.TierForSplash(w.SplashRadius), ++_blastSalt, world);
                 if (ActiveTrooper.Profile.domainLayer == UnitDomainLayer.Space)
                     FindFirstObjectByType<WarTableBackdrop>()?.AddCameraShake(0.45f);
             }
@@ -538,6 +542,9 @@ namespace FactionCommand.Units
                     }
                 }
             }
+
+            // Grenades blow away the cover prop on the hex they land in (no crater).
+            if (world != null) ExplosionTerraform.ApplyImpact(impact, BlastTier.Grenade, ++_blastSalt, world);
 
             OnOtsFeedback?.Invoke(hits > 0
                 ? $"GRENADE DETONATED — {hits} ENEMY UNIT(S) BLASTED (-4 HP)!"

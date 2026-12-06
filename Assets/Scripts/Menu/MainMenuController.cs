@@ -1097,6 +1097,12 @@ namespace FactionCommand.Menu
             }, primary: false, height: 46f, fontSize: 12f);
             disasterBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
 
+            UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", botBar.transform, "ARTILLERY", () =>
+            {
+                _hexWorld?.CallArtilleryStrike();
+            }, primary: false, height: 46f, fontSize: 12f);
+            artilleryBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
+
             _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
             {
                 _hexWorld?.ToggleFogOfWar();
