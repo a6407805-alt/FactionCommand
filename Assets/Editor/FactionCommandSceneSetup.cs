@@ -38,7 +38,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.15";
+            PlayerSettings.bundleVersion = "0.1.16";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;

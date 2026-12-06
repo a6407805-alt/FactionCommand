@@ -264,6 +264,9 @@ namespace FactionCommand.Menu
                             _hexWorld?.Turns?.TryPickStart(new Vector2Int(0, 0));
                             if (_reinforcePanel != null) _reinforcePanel.SetActive(true);
                             RefreshMatchEconomyAndVictoryHud();
+                            // Re-apply active camera layer (e.g. ThirdPerson) now that units have deployed!
+                            if (_hexWorld != null && _hexWorld.ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson)
+                                _hexWorld.SetCameraLayer(BattlefieldCameraLayer.ThirdPerson);
                         }
                     }
                     break;

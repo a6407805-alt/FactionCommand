@@ -12,7 +12,7 @@ namespace FactionCommand.EditorTools
         private void OnPreprocessModel()
         {
             string p = assetPath.Replace('\\', '/');
-            if (!p.StartsWith("Assets/Resources/HexMeshes/")) return;
+            if (!p.StartsWith("Assets/Resources/HexMeshes/") && !p.StartsWith("Assets/Resources/UnitMeshes/")) return;
 
             var importer = (ModelImporter)assetImporter;
             importer.isReadable = true;
