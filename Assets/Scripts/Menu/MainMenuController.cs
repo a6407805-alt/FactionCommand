@@ -131,6 +131,8 @@ namespace FactionCommand.Menu
         private TextMeshProUGUI _stageMatchupText;
         private TextMeshProUGUI _stagePhaseText;
         private TextMeshProUGUI _stageWeatherText;
+        private TextMeshProUGUI _stageDisasterText;
+        private GameObject _stageDisasterPanel;
         private TextMeshProUGUI _stageTurnText;
         private TextMeshProUGUI _hexInspectorText;
         private TextMeshProUGUI _unitTitleText;
@@ -224,6 +226,15 @@ namespace FactionCommand.Menu
                     _screenshotPending = false;
                     StartCoroutine(CaptureScreenshotAndQuit(_screenshotPath));
                 }
+            }
+
+            if (ActiveScreen == MenuScreen.TabletopStaging && _stageDisasterPanel != null)
+            {
+                NaturalDisasterSystem dSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
+                string msg = dSys != null ? dSys.ActiveDisasterBanner : "";
+                bool show = !string.IsNullOrEmpty(msg);
+                if (_stageDisasterPanel.activeSelf != show) _stageDisasterPanel.SetActive(show);
+                if (show && _stageDisasterText != null) _stageDisasterText.text = "DISASTER ALERT: " + msg;
             }
 
             Keyboard kb = Keyboard.current;
@@ -1000,52 +1011,78 @@ namespace FactionCommand.Menu
             _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 19f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
             _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 13f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
             _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 15f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
-            _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 12f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 12f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
+
+            // Live Natural Disaster Alert Banner (only visible when an Earthquake / Tsunami / Volcano / Hurricane / Wildfire strikes!)
+            UnityEngine.UI.Image disPanel = MenuUiKit.CreatePanel("DisasterBanner", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.SignalCrimson, 0.88f), FactionCommandPalette.BrassBright, 1.5f);
+            disPanel.rectTransform.anchorMin = new Vector2(0.5f, 1f);
+            disPanel.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            disPanel.rectTransform.pivot = new Vector2(0.5f, 1f);
+            disPanel.rectTransform.anchoredPosition = new Vector2(0f, -128f);
+            disPanel.rectTransform.sizeDelta = new Vector2(960f, 38f);
+            _stageDisasterText = MenuUiKit.CreateText("DisasterText", disPanel.transform, "", 14f, FactionCommandPalette.IvoryLight, FontStyles.Bold, TextAlignmentOptions.Center);
+            MenuUiKit.StretchFill(_stageDisasterText.rectTransform, 14f, 4f, 14f, 4f);
+            _stageDisasterPanel = disPanel.gameObject;
+            _stageDisasterPanel.SetActive(false);
 
             UnityEngine.UI.Image botBar = MenuUiKit.CreatePanel("BottomBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             botBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
             botBar.rectTransform.pivot = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchoredPosition = new Vector2(0f, 16f);
-            botBar.rectTransform.sizeDelta = new Vector2(1460f, 66f);
+            botBar.rectTransform.sizeDelta = new Vector2(1540f, 64f);
 
             UnityEngine.UI.HorizontalLayoutGroup bHlg = botBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-            bHlg.padding = new RectOffset(16, 16, 8, 8);
-            bHlg.spacing = 10f;
+            bHlg.padding = new RectOffset(14, 14, 8, 8);
+            bHlg.spacing = 8f;
             bHlg.childControlWidth = true;
             bHlg.childControlHeight = true;
             bHlg.childForceExpandWidth = false;
 
-            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · WASD (+SHIFT) INFINITE PAN · RMB ORBIT · SCROLL ZOOM", 12f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · SCROLL ZOOM · WASD PAN", 12f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             _stageTurnText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            UnityEngine.UI.Button seasonBtn = MenuUiKit.CreateButton("SeasonBtn", botBar.transform, "SEASON", () =>
+            {
+                _hexWorld?.CycleSeason();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 46f, fontSize: 12f);
+            seasonBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
+
+            UnityEngine.UI.Button disasterBtn = MenuUiKit.CreateButton("DisasterBtn", botBar.transform, "DISASTER!", () =>
+            {
+                _hexWorld?.TriggerNaturalDisaster();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 46f, fontSize: 12f);
+            disasterBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
 
             _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
             {
                 _hexWorld?.ToggleFogOfWar();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 48f, fontSize: 13f);
-            _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+            }, primary: false, height: 46f, fontSize: 12f);
+            _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
 
             UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
             {
                 _hexWorld?.CycleWeather();
                 UpdateWeatherAndFogHud();
-            }, primary: false, height: 48f, fontSize: 13f);
-            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
+            }, primary: false, height: 46f, fontSize: 12f);
+            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 104f;
 
             UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
             {
                 _worldSeedText = HexMath.GenerateRandomSeedWord();
                 _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
                 UpdatePhaseDisplay();
-            }, primary: false, height: 48f, fontSize: 14f);
-            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 128f;
+            }, primary: false, height: 46f, fontSize: 13f);
+            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
 
-            UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 48f, fontSize: 15f);
-            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 165f;
+            UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 46f, fontSize: 14f);
+            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 154f;
 
-            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 14f);
-            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 132f;
+            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
+            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
 
             // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
@@ -1091,7 +1128,11 @@ namespace FactionCommand.Menu
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
                 if (u == null) return;
-                if (u.Profile.canTakeCover) _hexWorld.ExecuteSelectedUnitAction("COVER");
+                if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                    _hexWorld.ExecuteSelectedUnitAction(u.Stance == UnitStance.Burrowed ? "SURFACE" : "BURROW");
+                else if (u.Profile.domainLayer == UnitDomainLayer.Naval)
+                    _hexWorld.ExecuteSelectedUnitAction("BROADSIDE");
+                else if (u.Profile.canTakeCover) _hexWorld.ExecuteSelectedUnitAction("COVER");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Ground) _hexWorld.ExecuteSelectedUnitAction("BRACE");
                 else _hexWorld.ExecuteSelectedUnitAction("OVERWATCH");
             }, primary: false, height: 38f, fontSize: 12f);
@@ -1159,7 +1200,11 @@ namespace FactionCommand.Menu
                 TextMeshProUGUI lbl = _btnUnitCover.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null)
                 {
-                    if (unit.Profile.canTakeCover) lbl.text = "COVER";
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                        lbl.text = unit.Stance == UnitStance.Burrowed ? "SURFACE" : "BURROW";
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
+                        lbl.text = "BROADSIDE";
+                    else if (unit.Profile.canTakeCover) lbl.text = "COVER";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Ground) lbl.text = "HULL DOWN";
                     else lbl.text = "OVERWATCH";
                 }
@@ -1302,8 +1347,16 @@ namespace FactionCommand.Menu
                 WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
                 string wSummary = wSys != null
                     ? wSys.HudSummary()
-                    : "WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)";
+                    : "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)";
                 _stageWeatherText.text = $"{wSummary}  ·  FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
+            }
+            if (_stageDisasterPanel != null && _stageDisasterText != null)
+            {
+                NaturalDisasterSystem dSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
+                string msg = dSys != null ? dSys.ActiveDisasterBanner : "";
+                bool show = !string.IsNullOrEmpty(msg);
+                _stageDisasterPanel.SetActive(show);
+                if (show) _stageDisasterText.text = "DISASTER ALERT: " + msg;
             }
         }
 

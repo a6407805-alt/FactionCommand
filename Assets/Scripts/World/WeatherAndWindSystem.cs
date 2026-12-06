@@ -30,7 +30,7 @@ namespace FactionCommand.World
         public float TargetWindAngleDeg { get; private set; } = 35f;
         public float WindStrength { get; private set; } = 0.55f; // 0.25..1.0
         public Vector3 WindVector => new Vector3(Mathf.Sin(WindAngleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(WindAngleDeg * Mathf.Deg2Rad));
-        public int WindKnots => Mathf.RoundToInt(Mathf.Lerp(8f, 38f, WindStrength));
+        public int WindKnots => Mathf.RoundToInt(Mathf.Lerp(8f, 98f, WindStrength));
 
         public int VisionPenalty
         {
@@ -179,18 +179,58 @@ namespace FactionCommand.World
             TargetWindAngleDeg = (TargetWindAngleDeg + stepDeg * dirSign + 360f) % 360f;
             WindStrength = Mathf.Clamp(WindStrength + (HexMath.Hash01(_seed, battleRound, 83, 913u) - 0.5f) * 0.35f, 0.25f, 1.0f);
 
-            // Every 2nd turn, weather can transition naturally based on biome & seed
+            // Season-aware natural weather transition!
             if (battleRound % 2 == 0)
             {
                 float r = HexMath.Hash01(_seed, battleRound, 97, 955u);
-                if (_preset == WorldBiomePreset.DesertCanyon)
-                    CurrentWeather = r < 0.55f ? WeatherType.Sandstorm : (r < 0.85f ? WeatherType.Clear : WeatherType.SmogHaze);
-                else if (_preset == WorldBiomePreset.FrozenPeaks)
-                    CurrentWeather = r < 0.60f ? WeatherType.Blizzard : WeatherType.Clear;
+                if (HexMath.ActiveSeason == WorldSeason.Winter || _preset == WorldBiomePreset.FrozenPeaks)
+                    CurrentWeather = r < 0.68f ? WeatherType.Blizzard : WeatherType.Clear;
+                else if (_preset == WorldBiomePreset.DesertCanyon)
+                    CurrentWeather = r < 0.58f ? WeatherType.Sandstorm : (r < 0.85f ? WeatherType.Clear : WeatherType.SmogHaze);
+                else if (HexMath.ActiveSeason == WorldSeason.Summer)
+                    CurrentWeather = r < 0.48f ? WeatherType.Clear : (r < 0.78f ? WeatherType.SmogHaze : WeatherType.Rainstorm);
+                else if (HexMath.ActiveSeason == WorldSeason.Fall)
+                {
+                    WindStrength = Mathf.Clamp(WindStrength + 0.18f, 0.35f, 1.0f);
+                    CurrentWeather = r < 0.55f ? WeatherType.Rainstorm : WeatherType.SmogHaze;
+                }
                 else
                     CurrentWeather = (WeatherType)(HexMath.HashHex(_seed, battleRound, 101, 977u) % 5u);
             }
 
+            ApplyWeatherVisuals();
+            OnWeatherOrWindChanged?.Invoke();
+        }
+
+        public void ForceWeatherAndWindBoost(WeatherType weather, float minWindStrength)
+        {
+            if (!_active) return;
+            CurrentWeather = weather;
+            WindStrength = Mathf.Max(WindStrength, Mathf.Clamp01(minWindStrength));
+            ApplyWeatherVisuals();
+            OnWeatherOrWindChanged?.Invoke();
+        }
+
+        public void ApplySeasonWeatherShift(WorldSeason season)
+        {
+            if (!_active) return;
+            switch (season)
+            {
+                case WorldSeason.Winter:
+                    CurrentWeather = WeatherType.Blizzard;
+                    WindStrength = Mathf.Max(WindStrength, 0.68f);
+                    break;
+                case WorldSeason.Fall:
+                    CurrentWeather = WeatherType.Rainstorm;
+                    WindStrength = Mathf.Max(WindStrength, 0.72f);
+                    break;
+                case WorldSeason.Summer:
+                    CurrentWeather = WeatherType.Clear;
+                    break;
+                default:
+                    CurrentWeather = WeatherType.Rainstorm;
+                    break;
+            }
             ApplyWeatherVisuals();
             OnWeatherOrWindChanged?.Invoke();
         }
@@ -387,9 +427,10 @@ namespace FactionCommand.World
 
         public string HudSummary()
         {
+            string sName = HexMath.ActiveSeason.ToString().ToUpperInvariant();
             string wName = CurrentWeather.ToString().ToUpperInvariant();
             string pen = VisionPenalty > 0 ? $" (-{VisionPenalty} VIS)" : "";
-            return $"WEATHER: {wName}{pen}  ·  WIND: {CompassLabel()} {Mathf.RoundToInt(TargetWindAngleDeg):000}° ({WindKnots} KT)";
+            return $"SEASON: {sName}  ·  WEATHER: {wName}{pen}  ·  WIND: {CompassLabel()} {Mathf.RoundToInt(TargetWindAngleDeg):000}° ({WindKnots} KT)";
         }
     }
 }

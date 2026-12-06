@@ -34,8 +34,12 @@ namespace FactionCommand.Menu
         private float _targetOrbitBase = 18f;
         private float _targetPitch = 12f;
         private float _targetDistance = 22f;
+        private float _battleTargetDistance = 25f;
+        private float _shakeIntensity;
         private Vector3 _targetFocus = new Vector3(0f, 3.2f, 2f);
         private float _idleDriftSpeed = 1.6f;
+
+        public void AddCameraShake(float intensity) => _shakeIntensity = Mathf.Max(_shakeIntensity, intensity);
 
         private void Awake()
         {
@@ -114,8 +118,9 @@ namespace FactionCommand.Menu
                     break;
                 case MenuScreen.TabletopStaging:
                     _orbitAngle = 24f;
-                    _pitch = 42f;
-                    _distance = 22f;
+                    _pitch = 40f;
+                    _distance = 25f;
+                    _battleTargetDistance = 25f;
                     _focus = new Vector3(0f, 0.8f, 0f);
                     InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
                     break;
@@ -148,8 +153,17 @@ namespace FactionCommand.Menu
 
             Quaternion rot = Quaternion.Euler(_pitch, _orbitAngle, 0f);
             Vector3 offset = rot * new Vector3(0f, 0f, -_distance);
-            _cam.transform.position = _focus + offset;
-            _cam.transform.LookAt(_focus);
+            Vector3 shakeOffset = Vector3.zero;
+            if (_shakeIntensity > 0.005f)
+            {
+                shakeOffset = new Vector3(
+                    Mathf.Sin(Time.unscaledTime * 53f) * _shakeIntensity * 0.45f,
+                    Mathf.Cos(Time.unscaledTime * 61f) * _shakeIntensity * 0.35f,
+                    Mathf.Sin(Time.unscaledTime * 47f) * _shakeIntensity * 0.45f);
+                _shakeIntensity = Mathf.Max(0f, _shakeIntensity - dt * 1.15f);
+            }
+            _cam.transform.position = _focus + offset + shakeOffset;
+            _cam.transform.LookAt(_focus + shakeOffset * 0.35f);
 
             if (_objectiveRings != null)
             {
@@ -171,7 +185,7 @@ namespace FactionCommand.Menu
             Vector3 forward = Quaternion.Euler(0f, _orbitAngle, 0f) * Vector3.forward;
             Vector3 right = Quaternion.Euler(0f, _orbitAngle, 0f) * Vector3.right;
             float boost = (kb != null && kb.leftShiftKey.isPressed) ? 2.6f : 1f;
-            float panSpeed = 16f * boost * sens * dt;
+            float panSpeed = (9f + _distance * 0.58f) * boost * sens * dt;
 
             if (kb != null)
             {
@@ -179,8 +193,12 @@ namespace FactionCommand.Menu
                 if (kb.sKey.isPressed || kb.downArrowKey.isPressed) _focus -= forward * panSpeed;
                 if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) _focus += right * panSpeed;
                 if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) _focus -= right * panSpeed;
-                if (kb.qKey.isPressed) _orbitAngle -= 55f * sens * dt;
-                if (kb.eKey.isPressed) _orbitAngle += 55f * sens * dt;
+                if (kb.qKey.isPressed) _orbitAngle -= 58f * sens * dt;
+                if (kb.eKey.isPressed) _orbitAngle += 58f * sens * dt;
+                if (kb.equalsKey.isPressed || kb.numpadPlusKey.isPressed)
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(-1.6f * sens * dt), 4.5f, 88f);
+                if (kb.minusKey.isPressed || kb.numpadMinusKey.isPressed)
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(1.6f * sens * dt), 4.5f, 88f);
             }
 
             if (mouse != null)
@@ -188,13 +206,19 @@ namespace FactionCommand.Menu
                 if (mouse.rightButton.isPressed)
                 {
                     Vector2 delta = mouse.delta.ReadValue();
-                    _orbitAngle += delta.x * 0.22f * sens;
-                    _pitch = Mathf.Clamp(_pitch - delta.y * 0.18f * sens, 18f, 75f);
+                    _orbitAngle += delta.x * 0.24f * sens;
+                    _pitch = Mathf.Clamp(_pitch - delta.y * 0.20f * sens, 14f, 78f);
                 }
                 float scroll = mouse.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
-                    _distance = Mathf.Clamp(_distance - scroll * 0.014f * sens, 9f, 52f);
+                {
+                    // Normalized exponential scroll zoom: super fast from orbital view, silky precise at miniature close-up!
+                    float notches = Mathf.Sign(scroll) * Mathf.Clamp(Mathf.Abs(scroll) / 120f, 0.85f, 4.5f);
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Pow(0.76f, notches * Mathf.Clamp(sens, 0.6f, 2.2f)), 4.5f, 88f);
+                }
             }
+
+            _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-15f * dt));
 
             // Infinite world: never clamp X/Z — notify InfiniteHexWorld & WeatherAndWindSystem continuously!
             InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);

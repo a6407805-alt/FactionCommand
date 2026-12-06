@@ -46,6 +46,7 @@ namespace FactionCommand.World
         private Material[] _chunkMaterials;
         private WeatherAndWindSystem _weather;
         private HexFogOfWarSystem _fog;
+        private NaturalDisasterSystem _disasters;
         private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
@@ -91,12 +92,22 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.12f, 0.18f, 1.45f, 1.3f);
             _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.10f, 0.22f, 1.35f, 1.2f);
             _chunkMaterials[HexChunkBuilder.MatDuneTop]     = FactionCommandPalette.CreateUrpLitTextured("HexDuneTop",     FactionCommandPalette.HexDuneGold,    "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.03f, 0.24f, 1.25f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatDeepOcean]   = FactionCommandPalette.CreateUrpLitTextured("HexDeepOcean",   FactionCommandPalette.HexDeepOcean,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.18f, 0.90f, 1.10f, 1.1f, FactionCommandPalette.HexWaterGlow * 0.20f);
+            _chunkMaterials[HexChunkBuilder.MatSwampTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSwampTop",    FactionCommandPalette.HexSwampTop,    "HexTextures/Tex_GrassFlock_Albedo", "HexTextures/Tex_GrassFlock_Normal", 0.06f, 0.42f, 1.15f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatBadlandsTop] = FactionCommandPalette.CreateUrpLitTextured("HexBadlandsTop", FactionCommandPalette.HexBadlandsTop, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.04f, 0.18f, 1.25f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatVolcanoRock] = FactionCommandPalette.CreateUrpLitTextured("HexVolcanoRock", FactionCommandPalette.HexVolcanoRock, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.14f, 0.24f, 1.40f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatLavaGlow]    = FactionCommandPalette.CreateUrpLit("HexLavaGlow",   FactionCommandPalette.HexLavaGlow,   0.08f, 0.40f, FactionCommandPalette.HexLavaGlow * 2.5f);
+            _chunkMaterials[HexChunkBuilder.MatFrozenIce]   = FactionCommandPalette.CreateUrpLitTextured("HexFrozenIce",   FactionCommandPalette.HexFrozenIce,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.10f, 0.78f, 0.75f, 1.0f, FactionCommandPalette.HaloIce * 0.18f);
+            _chunkMaterials[HexChunkBuilder.MatTunnelEarth] = FactionCommandPalette.CreateUrpLitTextured("HexTunnelEarth", FactionCommandPalette.HexTunnelEarth, "HexTextures/Tex_EarthCliff_Albedo", "HexTextures/Tex_EarthCliff_Normal", 0.02f, 0.10f, 1.20f, 1.4f);
 
             _weather = FindFirstObjectByType<WeatherAndWindSystem>();
             if (_weather == null) _weather = new GameObject("WeatherAndWindSystem").AddComponent<WeatherAndWindSystem>();
 
             _fog = FindFirstObjectByType<HexFogOfWarSystem>();
             if (_fog == null) _fog = new GameObject("HexFogOfWarSystem").AddComponent<HexFogOfWarSystem>();
+
+            _disasters = FindFirstObjectByType<NaturalDisasterSystem>();
+            if (_disasters == null) _disasters = new GameObject("NaturalDisasterSystem").AddComponent<NaturalDisasterSystem>();
 
             BuildHoverCursor();
         }
@@ -113,12 +124,17 @@ namespace FactionCommand.World
             _streamFocus = Vector3.zero;
             _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
 
+            HexMath.ClearMutations();
+            HexMath.ActiveSeason = (preset == WorldBiomePreset.FrozenPeaks) ? WorldSeason.Winter : WorldSeason.Spring;
+            ApplySeasonMaterials(HexMath.ActiveSeason);
+
             _chunksRoot.gameObject.SetActive(true);
             _unitsRoot.gameObject.SetActive(true);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(true);
 
             _weather?.InitializeForWorld(ActiveSeed, ActivePreset);
             _fog?.ResetForNewWorld();
+            _disasters?.ResetForWorld();
 
             UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 1);
             SpawnCombinedArmsShowcase();
@@ -144,6 +160,115 @@ namespace FactionCommand.World
         public bool IsFogEnabled => _fog == null || _fog.FogEnabled;
         public WeatherAndWindSystem Weather => _weather;
         public HexFogOfWarSystem Fog => _fog;
+        public NaturalDisasterSystem Disasters => _disasters;
+
+        public void CycleSeason()
+        {
+            WorldSeason next = (WorldSeason)(((int)HexMath.ActiveSeason + 1) % 4);
+            SetSeason(next, applyWeatherShift: true);
+        }
+
+        public void SetSeason(WorldSeason season, bool applyWeatherShift)
+        {
+            HexMath.ActiveSeason = season;
+            ApplySeasonMaterials(season);
+            if (applyWeatherShift) _weather?.ApplySeasonWeatherShift(season);
+
+            // Rebuild loaded chunks so Winter FrozenIce / snowline / Summer thaw terraform immediately!
+            RebuildChunksAndUnits(new HashSet<Vector2Int>(_chunks.Keys));
+            NotifyFeedback($"SEASON SHIFTED TO {season.ToString().ToUpperInvariant()} — Terrain, trees & water terraformed!");
+        }
+
+        public void TriggerNaturalDisaster()
+        {
+            _disasters?.TriggerNextDisaster(_streamFocus, this);
+        }
+
+        public void NotifyTunnelHexMutated(Vector2Int hex)
+        {
+            var cc = new Vector2Int(HexMath.FloorDiv(hex.x, HexMath.ChunkSize), HexMath.FloorDiv(hex.y, HexMath.ChunkSize));
+            if (_chunks.ContainsKey(cc))
+                RebuildChunkInPlace(cc);
+        }
+
+        public void RebuildChunksAndUnits(HashSet<Vector2Int> affectedChunks)
+        {
+            if (affectedChunks != null)
+            {
+                foreach (Vector2Int cc in affectedChunks)
+                {
+                    if (_chunks.ContainsKey(cc))
+                        RebuildChunkInPlace(cc);
+                }
+            }
+            // Snap non-moving units to updated elevations after Earthquakes / Volcanoes / Tsunamis!
+            for (int i = 0; i < Units.Count; i++)
+            {
+                if (Units[i] != null && !Units[i].IsMoving)
+                    Units[i].SnapToHex(Units[i].AnchorHex, ActiveSeed, ActivePreset);
+            }
+            RefreshFogOfWar();
+            if (HasHoveredTile)
+            {
+                HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, HoveredTile.Q, HoveredTile.R);
+                OnHoveredTileChanged?.Invoke(HoveredTile);
+            }
+        }
+
+        private void RebuildChunkInPlace(Vector2Int cc)
+        {
+            if (!_chunks.TryGetValue(cc, out GameObject go) || go == null) return;
+            var smogPoints = new List<Vector3>();
+            Mesh newMesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints);
+
+            MeshFilter mf = go.GetComponent<MeshFilter>();
+            if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
+            mf.sharedMesh = newMesh;
+
+            MeshCollider mc = go.GetComponent<MeshCollider>();
+            if (mc != null) mc.sharedMesh = newMesh;
+
+            _weather?.RegisterChunkSmog(cc, smogPoints);
+        }
+
+        private void ApplySeasonMaterials(WorldSeason season)
+        {
+            if (_chunkMaterials == null || _chunkMaterials.Length < HexChunkBuilder.SubmeshCount) return;
+            Color grassTint, pineDark, pineLight;
+            switch (season)
+            {
+                case WorldSeason.Summer:
+                    grassTint = FactionCommandPalette.IvoryLight;
+                    pineDark  = FactionCommandPalette.HexPineLight;
+                    pineLight = FactionCommandPalette.IvoryLight;
+                    break;
+                case WorldSeason.Fall:
+                    grassTint = FactionCommandPalette.SeasonFallGrass;
+                    pineDark  = FactionCommandPalette.SeasonFallPineA;
+                    pineLight = FactionCommandPalette.SeasonFallPineB;
+                    break;
+                case WorldSeason.Winter:
+                    grassTint = FactionCommandPalette.SeasonWinterGrass;
+                    pineDark  = FactionCommandPalette.SeasonWinterPine;
+                    pineLight = FactionCommandPalette.HexSnowTop;
+                    break;
+                default: // Spring
+                    grassTint = FactionCommandPalette.SeasonSpringGrass;
+                    pineDark  = FactionCommandPalette.SeasonSpringPine;
+                    pineLight = FactionCommandPalette.IvoryLight;
+                    break;
+            }
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatGrassTop], grassTint);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatPineDark], pineDark);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatPineLight], pineLight);
+        }
+
+        private static void SetMatTint(Material m, Color c)
+        {
+            if (m == null) return;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+        }
 
         public void ToggleFogOfWar()
         {
@@ -163,10 +288,17 @@ namespace FactionCommand.World
 
         public void AdvanceBattleTurn(int battleRound)
         {
-            if (_weather == null) return;
-            _weather.AdvanceTurnWindAndWeather(battleRound);
-            RefreshFogOfWar();
-            NotifyFeedback($"ROUND {battleRound} — WIND SHIFTED TO {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}° ({_weather.CurrentWeather.ToString().ToUpperInvariant()})");
+            // Advance season every 2 Battle Rounds (Spring -> Summer -> Fall -> Winter) so terrain & disasters evolve!
+            if (battleRound > 1 && (battleRound % 2 == 1))
+                SetSeason((WorldSeason)(((int)HexMath.ActiveSeason + 1) % 4), applyWeatherShift: false);
+
+            if (_weather != null)
+            {
+                _weather.AdvanceTurnWindAndWeather(battleRound);
+                RefreshFogOfWar();
+                NotifyFeedback($"ROUND {battleRound} ({HexMath.ActiveSeason.ToString().ToUpperInvariant()}) — WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}° ({_weather.CurrentWeather.ToString().ToUpperInvariant()})");
+            }
+            _disasters?.MaybeTriggerTurnDisaster(battleRound, _streamFocus, this);
         }
 
         public void RefreshFogOfWar()
@@ -307,6 +439,17 @@ namespace FactionCommand.World
                 case "STAND":
                     NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Standing, ActiveSeed, ActivePreset));
                     break;
+                case "BURROW":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Burrowed, ActiveSeed, ActivePreset));
+                    RefreshFogOfWar();
+                    break;
+                case "SURFACE":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Surfaced, ActiveSeed, ActivePreset));
+                    RefreshFogOfWar();
+                    break;
+                case "BROADSIDE":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.NavalBroadside, ActiveSeed, ActivePreset));
+                    break;
             }
 
             if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
@@ -391,6 +534,25 @@ namespace FactionCommand.World
                 domainLayer = UnitDomainLayer.Space, footprint = UnitFootprint.TriangleHex3,
                 canTakeCover = false, canGoProne = false, canFireWeapon = true
             }, 0, new Vector2Int(-2, 0), 0);
+
+            // 6. Player Naval Destroyer patrolling the southern showcase bay at (-2, -3)!
+            SpawnUnit(new UnitProfile
+            {
+                id = "trident-destroyer", name = "Trident Aegis Destroyer", unitClass = UnitClass.Naval,
+                domainLayer = UnitDomainLayer.Naval, footprint = UnitFootprint.DualHex2,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 0, new Vector2Int(-2, -3), 0);
+
+            // 7. Player Underground Siege Drill burrowed at (0, 0) with visible tunnel trail from (-1, 0) — overlaps Ground/Air/Space!
+            HexMath.StampTunnelHex(new Vector2Int(-1, 0));
+            HexMath.StampTunnelHex(new Vector2Int(0, 0));
+            SpawnUnit(new UnitProfile
+            {
+                id = "termite-drill", name = "Termite Siege Drill", unitClass = UnitClass.Underground,
+                domainLayer = UnitDomainLayer.Subterranean, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true, canBurrow = true
+            }, 0, new Vector2Int(0, 0), 0);
+            NotifyTunnelHexMutated(new Vector2Int(0, 0));
 
             // Enemy units across the valley
             SpawnUnit(new UnitProfile

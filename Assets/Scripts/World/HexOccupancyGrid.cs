@@ -37,10 +37,26 @@ namespace FactionCommand.World
                 Vector2Int c = footprint[i];
                 HexTileData tile = HexMath.SampleTile(seed, preset, c.x, c.y);
 
-                // Ground units cannot enter water, deep ravines, or sheer Lv 8+ mountain peaks (Air & Space fly freely!)
+                // Ground units cannot enter water, deep ocean, ravines, lava, volcanoes, or sheer Lv 9+ peaks
                 if (layer == UnitDomainLayer.Ground && tile.IsImpassableForGround)
                 {
                     reason = $"BLOCKED: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation}) AT ({c.x},{c.y}) IS IMPASSABLE FOR GROUND";
+                    return false;
+                }
+
+                // Naval units require Water or Deep Ocean (blocked by land or Winter Frozen Ice!)
+                if (layer == UnitDomainLayer.Naval && !tile.IsWaterNavigable)
+                {
+                    reason = tile.Biome == HexBiome.FrozenIce
+                        ? $"BLOCKED: WINTER ICE AT ({c.x},{c.y}) BLOCKS NAVAL VESSEL — WAIT FOR THAW OR USE DEEP OCEAN"
+                        : $"BLOCKED: NAVAL VESSEL REQUIRES WATER / DEEP OCEAN AT ({c.x},{c.y})";
+                    return false;
+                }
+
+                // Underground units tunnel beneath ANY dry land, mountains, ravines, or Ground units — blocked only by Deep Ocean & Lava!
+                if (layer == UnitDomainLayer.Subterranean && tile.IsImpassableForUnderground)
+                {
+                    reason = $"BLOCKED: UNDERGROUND RIG CANNOT TUNNEL THROUGH {tile.Biome.ToString().ToUpperInvariant()} AT ({c.x},{c.y})";
                     return false;
                 }
 
@@ -83,11 +99,13 @@ namespace FactionCommand.World
                 _cells[(footprint[i].x, footprint[i].y, unit.Profile.domainLayer)] = unit;
         }
 
-        /// <summary>Returns a compact summary of Ground / Air / Space occupants stacked over hex (q, r).</summary>
+        /// <summary>Returns a compact summary of Subterranean / Ground / Naval / Air / Space occupants stacked over hex (q, r).</summary>
         public string DescribeHexOccupants(int q, int r)
         {
             var sb = new StringBuilder();
+            AppendLayer(sb, "SUB", GetOccupant(q, r, UnitDomainLayer.Subterranean));
             AppendLayer(sb, "GND", GetOccupant(q, r, UnitDomainLayer.Ground));
+            AppendLayer(sb, "NAV", GetOccupant(q, r, UnitDomainLayer.Naval));
             AppendLayer(sb, "AIR", GetOccupant(q, r, UnitDomainLayer.Air));
             AppendLayer(sb, "SPC", GetOccupant(q, r, UnitDomainLayer.Space));
             return sb.Length == 0 ? "NONE" : sb.ToString();

@@ -13,7 +13,10 @@ namespace FactionCommand.Units
         InCover = 1,
         ProneInCover = 2,
         Braced = 3,
-        HoverOverwatch = 4
+        HoverOverwatch = 4,
+        Burrowed = 5,
+        Surfaced = 6,
+        NavalBroadside = 7
     }
 
     /// <summary>
@@ -37,7 +40,7 @@ namespace FactionCommand.Units
         {
             get
             {
-                if (IsMoving) return "MOVING";
+                if (IsMoving) return Profile != null && Profile.domainLayer == UnitDomainLayer.Subterranean && Stance == UnitStance.Burrowed ? "DIGGING" : "MOVING";
                 if (IsFiring) return "FIRING";
                 switch (Stance)
                 {
@@ -45,6 +48,9 @@ namespace FactionCommand.Units
                     case UnitStance.ProneInCover:  return "PRONE";
                     case UnitStance.Braced:        return "HULL DOWN";
                     case UnitStance.HoverOverwatch:return "OVERWATCH";
+                    case UnitStance.Burrowed:      return "BURROWED (DIGGING)";
+                    case UnitStance.Surfaced:      return "SURFACED BREACH";
+                    case UnitStance.NavalBroadside:return "BROADSIDE READY";
                     default:                       return "READY";
                 }
             }
@@ -56,6 +62,10 @@ namespace FactionCommand.Units
         private Transform _muzzlePoint;
         private Transform _selectionRing;
         private Transform _groundProjector;
+        private Transform _drillHead;
+        private Transform _burrowSurfaceMarker;
+        private Transform _navalWake;
+        private Material _dirtClodMat;
         private float _animTime;
         private Vector3 _baseLocalOffset;
         private Vector3 _targetLocalOffset;
@@ -95,8 +105,16 @@ namespace FactionCommand.Units
             BuildSelectionRing(teamId == 0 ? FactionCommandPalette.BrassBright : FactionCommandPalette.SignalCrimson);
 
             // Air & Space units get a vertical holographic beacon line down to the ground hex they overlap!
-            if (profile.domainLayer != UnitDomainLayer.Ground)
+            if (profile.domainLayer == UnitDomainLayer.Air || profile.domainLayer == UnitDomainLayer.Space)
                 BuildDomainProjector(glowMat, HexMath.DomainAltitudeOffset(profile.domainLayer));
+
+            // Underground units default to BURROWED digging stance with surface borehole + seismic sonar ring!
+            if (profile.domainLayer == UnitDomainLayer.Subterranean)
+            {
+                Stance = UnitStance.Burrowed;
+                _dirtClodMat = FactionCommandPalette.CreateUrpLit("DirtClodMat", FactionCommandPalette.HexTunnelEarth, 0.05f, 0.12f);
+                BuildBurrowSurfaceMarker(glowMat, _dirtClodMat);
+            }
 
             // Add click collider so clicking the unit selects it directly
             BoxCollider col = gameObject.AddComponent<BoxCollider>();
@@ -132,14 +150,18 @@ namespace FactionCommand.Units
         public void MoveToHex(Vector2Int targetHex, long seed, WorldBiomePreset preset)
         {
             if (_moveRoutine != null) StopCoroutine(_moveRoutine);
-            Stance = UnitStance.Standing;
-            _targetBodyRot = Quaternion.identity;
+            if (Profile.domainLayer != UnitDomainLayer.Subterranean)
+            {
+                Stance = UnitStance.Standing;
+                _targetBodyRot = Quaternion.identity;
+            }
             _moveRoutine = StartCoroutine(MoveRoutine(targetHex, seed, preset));
         }
 
         private IEnumerator MoveRoutine(Vector2Int targetHex, long seed, WorldBiomePreset preset)
         {
             IsMoving = true;
+            bool isDigging = Profile.domainLayer == UnitDomainLayer.Subterranean;
             Vector3 startPos = transform.position;
             Vector3 endPos = ComputeWorldPosition(targetHex, seed, preset);
             Vector3 dir = endPos - startPos;
@@ -147,24 +169,55 @@ namespace FactionCommand.Units
             Quaternion startRot = transform.rotation;
             Quaternion endRot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : startRot;
 
+            if (isDigging)
+            {
+                HexMath.StampTunnelHex(AnchorHex);
+                InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+                SpawnDiggingBurst(startPos);
+            }
+
             float dist = Vector3.Distance(startPos, endPos);
-            float duration = Mathf.Clamp(dist * 0.14f, 0.35f, 1.4f);
+            float duration = Mathf.Clamp(dist * 0.15f, 0.35f, 1.45f);
             float t = 0f;
+            float nextDirtTime = 0.08f;
+            Vector2Int lastStamped = AnchorHex;
+
             while (t < 1f)
             {
                 t += Time.deltaTime / duration;
                 float s = t * t * (3f - 2f * t);
                 Vector3 pos = Vector3.Lerp(startPos, endPos, s);
-                // Smooth hop over terrain step for ground units
                 if (Profile.domainLayer == UnitDomainLayer.Ground)
                     pos.y += Mathf.Sin(s * Mathf.PI) * 0.25f;
                 transform.position = pos;
                 transform.rotation = Quaternion.Slerp(startRot, endRot, Mathf.Min(1f, s * 2.2f));
+
+                if (isDigging)
+                {
+                    if (t >= nextDirtTime)
+                    {
+                        nextDirtTime += 0.12f;
+                        SpawnDiggingBurst(pos);
+                    }
+                    Vector2Int curHex = HexMath.WorldToHex(pos);
+                    if (curHex != lastStamped)
+                    {
+                        lastStamped = curHex;
+                        HexMath.StampTunnelHex(curHex);
+                        InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(curHex);
+                    }
+                }
                 yield return null;
             }
 
             AnchorHex = targetHex;
             transform.position = endPos;
+            if (isDigging)
+            {
+                HexMath.StampTunnelHex(targetHex);
+                InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(targetHex);
+                SpawnDiggingBurst(endPos);
+            }
             ApplyCoverOffsetForHex(targetHex, seed, preset);
             IsMoving = false;
             _moveRoutine = null;
@@ -196,6 +249,21 @@ namespace FactionCommand.Units
                 case UnitStance.HoverOverwatch:
                     _targetBodyRot = Quaternion.Euler(-8f, 0f, 0f);
                     return $"{DisplayName} entered AIR OVERWATCH!";
+                case UnitStance.Burrowed:
+                    _targetBodyRot = Quaternion.Euler(26f, 0f, 0f);
+                    HexMath.StampTunnelHex(AnchorHex);
+                    InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+                    SpawnDiggingBurst(transform.position);
+                    return $"{DisplayName} BURROWED underground — tunneling beneath surface units!";
+                case UnitStance.Surfaced:
+                    _targetBodyRot = Quaternion.Euler(-16f, 0f, 0f);
+                    HexMath.StampTunnelHex(AnchorHex);
+                    InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+                    SpawnDiggingBurst(transform.position);
+                    return $"{DisplayName} BREACHED THE SURFACE — auger drill locked for ambush fire!";
+                case UnitStance.NavalBroadside:
+                    _targetBodyRot = Quaternion.identity;
+                    return $"{DisplayName} angled for NAVAL BROADSIDE SALVO!";
                 default:
                     _targetBodyRot = Quaternion.identity;
                     return $"{DisplayName} standing ready.";
@@ -270,6 +338,29 @@ namespace FactionCommand.Units
             else if (Profile.domainLayer == UnitDomainLayer.Space)
             {
                 targetY = Mathf.Sin(_animTime * 1.1f) * 0.18f;
+            }
+            else if (Profile.domainLayer == UnitDomainLayer.Naval)
+            {
+                targetY = Mathf.Sin(_animTime * 2.0f) * 0.06f;
+                _targetBodyRot = Quaternion.Euler(Mathf.Sin(_animTime * 1.6f) * 2.2f, 0f, Mathf.Cos(_animTime * 2.1f) * 3.0f);
+                if (_navalWake != null)
+                {
+                    float w = 1f + 0.08f * Mathf.Sin(_animTime * 5f);
+                    _navalWake.localScale = new Vector3(1.1f * w, 0.02f, 2.3f * w);
+                }
+            }
+            else if (Profile.domainLayer == UnitDomainLayer.Subterranean)
+            {
+                bool burrowed = (Stance == UnitStance.Burrowed);
+                targetY = burrowed ? (-0.42f + Mathf.Sin(_animTime * 14f) * 0.04f) : 0.05f;
+                if (_drillHead != null)
+                    _drillHead.Rotate(Vector3.up, (IsMoving || burrowed ? 520f : 120f) * Time.deltaTime, Space.Self);
+                if (_burrowSurfaceMarker != null)
+                {
+                    _burrowSurfaceMarker.gameObject.SetActive(true);
+                    float p = 1f + 0.07f * Mathf.Sin(_animTime * 4.5f);
+                    _burrowSurfaceMarker.localScale = new Vector3(p, 1f, p);
+                }
             }
             else if (Stance == UnitStance.InCover)
             {
@@ -390,7 +481,100 @@ namespace FactionCommand.Units
                     Part(PrimitiveType.Cube, "DriveCore", new Vector3(0f, 0f, -1.45f), new Vector3(0.85f, 0.36f, 0.24f), glowMat, _bodyPivot);
                     _muzzlePoint.localPosition = new Vector3(0f, -0.32f, 1.2f);
                     break;
+
+                case UnitClass.Naval:
+                    // Armored Naval Destroyer / Dreadnought cruising on Water & Deep Ocean!
+                    Part(PrimitiveType.Cube, "HullMain", new Vector3(0f, 0.22f, 0.30f), new Vector3(0.78f, 0.36f, 2.25f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "BowProw", new Vector3(0f, 0.24f, 1.56f), new Vector3(0.46f, 0.32f, 0.56f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Superstructure", new Vector3(0f, 0.58f, 0.15f), new Vector3(0.50f, 0.44f, 0.78f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "BridgeGlass", new Vector3(0f, 0.68f, 0.54f), new Vector3(0.38f, 0.12f, 0.06f), glowMat, _bodyPivot);
+                    Part(PrimitiveType.Cylinder, "RadarMast", new Vector3(0f, 0.98f, 0.05f), new Vector3(0.06f, 0.32f, 0.06f), darkMat, _bodyPivot);
+
+                    Transform navTurret = new GameObject("NavalTurret").transform;
+                    navTurret.SetParent(_bodyPivot, false);
+                    navTurret.localPosition = new Vector3(0f, 0.46f, 0.96f);
+                    Part(PrimitiveType.Cube, "TurretHousing", Vector3.zero, new Vector3(0.44f, 0.20f, 0.48f), accentMat, navTurret);
+                    Part(PrimitiveType.Cylinder, "BarrelL", new Vector3(-0.10f, 0.02f, 0.46f), new Vector3(0.07f, 0.42f, 0.07f), darkMat, navTurret).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    Part(PrimitiveType.Cylinder, "BarrelR", new Vector3(0.10f, 0.02f, 0.46f), new Vector3(0.07f, 0.42f, 0.07f), darkMat, navTurret).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    _turretOrWeapon = navTurret;
+                    _muzzlePoint.SetParent(navTurret, false);
+                    _muzzlePoint.localPosition = new Vector3(0f, 0.02f, 0.92f);
+
+                    Material wakeMat = FactionCommandPalette.CreateUrpLit("NavalWakeMat", FactionCommandPalette.TsunamiFoam, 0.1f, 0.7f, FactionCommandPalette.TsunamiFoam * 1.1f);
+                    _navalWake = Part(PrimitiveType.Cylinder, "WaterWake", new Vector3(0f, 0.02f, 0.25f), new Vector3(1.1f, 0.02f, 2.3f), wakeMat, _visualRoot).transform;
+                    break;
+
+                case UnitClass.Underground:
+                    // Armored Subterranean Mole-Drill Rig with spinning conical auger drill head!
+                    Part(PrimitiveType.Cube, "Chassis", new Vector3(0f, 0.28f, -0.10f), new Vector3(0.76f, 0.42f, 1.08f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "TreadL", new Vector3(-0.44f, 0.18f, -0.12f), new Vector3(0.18f, 0.28f, 1.12f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "TreadR", new Vector3(0.44f, 0.18f, -0.12f), new Vector3(0.18f, 0.28f, 1.12f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "ExhaustVent", new Vector3(0f, 0.52f, -0.32f), new Vector3(0.46f, 0.14f, 0.34f), glowMat, _bodyPivot);
+
+                    // Spinning 3-tier golden auger drill nose!
+                    Transform drill = new GameObject("AugerDrill").transform;
+                    drill.SetParent(_bodyPivot, false);
+                    drill.localPosition = new Vector3(0f, 0.36f, 0.58f);
+                    drill.localRotation = Quaternion.Euler(78f, 0f, 0f);
+                    Part(PrimitiveType.Cylinder, "DrillBase", new Vector3(0f, 0.08f, 0f), new Vector3(0.64f, 0.16f, 0.64f), accentMat, drill);
+                    Part(PrimitiveType.Cylinder, "DrillMid",  new Vector3(0f, 0.28f, 0f), new Vector3(0.42f, 0.16f, 0.42f), darkMat,   drill);
+                    Part(PrimitiveType.Cylinder, "DrillTip",  new Vector3(0f, 0.46f, 0f), new Vector3(0.20f, 0.18f, 0.20f), accentMat, drill);
+                    _drillHead = drill;
+                    _muzzlePoint.localPosition = new Vector3(0f, 0.48f, 0.72f);
+                    break;
             }
+        }
+
+        private void BuildBurrowSurfaceMarker(Material glowMat, Material dirtMat)
+        {
+            _burrowSurfaceMarker = new GameObject("SubterraneanSonarAndMound").transform;
+            _burrowSurfaceMarker.SetParent(_visualRoot, false);
+
+            // Surface disturbed dirt ring + pulsing subterranean sonar scanner ring so players ALWAYS see burrowed rigs!
+            Part(PrimitiveType.Cylinder, "DirtMound", new Vector3(0f, 0.07f, 0f), new Vector3(1.18f, 0.09f, 1.18f), dirtMat, _burrowSurfaceMarker);
+            Part(PrimitiveType.Cylinder, "SonarRing", new Vector3(0f, 0.13f, 0f), new Vector3(1.38f, 0.025f, 1.38f), glowMat, _burrowSurfaceMarker);
+        }
+
+        private void SpawnDiggingBurst(Vector3 worldPos)
+        {
+            if (_dirtClodMat == null)
+                _dirtClodMat = FactionCommandPalette.CreateUrpLit("DirtClodMat", FactionCommandPalette.HexTunnelEarth, 0.05f, 0.12f);
+            StartCoroutine(DirtClodRoutine(worldPos));
+        }
+
+        private IEnumerator DirtClodRoutine(Vector3 origin)
+        {
+            var root = new GameObject("DiggingClods").transform;
+            var clods = new List<(Transform tf, Vector3 vel)>();
+            for (int i = 0; i < 8; i++)
+            {
+                GameObject c = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(c.GetComponent<Collider>());
+                c.transform.SetParent(root, false);
+                c.transform.position = origin + Vector3.up * 0.12f;
+                float sz = 0.12f + (i % 3) * 0.05f;
+                c.transform.localScale = Vector3.one * sz;
+                c.GetComponent<Renderer>().sharedMaterial = _dirtClodMat;
+                float ang = (i / 8f) * Mathf.PI * 2f;
+                Vector3 vel = new Vector3(Mathf.Cos(ang) * 1.8f, 2.6f + (i % 2) * 0.9f, Mathf.Sin(ang) * 1.8f);
+                clods.Add((c.transform, vel));
+            }
+            float t = 0f;
+            while (t < 0.75f)
+            {
+                float dt = Time.deltaTime;
+                t += dt;
+                for (int i = 0; i < clods.Count; i++)
+                {
+                    var item = clods[i];
+                    item.vel.y -= 8.8f * dt;
+                    item.tf.position += item.vel * dt;
+                    item.tf.Rotate(180f * dt, 120f * dt, 0f);
+                    clods[i] = item;
+                }
+                yield return null;
+            }
+            Destroy(root.gameObject);
         }
 
         private void BuildSelectionRing(Color col)

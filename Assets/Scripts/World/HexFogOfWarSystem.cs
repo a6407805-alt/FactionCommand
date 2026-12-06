@@ -210,11 +210,13 @@ namespace FactionCommand.World
             int r;
             switch (u.Profile.unitClass)
             {
-                case UnitClass.Space:  r = 6; break;
-                case UnitClass.Air:    r = 5; break;
-                case UnitClass.Tank:   r = 4; break;
-                case UnitClass.Walker: r = 4; break;
-                default:               r = 4; break;
+                case UnitClass.Space:       r = 6; break;
+                case UnitClass.Naval:       r = 6; break;
+                case UnitClass.Air:         r = 5; break;
+                case UnitClass.Tank:        r = 4; break;
+                case UnitClass.Walker:      r = 4; break;
+                case UnitClass.Underground: r = u.Stance == UnitStance.Burrowed ? 3 : 4; break;
+                default:                    r = 4; break;
             }
             if (u.Profile.domainLayer == UnitDomainLayer.Ground)
             {

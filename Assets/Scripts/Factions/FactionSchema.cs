@@ -5,13 +5,16 @@ namespace FactionCommand.Factions
 {
     /// <summary>
     /// Elevation domain layer on the hex grid.
-    /// Ground units block other Ground units; Air can overlap above Ground; Space can overlap above Air and Ground.
+    /// Subterranean tunnels beneath Ground; Ground blocks Ground; Naval patrols Water/Ocean;
+    /// Air overlaps above Ground/Naval; Space overlaps above all lower layers.
     /// </summary>
     public enum UnitDomainLayer
     {
         Ground = 0,
         Air = 1,
-        Space = 2
+        Space = 2,
+        Naval = 3,
+        Subterranean = 4
     }
 
     public enum UnitClass
@@ -20,7 +23,9 @@ namespace FactionCommand.Factions
         Tank = 1,
         Walker = 2,
         Air = 3,
-        Space = 4
+        Space = 4,
+        Naval = 5,
+        Underground = 6
     }
 
     /// <summary>Number of hexes a unit physically occupies on its domain layer.</summary>
@@ -68,6 +73,7 @@ namespace FactionCommand.Factions
         public bool canTakeCover = true;
         public bool canGoProne = true;
         public bool canFireWeapon = true;
+        public bool canBurrow = false;
 
         public int pointsCost = 100;
         public int modelCount = 5;

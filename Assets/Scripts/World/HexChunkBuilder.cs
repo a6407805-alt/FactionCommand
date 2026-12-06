@@ -28,7 +28,14 @@ namespace FactionCommand.World
         public const int MatRavineFloor = 13;
         public const int MatRavineWall  = 14;
         public const int MatDuneTop     = 15;
-        public const int SubmeshCount   = 16;
+        public const int MatDeepOcean   = 16;
+        public const int MatSwampTop    = 17;
+        public const int MatBadlandsTop = 18;
+        public const int MatVolcanoRock = 19;
+        public const int MatLavaGlow    = 20;
+        public const int MatFrozenIce   = 21;
+        public const int MatTunnelEarth = 22;
+        public const int SubmeshCount   = 23;
 
         private sealed class CachedMeshData
         {
@@ -165,41 +172,63 @@ namespace FactionCommand.World
 
                     int topMat, wallMat;
                     CachedMeshData tileMesh;
+                    bool isFlatWater = false;
                     switch (tile.Biome)
                     {
-                        case HexBiome.Water:    topMat = MatWater;       wallMat = MatWater;      tileMesh = _tileWater; break;
-                        case HexBiome.Ravine:   topMat = MatRavineFloor; wallMat = MatRavineWall; tileMesh = _tileRock;  break;
-                        case HexBiome.SandDune: topMat = MatDuneTop;     wallMat = MatSandWall;   tileMesh = _tileSand;  break;
-                        case HexBiome.Sand:     topMat = MatSandTop;     wallMat = MatSandWall;   tileMesh = _tileSand;  break;
-                        case HexBiome.Highland: topMat = MatRockTop;     wallMat = MatRockWall;   tileMesh = _tileRock;  break;
-                        case HexBiome.SnowPeak: topMat = MatSnowTop;     wallMat = MatRockWall;   tileMesh = _tileSnow;  break;
-                        default:                topMat = MatGrassTop;    wallMat = MatEarthWall;  tileMesh = _tileGrass; break;
+                        case HexBiome.Water:     topMat = MatWater;       wallMat = MatWater;       tileMesh = _tileWater; isFlatWater = true; break;
+                        case HexBiome.DeepOcean: topMat = MatDeepOcean;   wallMat = MatDeepOcean;   tileMesh = _tileWater; isFlatWater = true; break;
+                        case HexBiome.FrozenIce: topMat = MatFrozenIce;   wallMat = MatFrozenIce;   tileMesh = _tileWater; isFlatWater = true; break;
+                        case HexBiome.Ravine:    topMat = MatRavineFloor; wallMat = MatRavineWall;  tileMesh = _tileRock;  break;
+                        case HexBiome.SandDune:  topMat = MatDuneTop;     wallMat = MatSandWall;    tileMesh = _tileSand;  break;
+                        case HexBiome.Sand:      topMat = MatSandTop;     wallMat = MatSandWall;    tileMesh = _tileSand;  break;
+                        case HexBiome.Swamp:     topMat = MatSwampTop;    wallMat = MatEarthWall;   tileMesh = _tileGrass; break;
+                        case HexBiome.Badlands:  topMat = MatBadlandsTop; wallMat = MatEarthWall;   tileMesh = _tileRock;  break;
+                        case HexBiome.Volcano:   topMat = MatVolcanoRock; wallMat = MatVolcanoRock; tileMesh = _tileRock;  break;
+                        case HexBiome.LavaFlow:  topMat = MatLavaGlow;    wallMat = MatVolcanoRock; tileMesh = _tileRock;  break;
+                        case HexBiome.Highland:  topMat = MatRockTop;     wallMat = MatRockWall;    tileMesh = _tileRock;  break;
+                        case HexBiome.SnowPeak:  topMat = MatSnowTop;     wallMat = MatRockWall;    tileMesh = _tileSnow;  break;
+                        default:                 topMat = MatGrassTop;    wallMat = MatEarthWall;   tileMesh = _tileGrass; break;
                     }
 
                     if (tileMesh != null)
                     {
-                        int[] tileSlotMap = tile.Biome == HexBiome.Water
-                            ? new[] { MatWater }
+                        int[] tileSlotMap = isFlatWater
+                            ? new[] { topMat }
                             : new[] { topMat, wallMat };
                         AppendMesh(verts, norms, uvs, tris, tileMesh, new Vector3(center.x, topY, center.z), hexRot, tileSlotMap);
 
-                        // Deep cliff skirt down to -1.85 so towering Lv 10 mountains next to Lv -3 ravines never show gaps!
-                        if (tile.Biome != HexBiome.Water)
+                        // Deep cliff skirt down to -2.40 so towering Lv 14 mountains next to Lv -4 ravines never show gaps!
+                        if (!isFlatWater)
                         {
                             float skirtTop = topY - 0.48f;
-                            if (skirtTop > -1.85f)
-                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -1.85f, HexMath.HexRadius * 0.968f);
+                            if (skirtTop > -2.40f)
+                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -2.40f, HexMath.HexRadius * 0.968f);
                         }
                     }
                     else
                     {
                         float outerR = HexMath.HexRadius * 0.965f;
                         float innerR = HexMath.HexRadius * 0.865f;
-                        float bevelY = tile.Biome == HexBiome.Water ? topY - 0.03f : topY - 0.075f;
+                        float bevelY = isFlatWater ? topY - 0.03f : topY - 0.075f;
                         AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
                         AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
-                        if (tile.Biome != HexBiome.Water)
-                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -1.85f, outerR);
+                        if (!isFlatWater)
+                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -2.40f, outerR);
+                    }
+
+                    // Active Volcano caldera rim + glowing magma pool + volcanic ash plume emitter!
+                    if (tile.Biome == HexBiome.Volcano)
+                    {
+                        AddHexBevelRing(verts, norms, uvs, tris[MatVolcanoRock], center, topY + 0.55f, HexMath.HexRadius * 0.48f, topY, HexMath.HexRadius * 0.88f);
+                        AddHexTopCap(verts, norms, uvs, tris[MatLavaGlow], center, topY + 0.40f, HexMath.HexRadius * 0.50f);
+                        outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.72f, center.z));
+                    }
+
+                    // Underground tunneling borehole mound left behind by burrowing units!
+                    if (tile.HasTunnelMound)
+                    {
+                        AddHexBevelRing(verts, norms, uvs, tris[MatTunnelEarth], center, topY + 0.16f, HexMath.HexRadius * 0.34f, topY + 0.01f, HexMath.HexRadius * 0.62f);
+                        AddHexTopCap(verts, norms, uvs, tris[MatRavineFloor], center, topY + 0.04f, HexMath.HexRadius * 0.36f);
                     }
 
                     // Blender-sculpted miniature forest cluster / boulder / objective ring
