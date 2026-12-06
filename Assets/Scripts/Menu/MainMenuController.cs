@@ -1151,7 +1151,7 @@ namespace FactionCommand.Menu
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground), primary: false, height: 36f, fontSize: 12f);
             _layerViewButtons[(int)BattlefieldCameraLayer.Underground] = MenuUiKit.CreateButton("BtnLayerUnderground", layerPanel.transform, "[1] UNDERGROUND X-RAY",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground), primary: false, height: 36f, fontSize: 12f);
-            _layerViewButtons[(int)BattlefieldCameraLayer.ThirdPerson] = MenuUiKit.CreateButton("BtnLayerOts", layerPanel.transform, "[5] 3RD PERSON OTS",
+            _layerViewButtons[(int)BattlefieldCameraLayer.ThirdPerson] = MenuUiKit.CreateButton("BtnLayerOts", layerPanel.transform, "[5] 3RD PERSON",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.ThirdPerson), primary: false, height: 38f, fontSize: 12f);
 
             _layerTelemetryText = MenuUiKit.CreateText("LayerTelemetry", layerPanel.transform,
@@ -1260,7 +1260,9 @@ namespace FactionCommand.Menu
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
                 if (u == null) return;
-                if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                if (u.Profile.canTransitLayers)
+                    _hexWorld.ExecuteSelectedUnitAction("ASCEND");
+                else if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
                     _hexWorld.ExecuteSelectedUnitAction("DIG_UP");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Naval)
                     _hexWorld.ExecuteSelectedUnitAction("BROADSIDE");
@@ -1273,7 +1275,9 @@ namespace FactionCommand.Menu
             _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () =>
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
-                if (u != null && u.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                if (u != null && u.Profile.canTransitLayers)
+                    _hexWorld.ExecuteSelectedUnitAction("DESCEND");
+                else if (u != null && u.Profile.domainLayer == UnitDomainLayer.Subterranean)
                     _hexWorld.ExecuteSelectedUnitAction("DIG_DOWN");
                 else
                     _hexWorld?.ExecuteSelectedUnitAction("PRONE");
@@ -1378,7 +1382,7 @@ namespace FactionCommand.Menu
                         _layerTelemetryText.text = $"LOW ORBIT (28.0m)\nDense space junk, debris,\nhulks & rare satellites";
                         break;
                     case BattlefieldCameraLayer.ThirdPerson:
-                        _layerTelemetryText.text = "INFANTRY 3RD PERSON\n[RMB/WASD] Aim · [LMB] Fire\n[G] Grenade Arc · [C] Cover";
+                        _layerTelemetryText.text = "3RD PERSON (ANY UNIT)\n[RMB/WASD] Aim · [LMB] Fire\n[TAB] Next · [E]/[Q] Lifter Layer";
                         break;
                     default:
                         _layerTelemetryText.text = "GROUND SURFACE VIEW\nInfantry, tanks, walkers,\ntrees, rocks & ramps";
@@ -1413,9 +1417,13 @@ namespace FactionCommand.Menu
             if (ots == null) return;
             bool isGrenade = ots.WeaponMode == OtsWeaponMode.Grenade;
             bool hasLock = ots.AimedEnemy != null;
+            bool outOfReach = !hasLock && ots.OutOfReachEnemy != null;
+            string weaponLabel = ots.ActiveTrooper != null ? ots.Weapon.Label : "RIFLE BURST";
+            string shots = ots.ActiveTrooper != null ? $"{ots.ShotsRemaining}/{ots.Weapon.ShotsPerRound} SHOTS" : "";
 
             Color retCol = hasLock ? FactionCommandPalette.SignalCrimson
-                         : (isGrenade ? FactionCommandPalette.BrassBright : FactionCommandPalette.TacticalTeal);
+                         : (outOfReach ? FactionCommandPalette.MutedAsh
+                         : (isGrenade ? FactionCommandPalette.BrassBright : FactionCommandPalette.TacticalTeal));
             if (_otsReticleParts != null)
             {
                 for (int i = 0; i < _otsReticleParts.Length; i++)
@@ -1425,14 +1433,17 @@ namespace FactionCommand.Menu
             {
                 _otsReticleLabel.color = retCol;
                 if (isGrenade)
-                    _otsReticleLabel.text = "GRENADE ARC AIM  ·  [LMB] THROW FRAG  ·  [G] SWITCH TO RIFLE";
+                    _otsReticleLabel.text = $"GRENADE ARC AIM  ·  [LMB] THROW FRAG  ·  [G] SWITCH TO RIFLE  ·  {shots}";
                 else if (hasLock)
-                    _otsReticleLabel.text = $"TARGET LOCK: {ots.AimedEnemy.DisplayName.ToUpperInvariant()} ({ots.AimDistanceMeters:0.0}m)  ·  [LMB] FIRE!";
+                    _otsReticleLabel.text = $"TARGET LOCK: {ots.AimedEnemy.DisplayName.ToUpperInvariant()} ({ots.AimDistanceMeters:0.0}m)  ·  [LMB] {weaponLabel}  ·  {shots}";
+                else if (outOfReach)
+                    _otsReticleLabel.text = $"{ots.OutOfReachEnemy.DisplayName.ToUpperInvariant()}: {ots.OutOfReachReason}";
                 else
-                    _otsReticleLabel.text = $"MANUAL RIFLE AIM ({ots.AimDistanceMeters:0.0}m)  ·  [RMB/WASD] AIM  ·  [G] GRENADE ARC";
+                    _otsReticleLabel.text = $"MANUAL {weaponLabel} ({ots.AimDistanceMeters:0.0}m)  ·  [RMB/WASD] AIM  ·  {shots}";
             }
             if (_btnOtsGrenade != null)
             {
+                _btnOtsGrenade.gameObject.SetActive(ots.CanUseGrenades);
                 TextMeshProUGUI lbl = _btnOtsGrenade.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null) lbl.text = isGrenade ? "[G] SWITCH TO RIFLE" : "[G] AIM GRENADE ARC";
             }
@@ -1458,10 +1469,13 @@ namespace FactionCommand.Menu
             }
             if (_btnUnitCover != null)
             {
+                _btnUnitCover.interactable = !(unit.Profile.canTransitLayers && unit.Profile.domainLayer == UnitDomainLayer.Space);
                 TextMeshProUGUI lbl = _btnUnitCover.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null)
                 {
-                    if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                    if (unit.Profile.canTransitLayers)
+                        lbl.text = unit.Profile.domainLayer == UnitDomainLayer.Air ? "TO ORBIT" : "LIFT OFF";
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
                         lbl.text = "DIG UP +1";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
                         lbl.text = "BROADSIDE";
@@ -1473,9 +1487,12 @@ namespace FactionCommand.Menu
             if (_btnUnitProne != null)
             {
                 bool isMole = unit.Profile.domainLayer == UnitDomainLayer.Subterranean;
-                _btnUnitProne.interactable = isMole || unit.Profile.canGoProne;
+                bool isLifter = unit.Profile.canTransitLayers;
+                _btnUnitProne.interactable = isMole || isLifter || unit.Profile.canGoProne;
                 TextMeshProUGUI pLbl = _btnUnitProne.GetComponentInChildren<TextMeshProUGUI>();
-                if (pLbl != null) pLbl.text = isMole ? "DIG DN -1" : "PRONE";
+                if (pLbl != null)
+                    pLbl.text = isLifter ? (unit.Profile.domainLayer == UnitDomainLayer.Space ? "DE-ORBIT" : "LAND")
+                              : (isMole ? "DIG DN -1" : "PRONE");
             }
         }
 
