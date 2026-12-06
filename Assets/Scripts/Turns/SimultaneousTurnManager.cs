@@ -484,11 +484,11 @@ namespace FactionCommand.Turns
             {
                 switch (Phase)
                 {
-                    case TurnLoopPhase.Planning: return "READY  ✓";
+                    case TurnLoopPhase.Planning: return "READY";
                     case TurnLoopPhase.WaitingForPlayers: return "UN-READY";
                     case TurnLoopPhase.RedoPrompt: return "HOLD";
-                    case TurnLoopPhase.PickingStart: return "PICK START";
-                    default: return "RESOLVING…";
+                    case TurnLoopPhase.PickingStart: return "CLICK MAP";
+                    default: return "RESOLVING...";
                 }
             }
         }

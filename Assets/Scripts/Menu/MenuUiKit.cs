@@ -28,8 +28,9 @@ namespace FactionCommand.Menu
             UnityEngine.UI.CanvasScaler scaler = go.AddComponent<UnityEngine.UI.CanvasScaler>();
             scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 0.5f;
+            // Expand keeps at least 1920x1080 reference units on every aspect ratio, so ultrawide (21:9 / 32:9)
+            // screens get extra room at the sides instead of losing height and clipping panels top and bottom.
+            scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand;
 
             go.AddComponent<UnityEngine.UI.GraphicRaycaster>();
             return canvas;
@@ -686,11 +687,24 @@ namespace FactionCommand.Menu
             }
         }
 
+        /// <summary>Changes a CreateButton button's resting/hover colours (e.g. to mark the active camera layer)
+        /// without the hover tint snapping it back to the old colour when the pointer leaves.</summary>
+        public static void SetButtonColors(UnityEngine.UI.Button btn, Color normal, Color hover)
+        {
+            if (btn == null) return;
+            HoverTint tint = btn.GetComponent<HoverTint>();
+            if (tint != null) tint.SetColors(normal, hover);
+            else if (btn.targetGraphic != null) btn.targetGraphic.color = normal;
+        }
+
         private sealed class HoverTint : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
         {
             private UnityEngine.UI.Image _img;
+            private UnityEngine.UI.Selectable _sel;
+            private TextMeshProUGUI _label;
             private Color _normal, _hover, _pressed;
             private bool _inside;
+            private bool _lastInteractable = true;
 
             public void Init(UnityEngine.UI.Image img, Color normal, Color hover, Color pressed)
             {
@@ -698,12 +712,41 @@ namespace FactionCommand.Menu
                 _normal = normal;
                 _hover = hover;
                 _pressed = pressed;
+                _sel = GetComponent<UnityEngine.UI.Selectable>();
             }
 
-            public void OnPointerEnter(PointerEventData eventData) { _inside = true; Audio?.PlayHover(); if (_img != null) _img.color = _hover; }
-            public void OnPointerExit(PointerEventData eventData) { _inside = false; if (_img != null) _img.color = _normal; }
-            public void OnPointerDown(PointerEventData eventData) { if (_img != null) _img.color = _pressed; }
-            public void OnPointerUp(PointerEventData eventData) { if (_img != null) _img.color = _inside ? _hover : _normal; }
+            public void SetColors(Color normal, Color hover)
+            {
+                _normal = normal;
+                _hover = hover;
+                Apply();
+            }
+
+            private bool Interactable => _sel == null || _sel.IsInteractable();
+
+            // Buttons use Transition.None, so without this a disabled button looks exactly like a live one.
+            private void Apply()
+            {
+                if (_img == null) return;
+                bool on = Interactable;
+                Color c = on ? (_inside ? _hover : _normal) : FactionCommandPalette.WithAlpha(_normal, _normal.a * 0.4f);
+                _img.color = c;
+                if (_label == null) _label = GetComponentInChildren<TextMeshProUGUI>();
+                if (_label != null) _label.alpha = on ? 1f : 0.45f;
+            }
+
+            private void Update()
+            {
+                bool on = Interactable;
+                if (on == _lastInteractable) return;
+                _lastInteractable = on;
+                Apply();
+            }
+
+            public void OnPointerEnter(PointerEventData eventData) { _inside = true; if (!Interactable) return; Audio?.PlayHover(); Apply(); }
+            public void OnPointerExit(PointerEventData eventData) { _inside = false; Apply(); }
+            public void OnPointerDown(PointerEventData eventData) { if (_img != null && Interactable) _img.color = _pressed; }
+            public void OnPointerUp(PointerEventData eventData) { Apply(); }
         }
     }
 

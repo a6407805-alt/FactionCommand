@@ -166,6 +166,8 @@ namespace FactionCommand.World
             ActiveSeed = HexMath.ParseSeed(ActiveSeedText);
             ActivePreset = preset;
             IsWorldActive = true;
+            HasHoveredTile = false;
+            InvalidateHover();
             _streamFocus = Vector3.zero;
             _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
 
@@ -222,9 +224,18 @@ namespace FactionCommand.World
         public SimultaneousTurnManager Turns => _turns;
         public MatchEconomyAndVictorySystem Economy => _economy;
 
+        /// <summary>Forces the next frame to re-sample the hovered hex (camera layer, world or seed changed).</summary>
+        private void InvalidateHover()
+        {
+            _lastHoverMousePos = new Vector2(float.NaN, float.NaN);
+            _lastHoverCamPos = new Vector3(float.NaN, float.NaN, float.NaN);
+            _lastHoveredHex = new Vector2Int(int.MinValue, int.MinValue);
+        }
+
         public void SetCameraLayer(BattlefieldCameraLayer layer)
         {
             ActiveCameraLayer = layer;
+            InvalidateHover();
             bool xrayMode = (layer == BattlefieldCameraLayer.Underground);
             bool otsMode = (layer == BattlefieldCameraLayer.ThirdPerson);
 
@@ -638,6 +649,10 @@ namespace FactionCommand.World
 
             Camera cam = Camera.main;
             if (cam == null) return;
+
+            // Make sure the clicked hex is current even if the mouse hasn't moved since the last sample.
+            InvalidateHover();
+            UpdateHexHover();
 
             // Simultaneous turns: while picking a start, a click picks the hovered hex.
             bool inMatch = _turns != null && _turns.IsMatchActive;
@@ -1367,7 +1382,12 @@ namespace FactionCommand.World
 
             Vector2 mPos = mouse.position.ReadValue();
             Vector3 cPos = cam.transform.position;
-            bool pointerMoved = (mPos - _lastHoverMousePos).sqrMagnitude > 1f || (cPos - _lastHoverCamPos).sqrMagnitude > 0.002f;
+            // NaN sentinels never compare greater than anything, so treat "never sampled" as moved explicitly.
+            // (Without this, hover never ran, no hex was ever hovered, and map clicks did nothing.)
+            bool neverSampled = float.IsNaN(_lastHoverMousePos.x) || float.IsNaN(_lastHoverCamPos.x);
+            bool pointerMoved = neverSampled
+                || (mPos - _lastHoverMousePos).sqrMagnitude > 1f
+                || (cPos - _lastHoverCamPos).sqrMagnitude > 0.002f;
             if (pointerMoved)
             {
                 _lastHoverMousePos = mPos;
