@@ -275,7 +275,8 @@ namespace FactionCommand.Turns
         ShooterHit = 1,      // the unit was hit before its action came up (DESIGN GUESS: being hit cancels its remaining attacks)
         TargetDown = 2,      // the enemy it aimed at was already destroyed
         TargetMoved = 3,     // the enemy it aimed at moved away during the movement step
-        HexContested = 4     // another unit reached the destination hex first
+        HexContested = 4,    // another unit reached the destination hex first
+        TargetHidden = 5     // no unit on the shooter's team can see the target any more (fog of war / line of sight)
     }
 
     /// <summary>The resolver paused here: this player redoes one order before the turn carries on.</summary>

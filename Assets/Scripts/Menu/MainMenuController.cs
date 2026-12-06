@@ -144,6 +144,7 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _btnUnitProne;
         private UnityEngine.UI.Button _btnUnitStand;
         private UnityEngine.UI.Button _btnFogToggle;
+        private UnityEngine.UI.Button _btnFogView;
         private UnityEngine.UI.Button[] _layerViewButtons = new UnityEngine.UI.Button[5];
         private TextMeshProUGUI _layerTelemetryText;
         private GameObject _otsReticleRoot;
@@ -1147,6 +1148,13 @@ namespace FactionCommand.Menu
             }, primary: false, height: 46f, fontSize: 11f);
             _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
 
+            _btnFogView = MenuUiKit.CreateButton("FogViewBtn", botBar.transform, "VIEW: UNIT", () =>
+            {
+                _hexWorld?.ToggleFogViewMode();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 46f, fontSize: 11f);
+            _btnFogView.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+
             UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
             {
                 _hexWorld?.CycleWeather();
@@ -1520,6 +1528,7 @@ namespace FactionCommand.Menu
         private void UpdateUnitCommandCard(TacticalUnitController unit, string feedback)
         {
             if (_unitFeedbackText != null) _unitFeedbackText.text = feedback ?? "";
+            UpdateWeatherAndFogHud(); // the fog line follows the selected unit's own view
             if (unit == null)
             {
                 if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED (CLICK UNIT OR TAB)";
@@ -1763,6 +1772,12 @@ namespace FactionCommand.Menu
                 TextMeshProUGUI lbl = _btnFogToggle.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null) lbl.text = fogOn ? "FOG: ON" : "FOG: OFF";
             }
+            HexFogOfWarSystem fogSys = HexFogOfWarSystem.Instance;
+            if (_btnFogView != null)
+            {
+                TextMeshProUGUI lbl = _btnFogView.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null) lbl.text = fogSys != null && fogSys.ViewMode == FogViewMode.Commander ? "VIEW: CMDR" : "VIEW: UNIT";
+            }
             if (_stageWeatherText != null)
             {
                 WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
@@ -1773,7 +1788,8 @@ namespace FactionCommand.Menu
                 string dTag = (dCountSys != null && dCountSys.ActiveDisasterCount > 0)
                     ? $"  ·  ACTIVE DISASTERS: {dCountSys.ActiveDisasterCount} (1 TILE/TURN)"
                     : "";
-                _stageWeatherText.text = $"{wSummary}{dTag}  ·  FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
+                string fogTag = fogSys != null ? fogSys.HudSummary() : $"FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
+                _stageWeatherText.text = $"{wSummary}{dTag}  ·  {fogTag}  [V] VIEW";
             }
             if (_stageDisasterPanel != null && _stageDisasterText != null)
             {

@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 
 namespace FactionCommand.World
@@ -14,11 +15,23 @@ namespace FactionCommand.World
         Visible = 2
     }
 
+    /// <summary>Whose fog of war the map shows.</summary>
+    public enum FogViewMode
+    {
+        /// <summary>Only what the selected unit itself can see (falls back to Commander when nothing is selected).</summary>
+        Unit = 0,
+        /// <summary>Every friendly unit's vision combined, plus recon satellites.</summary>
+        Commander = 1
+    }
+
     /// <summary>
-    /// 3-State Tabletop Hex Fog of War (Unexplored Shroud, Explored Memory, Active Vision).
-    /// Vision radius scales per friendly unit domain (Infantry 4, Tank/Walker 5, Air 7, Space 9),
-    /// high-ground elevation bonus (+1 on Lv >= 4), and WeatherAndWindSystem.VisionPenalty.
-    /// Automatically hides enemy units standing outside active friendly vision!
+    /// 3-State Tabletop Hex Fog of War (Unexplored Shroud, Explored Memory, Active Vision), per unit.
+    /// Every unit has its own fog of war; Commander view combines them. Vision comes from the pure
+    /// FactionCommand.Turns.VisionRules (also used by the turn resolver): standard infantry radius 4, tanks 1.5x,
+    /// air 2x, orbital 5x, +1 hex per 2 terrain levels for ground units, ridges/forest/buildings block a ground
+    /// unit's line of sight, and local weather cuts range. Burrowed units are blind and have no position fix
+    /// until they surface, but their sonar detects other underground units. Enemy units outside the shown
+    /// view's vision are hidden.
     /// </summary>
     public class HexFogOfWarSystem : MonoBehaviour
     {
@@ -26,8 +39,31 @@ namespace FactionCommand.World
 
         public bool FogEnabled { get; private set; } = true;
 
+        /// <summary>GUESS: per-unit view is the default; [V] or the HUD VIEW button switches to Commander.</summary>
+        public FogViewMode ViewMode { get; private set; } = FogViewMode.Unit;
+
+        /// <summary>The friendly unit whose own fog is shown (null = Commander view is shown).</summary>
+        public TacticalUnitController ViewedUnit { get; private set; }
+
+        /// <summary>The view actually on screen (Unit mode with nothing selected shows Commander).</summary>
+        public FogViewMode EffectiveViewMode => ViewMode == FogViewMode.Unit && ViewedUnit != null ? FogViewMode.Unit : FogViewMode.Commander;
+
+        /// <summary>Enemy underground units the team's sonar currently hears.</summary>
+        public int SonarContactCount => _sonarContacts.Count;
+
+        // Commander (team) vision and memory.
         private readonly HashSet<Vector2Int> _explored = new HashSet<Vector2Int>();
         private readonly HashSet<Vector2Int> _visible = new HashSet<Vector2Int>();
+        // Each unit's own vision and memory.
+        private readonly Dictionary<int, HashSet<Vector2Int>> _unitVisible = new Dictionary<int, HashSet<Vector2Int>>();
+        private readonly Dictionary<int, HashSet<Vector2Int>> _unitExplored = new Dictionary<int, HashSet<Vector2Int>>();
+        // Last hex where each friendly unit knew where it was (surface units always do; burrowed units don't).
+        private readonly Dictionary<int, Vector2Int> _lastFix = new Dictionary<int, Vector2Int>();
+        private readonly HashSet<int> _sonarContacts = new HashSet<int>();
+
+        // What GetVisibility answers for (the view on screen).
+        private HashSet<Vector2Int> _shownVisible;
+        private HashSet<Vector2Int> _shownExplored;
 
         private GameObject _fogMeshObj;
         private MeshFilter _mf;
@@ -57,10 +93,13 @@ namespace FactionCommand.World
                 return;
             }
             Instance = this;
+            _shownVisible = _visible;
+            _shownExplored = _explored;
         }
 
         private void EnsureInitialized()
         {
+            if (_shownVisible == null) { _shownVisible = _visible; _shownExplored = _explored; }
             if (_fogMeshObj != null) return;
             _fogMeshObj = new GameObject("HexFogOfWarShroud");
             _fogMeshObj.transform.SetParent(transform, false);
@@ -83,6 +122,12 @@ namespace FactionCommand.World
             EnsureInitialized();
             _explored.Clear();
             _visible.Clear();
+            _unitVisible.Clear();
+            _unitExplored.Clear();
+            _lastFix.Clear();
+            _sonarContacts.Clear();
+            _shownVisible = _visible;
+            _shownExplored = _explored;
             _fogMeshObj.SetActive(FogEnabled);
         }
 
@@ -99,7 +144,33 @@ namespace FactionCommand.World
             RefreshFog(units, activeChunks, seed, preset);
         }
 
+        /// <summary>Switches between the selected unit's own fog and the combined Commander fog. Call RefreshFog after.</summary>
+        public FogViewMode ToggleViewMode()
+        {
+            ViewMode = ViewMode == FogViewMode.Unit ? FogViewMode.Commander : FogViewMode.Unit;
+            return ViewMode;
+        }
+
+        public void SetViewMode(FogViewMode mode) => ViewMode = mode;
+
+        /// <summary>Which friendly unit's own fog Unit view shows. Non-friendly or null falls back to Commander. Call RefreshFog after.</summary>
+        public void SetViewedUnit(TacticalUnitController unit)
+        {
+            ViewedUnit = unit != null && unit.TeamId == InfiniteHexWorld.LocalTeamId ? unit : null;
+        }
+
+        /// <summary>Visibility of a hex in the view on screen.</summary>
         public HexVisibilityState GetVisibility(int q, int r)
+        {
+            if (!FogEnabled) return HexVisibilityState.Visible;
+            var c = new Vector2Int(q, r);
+            if (_shownVisible != null && _shownVisible.Contains(c)) return HexVisibilityState.Visible;
+            if (_shownExplored != null && _shownExplored.Contains(c)) return HexVisibilityState.Explored;
+            return HexVisibilityState.Unexplored;
+        }
+
+        /// <summary>Visibility of a hex to the whole team (Commander view), whatever is on screen.</summary>
+        public HexVisibilityState GetTeamVisibility(int q, int r)
         {
             if (!FogEnabled) return HexVisibilityState.Visible;
             var c = new Vector2Int(q, r);
@@ -108,50 +179,93 @@ namespace FactionCommand.World
             return HexVisibilityState.Unexplored;
         }
 
+        /// <summary>
+        /// Burrowed units don't know where they are: they keep the hex where they last had a surface fix.
+        /// Returns false while the unit is burrowed; fix is the last known hex and drift how far it has gone since.
+        /// </summary>
+        public bool TryGetPositionFix(TacticalUnitController u, out Vector2Int fix, out int driftHexes)
+        {
+            fix = u != null ? u.AnchorHex : default;
+            driftHexes = 0;
+            if (u == null) return false;
+            bool burrowed = u.Stance == UnitStance.Burrowed && u.Profile.domainLayer == UnitDomainLayer.Subterranean;
+            if (!burrowed) return true;
+            if (_lastFix.TryGetValue(u.UnitId, out Vector2Int last))
+            {
+                fix = last;
+                driftHexes = HexKey.Distance(TurnUnitAdapter.ToKey(last), TurnUnitAdapter.ToKey(u.AnchorHex));
+            }
+            return false;
+        }
+
+        /// <summary>One-line HUD status for the view on screen.</summary>
+        public string HudSummary()
+        {
+            if (!FogEnabled) return "FOG OF WAR: OFF";
+            if (EffectiveViewMode == FogViewMode.Commander)
+                return $"FOG: COMMANDER VIEW (ALL UNITS){(SonarContactCount > 0 ? $" · SONAR CONTACTS: {SonarContactCount}" : "")}";
+            TacticalUnitController u = ViewedUnit;
+            string name = u.DisplayName.ToUpperInvariant();
+            if (!TryGetPositionFix(u, out Vector2Int fix, out int drift))
+            {
+                int heard = 0;
+                foreach (int id in _sonarContacts) if (_unitSonarHeard.Contains((u.UnitId, id))) heard++;
+                return $"FOG: {name} · BURROWED: NO VISION · NO POSITION FIX (LAST ({fix.x},{fix.y}){(drift > 0 ? $", ~{drift} HEX DRIFT" : "")}) · SURFACE TO LOCATE · SONAR CONTACTS: {heard}";
+            }
+            int radius = VisionRules.Radius(HexVisionMap.From(u), _lastMap);
+            return $"FOG: {name} ONLY · VISION {radius} HEX";
+        }
+
+        private readonly HashSet<(int listener, int contact)> _unitSonarHeard = new HashSet<(int, int)>();
+        private HexVisionMap _lastMap;
+
         public void RefreshFog(IReadOnlyList<TacticalUnitController> units, IEnumerable<Vector2Int> activeChunks, long seed, WorldBiomePreset preset)
         {
             EnsureInitialized();
             _visible.Clear();
+            _sonarContacts.Clear();
+            _unitSonarHeard.Clear();
+            var map = new HexVisionMap(seed, preset);
+            _lastMap = map;
 
-            WeatherAndWindSystem weatherSys = WeatherAndWindSystem.Instance;
-
-            // 1. Compute active vision from every friendly unit (TeamId == 0) using LOCAL cloud weather over each unit!
+            var friendlyViews = new List<VisionUnit>();
             if (units != null)
             {
+                var liveIds = new HashSet<int>();
+
+                // 1. Each friendly unit's own vision (VisionRules: class/altitude multiplier, height bonus, line of sight, weather).
                 for (int i = 0; i < units.Count; i++)
                 {
                     TacticalUnitController u = units[i];
                     if (u == null || u.TeamId != InfiniteHexWorld.LocalTeamId) continue;
+                    VisionUnit vu = HexVisionMap.From(u);
+                    friendlyViews.Add(vu);
+                    liveIds.Add(u.UnitId);
 
-                    int baseVis = GetUnitVisionRadius(u, seed, preset);
-                    int localPenalty = weatherSys != null ? weatherSys.GetLocalVisionPenalty(u.AnchorHex.x, u.AnchorHex.y) : 0;
-                    int radius = Mathf.Max(2, baseVis - localPenalty);
+                    if (!VisionRules.IsHiddenUnderground(vu)) _lastFix[u.UnitId] = u.AnchorHex; // on the surface: knows where it is
 
-                    Vector2Int center = u.AnchorHex;
-                    for (int dq = -radius; dq <= radius; dq++)
+                    if (!_unitVisible.TryGetValue(u.UnitId, out HashSet<Vector2Int> mine))
+                        _unitVisible[u.UnitId] = mine = new HashSet<Vector2Int>();
+                    if (!_unitExplored.TryGetValue(u.UnitId, out HashSet<Vector2Int> memory))
+                        _unitExplored[u.UnitId] = memory = new HashSet<Vector2Int>();
+                    mine.Clear();
+                    foreach (HexKey k in VisionRules.VisibleHexes(vu, map))
                     {
-                        int rMin = Mathf.Max(-radius, -dq - radius);
-                        int rMax = Mathf.Min(radius, -dq + radius);
-                        for (int dr = rMin; dr <= rMax; dr++)
-                        {
-                            var h = new Vector2Int(center.x + dq, center.y + dr);
-                            _visible.Add(h);
-                            _explored.Add(h);
-                        }
+                        var h = TurnUnitAdapter.ToHex(k);
+                        mine.Add(h);
+                        memory.Add(h);
+                        _visible.Add(h);
+                        _explored.Add(h);
                     }
                 }
 
-                // 2. Toggle enemy unit visibility cleanly based on Fog of War!
-                for (int i = 0; i < units.Count; i++)
-                {
-                    TacticalUnitController u = units[i];
-                    if (u == null) continue;
-                    bool show = !FogEnabled || u.TeamId == InfiniteHexWorld.LocalTeamId || _visible.Contains(u.AnchorHex);
-                    u.SetFogVisibility(show);
-                }
+                // Forget units that are gone.
+                var stale = new List<int>();
+                foreach (int id in _unitVisible.Keys) if (!liveIds.Contains(id)) stale.Add(id);
+                foreach (int id in stale) { _unitVisible.Remove(id); _unitExplored.Remove(id); _lastFix.Remove(id); }
             }
 
-            // 1b. Player-deployed Orbital Recon Satellites grant permanent +5 Fog-of-War vision around their hex!
+            // 1b. Player-deployed Orbital Recon Satellites grant +5 vision around their hex (Commander view only).
             foreach (Vector2Int satHex in HexMath.PlayerDeployedSatellites)
             {
                 const int satVis = 5;
@@ -168,13 +282,53 @@ namespace FactionCommand.World
                 }
             }
 
+            // 2. Choose the view on screen.
+            if (ViewedUnit != null && (ViewedUnit.TeamId != InfiniteHexWorld.LocalTeamId || !_unitVisible.ContainsKey(ViewedUnit.UnitId)))
+                ViewedUnit = null;
+            bool unitView = EffectiveViewMode == FogViewMode.Unit;
+            _shownVisible = unitView ? _unitVisible[ViewedUnit.UnitId] : _visible;
+            _shownExplored = unitView ? _unitExplored[ViewedUnit.UnitId] : _explored;
+
+            // 3. Show or hide enemy units: eyes for surface units, sonar for burrowed ones.
+            if (units != null)
+            {
+                VisionUnit viewer = unitView ? HexVisionMap.From(ViewedUnit) : default;
+                for (int i = 0; i < units.Count; i++)
+                {
+                    TacticalUnitController u = units[i];
+                    if (u == null) continue;
+                    if (u.TeamId == InfiniteHexWorld.LocalTeamId) { u.SetFogVisibility(true); continue; }
+
+                    VisionUnit target = HexVisionMap.From(u);
+                    if (VisionRules.IsHiddenUnderground(target))
+                    {
+                        foreach (VisionUnit f in friendlyViews)
+                        {
+                            if (!VisionRules.UnitDetects(f, target, map)) continue;
+                            _sonarContacts.Add(u.UnitId);
+                            _unitSonarHeard.Add((f.unitId, u.UnitId));
+                        }
+                    }
+
+                    bool show;
+                    if (!FogEnabled) show = true;
+                    else if (unitView) show = VisionRules.UnitDetects(viewer, target, map);
+                    else
+                    {
+                        show = VisionRules.TeamDetects(friendlyViews, InfiniteHexWorld.LocalTeamId, target, map)
+                               || (!VisionRules.IsHiddenUnderground(target) && SatelliteCovers(u.AnchorHex));
+                    }
+                    u.SetFogVisibility(show);
+                }
+            }
+
             if (!FogEnabled || activeChunks == null)
             {
                 _fogMeshObj.SetActive(false);
                 return;
             }
 
-            // 3. Rebuild batched 3D Fog-of-War shroud caps across loaded chunks
+            // 4. Rebuild batched 3D Fog-of-War shroud caps across loaded chunks for the view on screen.
             _fogMeshObj.SetActive(true);
             var verts = new List<Vector3>(8192);
             var norms = new List<Vector3>(8192);
@@ -192,9 +346,9 @@ namespace FactionCommand.World
                         int q = qStart + dq;
                         int r = rStart + dr;
                         var coord = new Vector2Int(q, r);
-                        if (_visible.Contains(coord)) continue;
+                        if (_shownVisible.Contains(coord)) continue;
 
-                        bool isExplored = _explored.Contains(coord);
+                        bool isExplored = _shownExplored.Contains(coord);
                         HexTileData tile = HexMath.SampleTile(seed, preset, q, r);
                         Vector3 wp = HexMath.HexToWorld(q, r, 0f);
 
@@ -223,25 +377,11 @@ namespace FactionCommand.World
             _fogMesh.RecalculateBounds();
         }
 
-        private static int GetUnitVisionRadius(TacticalUnitController u, long seed, WorldBiomePreset preset)
+        private static bool SatelliteCovers(Vector2Int hex)
         {
-            int r;
-            switch (u.Profile.unitClass)
-            {
-                case UnitClass.Space:       r = 6; break;
-                case UnitClass.Naval:       r = 6; break;
-                case UnitClass.Air:         r = 5; break;
-                case UnitClass.Tank:        r = 4; break;
-                case UnitClass.Walker:      r = 4; break;
-                case UnitClass.Underground: r = u.Stance == UnitStance.Burrowed ? 3 : 4; break;
-                default:                    r = 4; break;
-            }
-            if (u.Profile.domainLayer == UnitDomainLayer.Ground)
-            {
-                HexTileData t = HexMath.SampleTile(seed, preset, u.AnchorHex.x, u.AnchorHex.y);
-                if (t.Elevation >= 4) r += 1; // High-ground scout bonus
-            }
-            return r;
+            foreach (Vector2Int sat in HexMath.PlayerDeployedSatellites)
+                if (HexKey.Distance(TurnUnitAdapter.ToKey(sat), TurnUnitAdapter.ToKey(hex)) <= 5) return true;
+            return false;
         }
 
         private static void AddFogHexCap(List<Vector3> verts, List<Vector3> norms, List<int> tris, Vector3 c, float y, float skirtY, float r)

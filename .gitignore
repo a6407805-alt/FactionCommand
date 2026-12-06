@@ -146,6 +146,7 @@ crashlytics-build.properties
 
 # FactionCommand WPF Launcher
 !Launcher/FactionCommandLauncher.csproj
+!Tools/TurnSimTests/TurnSimTests.csproj
 Launcher/bin/
 Launcher/obj/
 launcher-out/
