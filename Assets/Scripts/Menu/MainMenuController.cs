@@ -48,6 +48,8 @@ namespace FactionCommand.Menu
         private readonly Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator> _pages = new Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator>();
         private GameObject _pauseOverlay;
         private MenuScreen _settingsReturnScreen = MenuScreen.Main;
+        // True while Settings is open from the in-battle pause menu: the battle world, its camera and the match stay alive.
+        private bool _settingsOverBattle;
 
         // Campaign mission definitions
         private sealed class MissionInfo
@@ -116,6 +118,9 @@ namespace FactionCommand.Menu
         // v0.1.15 Match Economy, Planning Timer, Reinforcements & Victory HUD
         private TextMeshProUGUI _stageEconomyText;
         private GameObject _reinforcePanel;
+        private GameObject _scenarioPanel;      // sandbox / dev tools drawer (season, weather, disasters, artillery, fog, new seed)
+        private GameObject _unitActionRow;      // FIRE / COVER / PRONE / READY / NEXT — hidden while no unit is selected
+        private string _stageMatchupBase = "";  // "A vs B · N PTS" without the seed, so NEW SEED can refresh the banner
         private UnityEngine.UI.Button _btnReinforce;
         private GameObject _victoryOverlay;
         private TextMeshProUGUI _victoryTitleText;
@@ -185,6 +190,7 @@ namespace FactionCommand.Menu
             if (_hexWorld == null)
                 _hexWorld = new GameObject("InfiniteHexWorld").AddComponent<InfiniteHexWorld>();
             _hexWorld.OnHoveredTileChanged += UpdateHexInspector;
+            _hexWorld.OnCameraLayerChanged += UpdateLayerViewButtons;
             _hexWorld.OnUnitSelectionOrFeedbackChanged += UpdateUnitCommandCard;
 
             _audio = FindFirstObjectByType<MenuAudioSynth>();
@@ -281,6 +287,7 @@ namespace FactionCommand.Menu
             if (_hexWorld != null)
             {
                 _hexWorld.OnHoveredTileChanged -= UpdateHexInspector;
+                _hexWorld.OnCameraLayerChanged -= UpdateLayerViewButtons;
                 _hexWorld.OnUnitSelectionOrFeedbackChanged -= UpdateUnitCommandCard;
             }
         }
@@ -324,6 +331,7 @@ namespace FactionCommand.Menu
                     else if (kb.digit3Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Air);
                     else if (kb.digit4Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital);
                     else if (kb.digit5Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.ThirdPerson);
+                    else if (kb.f1Key.wasPressedThisFrame) ToggleScenarioDrawer();
                 }
             }
         }
@@ -1175,67 +1183,26 @@ namespace FactionCommand.Menu
                 le.preferredWidth = w;
             }
 
-            UnityEngine.UI.Button seasonBtn = MenuUiKit.CreateButton("SeasonBtn", botBar.transform, "SEASON", () =>
-            {
-                _hexWorld?.CycleSeason();
-                UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(seasonBtn, 86f);
-
-            UnityEngine.UI.Button disasterBtn = MenuUiKit.CreateButton("DisasterBtn", botBar.transform, "DISASTER!", () =>
-            {
-                _hexWorld?.TriggerNaturalDisaster();
-                UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(disasterBtn, 102f);
-
-            UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", botBar.transform, "ARTILLERY", () =>
-            {
-                _hexWorld?.CallArtilleryStrike();
-            }, primary: false, height: 46f, fontSize: 10.5f);
-            SizeBtn(artilleryBtn, 94f);
-
             _btnReinforce = MenuUiKit.CreateButton("ReinforceBtn", botBar.transform, "REINFORCE", () =>
             {
-                if (_reinforcePanel != null) _reinforcePanel.SetActive(!_reinforcePanel.activeSelf);
+                if (_reinforcePanel == null) return;
+                bool open = !_reinforcePanel.activeSelf;
+                _reinforcePanel.SetActive(open);
+                if (open && _scenarioPanel != null) _scenarioPanel.SetActive(false);
             }, primary: false, height: 46f, fontSize: 10.5f);
             SizeBtn(_btnReinforce, 98f);
 
-            _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
-            {
-                _hexWorld?.ToggleFogOfWar();
-                UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(_btnFogToggle, 88f);
-
-            _btnFogView = MenuUiKit.CreateButton("FogViewBtn", botBar.transform, "VIEW: UNIT", () =>
+            _btnFogView = MenuUiKit.CreateButton("FogViewBtn", botBar.transform, "FOG VIEW: UNIT", () =>
             {
                 _hexWorld?.ToggleFogViewMode();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
             SizeBtn(_btnFogView, 106f);
 
-            UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
-            {
-                _hexWorld?.CycleWeather();
-                UpdateWeatherAndFogHud();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(weatherBtn, 96f);
-
-            UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
-            {
-                SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
-                if (turns != null && turns.IsNetworked)
-                {
-                    _hexWorld.PostFeedback("NEW SEED is off in multiplayer: the host's seed is shared by everyone.");
-                    return;
-                }
-                _worldSeedText = HexMath.GenerateRandomSeedWord();
-                _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
-                BeginTurnLoop(networked: false);
-                UpdatePhaseDisplay();
-            }, primary: false, height: 46f, fontSize: 11f);
-            SizeBtn(rerollBtn, 98f);
+            // Sandbox / scenario tools live in their own drawer so the bar only holds real turn actions.
+            UnityEngine.UI.Button scenarioBtn = MenuUiKit.CreateButton("ScenarioBtn", botBar.transform, "SCENARIO [F1]", ToggleScenarioDrawer,
+                primary: false, height: 46f, fontSize: 11f);
+            SizeBtn(scenarioBtn, 120f);
 
             UnityEngine.UI.Button undoBtn = MenuUiKit.CreateButton("UndoOrderBtn", botBar.transform, "UNDO", () => _hexWorld?.Turns?.UndoLastOrder(),
                 primary: false, height: 46f, fontSize: 11f);
@@ -1251,6 +1218,70 @@ namespace FactionCommand.Menu
 
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 11f);
             SizeBtn(pauseBtn, 102f);
+
+            // Scenario drawer (right side, toggled by SCENARIO / F1): world-editing tools that aren't part of a normal turn.
+            UnityEngine.UI.Image scenCard = MenuUiKit.CreatePanel("ScenarioDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
+            scenCard.rectTransform.anchorMin = new Vector2(1f, 0.5f);
+            scenCard.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+            scenCard.rectTransform.pivot = new Vector2(1f, 0.5f);
+            scenCard.rectTransform.anchoredPosition = new Vector2(-18f, 40f);
+            scenCard.rectTransform.sizeDelta = new Vector2(286f, 340f);
+            UnityEngine.UI.VerticalLayoutGroup svlg = scenCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            svlg.padding = new RectOffset(14, 14, 12, 12);
+            svlg.spacing = 6f;
+            svlg.childControlWidth = true;
+            svlg.childControlHeight = true;
+            svlg.childForceExpandHeight = false;
+            TextMeshProUGUI sHdr = MenuUiKit.CreateText("ScenarioHdr", scenCard.transform, "SCENARIO TOOLS", 14f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            sHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 24f;
+
+            UnityEngine.UI.Button seasonBtn = MenuUiKit.CreateButton("SeasonBtn", scenCard.transform, "SEASON", () =>
+            {
+                _hexWorld?.CycleSeason();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            UnityEngine.UI.Button disasterBtn = MenuUiKit.CreateButton("DisasterBtn", scenCard.transform, "DISASTER!", () =>
+            {
+                _hexWorld?.TriggerNaturalDisaster();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", scenCard.transform, "ARTILLERY", () =>
+            {
+                _hexWorld?.CallArtilleryStrike();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", scenCard.transform, "FOG: ON", () =>
+            {
+                _hexWorld?.ToggleFogOfWar();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", scenCard.transform, "WEATHER", () =>
+            {
+                _hexWorld?.CycleWeather();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", scenCard.transform, "NEW SEED", () =>
+            {
+                SimultaneousTurnManager turns = _hexWorld != null ? _hexWorld.Turns : null;
+                if (turns != null && turns.IsNetworked)
+                {
+                    _hexWorld.PostFeedback("NEW SEED is off in multiplayer: the host's seed is shared by everyone.");
+                    return;
+                }
+                _worldSeedText = HexMath.GenerateRandomSeedWord();
+                _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
+                BeginTurnLoop(networked: false);
+                RefreshStageMatchupText();
+                UpdateLayerViewButtons(BattlefieldCameraLayer.Ground);
+                UpdatePhaseDisplay();
+            }, primary: false, height: 38f, fontSize: 12f);
+
+            _scenarioPanel = scenCard.gameObject;
+            _scenarioPanel.SetActive(false);
 
             // Right-side Reinforcements Deployment Drawer (spend RP earned from captured Factories / Silos / Power Plants / Citadels!)
             UnityEngine.UI.Image reinfCard = MenuUiKit.CreatePanel("ReinforcementsDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
@@ -1335,7 +1366,7 @@ namespace FactionCommand.Menu
             layerPanel.rectTransform.anchorMax = new Vector2(0f, 0.5f);
             layerPanel.rectTransform.pivot = new Vector2(0f, 0.5f);
             layerPanel.rectTransform.anchoredPosition = new Vector2(20f, 36f);
-            layerPanel.rectTransform.sizeDelta = new Vector2(246f, 344f);
+            layerPanel.rectTransform.sizeDelta = new Vector2(214f, 246f);
 
             UnityEngine.UI.VerticalLayoutGroup lVlg = layerPanel.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
             lVlg.padding = new RectOffset(12, 12, 10, 10);
@@ -1344,23 +1375,21 @@ namespace FactionCommand.Menu
             lVlg.childControlHeight = true;
             lVlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI lHdr = MenuUiKit.CreateText("LayerHdr", layerPanel.transform, "CAMERA VIEW  [1 - 5]", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
+            TextMeshProUGUI lHdr = MenuUiKit.CreateText("LayerHdr", layerPanel.transform, "CAMERA  (KEYS 1-5)", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
             lHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
 
-            _layerViewButtons[(int)BattlefieldCameraLayer.Orbital] = MenuUiKit.CreateButton("BtnLayerOrbital", layerPanel.transform, "[4] ORBITAL (28m)",
+            _layerViewButtons[(int)BattlefieldCameraLayer.Orbital] = MenuUiKit.CreateButton("BtnLayerOrbital", layerPanel.transform, "4  ORBIT",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital), primary: false, height: 36f, fontSize: 12f);
-            _layerViewButtons[(int)BattlefieldCameraLayer.Air] = MenuUiKit.CreateButton("BtnLayerAir", layerPanel.transform, "[3] AIR / CLOUDS (11m)",
+            _layerViewButtons[(int)BattlefieldCameraLayer.Air] = MenuUiKit.CreateButton("BtnLayerAir", layerPanel.transform, "3  AIR",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Air), primary: false, height: 36f, fontSize: 12f);
-            _layerViewButtons[(int)BattlefieldCameraLayer.Ground] = MenuUiKit.CreateButton("BtnLayerGround", layerPanel.transform, "[2] GROUND SURFACE",
+            _layerViewButtons[(int)BattlefieldCameraLayer.Ground] = MenuUiKit.CreateButton("BtnLayerGround", layerPanel.transform, "2  GROUND",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground), primary: false, height: 36f, fontSize: 12f);
-            _layerViewButtons[(int)BattlefieldCameraLayer.Underground] = MenuUiKit.CreateButton("BtnLayerUnderground", layerPanel.transform, "[1] UNDERGROUND X-RAY",
+            _layerViewButtons[(int)BattlefieldCameraLayer.Underground] = MenuUiKit.CreateButton("BtnLayerUnderground", layerPanel.transform, "1  UNDERGROUND",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground), primary: false, height: 36f, fontSize: 12f);
-            _layerViewButtons[(int)BattlefieldCameraLayer.ThirdPerson] = MenuUiKit.CreateButton("BtnLayerOts", layerPanel.transform, "[5] 3RD PERSON",
+            _layerViewButtons[(int)BattlefieldCameraLayer.ThirdPerson] = MenuUiKit.CreateButton("BtnLayerOts", layerPanel.transform, "5  3RD PERSON",
                 () => SwitchBattleCameraLayer(BattlefieldCameraLayer.ThirdPerson), primary: false, height: 38f, fontSize: 12f);
 
-            _layerTelemetryText = MenuUiKit.CreateText("LayerTelemetry", layerPanel.transform,
-                "SURFACE TERRAIN\nTrees, rocks, ramps & cover", 11f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
-            _layerTelemetryText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 56f;
+            // (The per-layer description paragraph was removed: the highlighted button already says which layer is active.)
 
             // Center Over-the-Shoulder Third-Person Crosshair Reticle + Grenade Toggle (active ONLY in [5] 3RD PERSON OTS!)
             RectTransform retRoot = MenuUiKit.CreateRect("OtsReticleRoot", root);
@@ -1429,7 +1458,7 @@ namespace FactionCommand.Menu
             hexCard.rectTransform.sizeDelta = new Vector2(510f, 154f);
 
             _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
-                "HOVER ANY HEX TILE\n1. Base Tile · 2. 3D Terrain · 3. Ground/Air/Space Units · 4. Overlay", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+                "Hover a hex to inspect it.", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
             MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 14f, 10f, 14f, 10f);
 
             // Bottom-right Selected Unit Action & Domain Command Card
@@ -1447,16 +1476,17 @@ namespace FactionCommand.Menu
             uVlg.childControlHeight = true;
             uVlg.childForceExpandHeight = false;
 
-            _unitTitleText = MenuUiKit.CreateText("UnitTitle", unitCard.transform, "SELECT A UNIT (CLICK OR TAB)", 16f, FactionCommandPalette.BrassBright, FontStyles.Bold);
+            _unitTitleText = MenuUiKit.CreateText("UnitTitle", unitCard.transform, "NO UNIT SELECTED", 16f, FactionCommandPalette.BrassBright, FontStyles.Bold);
             _unitTitleText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
 
-            _unitMetaText = MenuUiKit.CreateText("UnitMeta", unitCard.transform, "Domain: Ground / Air / Space · Footprint: 1-7 Hexes", 12f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            _unitMetaText = MenuUiKit.CreateText("UnitMeta", unitCard.transform, "Click a unit or press TAB to select one.", 12f, FactionCommandPalette.HaloIce, FontStyles.Bold);
             _unitMetaText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
 
-            _unitFeedbackText = MenuUiKit.CreateText("UnitFeedback", unitCard.transform, "Click any hex to move. Air overlaps Ground; Tanks block Infantry.", 12f, FactionCommandPalette.MutedAsh);
+            _unitFeedbackText = MenuUiKit.CreateText("UnitFeedback", unitCard.transform, "", 12f, FactionCommandPalette.MutedAsh);
             _unitFeedbackText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 32f;
 
             RectTransform actRow = CreateRow(unitCard.transform, 42f, 8f);
+            _unitActionRow = actRow.gameObject;
             _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () => _hexWorld?.ExecuteSelectedUnitAction("FIRE"), primary: true, height: 38f, fontSize: 13f);
             _btnUnitFire.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
@@ -1493,6 +1523,7 @@ namespace FactionCommand.Menu
 
             UnityEngine.UI.Button nextUnitBtn = MenuUiKit.CreateButton("BtnNextUnit", actRow, "NEXT", () => _hexWorld?.CycleSelectedPlayerUnit(), primary: false, height: 38f, fontSize: 12f);
             nextUnitBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 74f;
+            _unitActionRow.SetActive(false); // shown once a unit is selected
 
             return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
@@ -1572,13 +1603,8 @@ namespace FactionCommand.Menu
                 if (_layerViewButtons[i] == null) continue;
                 bool isActive = (i == (int)active);
                 Color bg = isActive ? FactionCommandPalette.BrassGold : FactionCommandPalette.UiCardFill;
-                UnityEngine.UI.Image img = _layerViewButtons[i].GetComponent<UnityEngine.UI.Image>();
-                if (img != null) img.color = bg;
-                var cb = _layerViewButtons[i].colors;
-                cb.normalColor = bg;
-                cb.selectedColor = bg;
-                cb.highlightedColor = isActive ? FactionCommandPalette.BrassBright : FactionCommandPalette.UiCardHover;
-                _layerViewButtons[i].colors = cb;
+                MenuUiKit.SetButtonColors(_layerViewButtons[i], bg,
+                    isActive ? FactionCommandPalette.BrassBright : FactionCommandPalette.UiCardHover);
                 TextMeshProUGUI txt = _layerViewButtons[i].GetComponentInChildren<TextMeshProUGUI>();
                 if (txt != null)
                     txt.color = isActive ? FactionCommandPalette.VoidInk : FactionCommandPalette.IvoryLight;
@@ -1674,9 +1700,11 @@ namespace FactionCommand.Menu
         {
             if (_unitFeedbackText != null) _unitFeedbackText.text = feedback ?? "";
             UpdateWeatherAndFogHud(); // the fog line follows the selected unit's own view
+            if (_unitActionRow != null && _unitActionRow.activeSelf != (unit != null)) _unitActionRow.SetActive(unit != null);
             if (unit == null)
             {
-                if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED (CLICK UNIT OR TAB)";
+                if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED";
+                if (_unitMetaText != null) _unitMetaText.text = "Click a unit or press TAB to select one.";
                 return;
             }
             string apTag = unit.CanActThisTurn ? $"AP: {unit.ActionsRemaining}/1" : "AP: 0/1 (ACTED)";
@@ -1784,11 +1812,17 @@ namespace FactionCommand.Menu
                 else kvp.Value.Hide(instant || kvp.Key != previous, outX);
             }
 
+            bool keepBattleAlive = _settingsOverBattle &&
+                (target == MenuScreen.Settings || (target == MenuScreen.TabletopStaging && previous == MenuScreen.Settings));
+
             if (_backdrop != null)
-                _backdrop.SetMenuCameraPreset(target);
-            if (_music != null)
+            {
+                if (!keepBattleAlive) _backdrop.SetMenuCameraPreset(target);
+                else _backdrop.InteractiveCamera = target == MenuScreen.TabletopStaging;
+            }
+            if (_music != null && !keepBattleAlive)
                 _music.OnScreenChanged(target);
-            if (_hexWorld != null && target != MenuScreen.TabletopStaging)
+            if (_hexWorld != null && target != MenuScreen.TabletopStaging && !keepBattleAlive)
                 _hexWorld.HideWorld();
             if (_hexWorld != null && target != MenuScreen.TabletopStaging && target != MenuScreen.Settings)
                 _hexWorld.Turns?.EndMatch();
@@ -1797,6 +1831,7 @@ namespace FactionCommand.Menu
         private void OpenSettings(MenuScreen returnTo)
         {
             _settingsReturnScreen = returnTo;
+            _settingsOverBattle = returnTo == MenuScreen.TabletopStaging;
             RefreshSettingsWidgets();
             ShowScreen(MenuScreen.Settings);
         }
@@ -1804,7 +1839,11 @@ namespace FactionCommand.Menu
         private void CloseSettings()
         {
             _audio?.PlayBack();
+            bool backToBattle = _settingsOverBattle;
             ShowScreen(_settingsReturnScreen);
+            _settingsOverBattle = false;
+            // Opened from the pause menu: land back on the pause menu, not mid-battle.
+            if (backToBattle) TogglePause(true);
         }
 
         private void EnterTabletopStaging(string title, string matchup, string seed, WorldBiomePreset preset)
@@ -1817,7 +1856,8 @@ namespace FactionCommand.Menu
             BeginTurnLoop(_pendingNetworkMatch);
             _pendingNetworkMatch = false;
             if (_stageTitleText != null) _stageTitleText.text = title;
-            if (_stageMatchupText != null) _stageMatchupText.text = $"{matchup}   ·   SEED: {_worldSeedText}";
+            _stageMatchupBase = matchup;
+            RefreshStageMatchupText();
             UpdateLayerViewButtons(BattlefieldCameraLayer.Ground);
             UpdatePhaseDisplay();
             ShowScreen(MenuScreen.TabletopStaging);
@@ -1925,7 +1965,8 @@ namespace FactionCommand.Menu
             if (_btnFogView != null)
             {
                 TextMeshProUGUI lbl = _btnFogView.GetComponentInChildren<TextMeshProUGUI>();
-                if (lbl != null) lbl.text = fogSys != null && fogSys.ViewMode == FogViewMode.Commander ? "VIEW: CMDR" : "VIEW: UNIT";
+                if (lbl != null) lbl.text = fogSys != null && fogSys.ViewMode == FogViewMode.Commander ? "FOG VIEW: CMDR" : "FOG VIEW: UNIT";
+                _btnFogView.interactable = fogOn; // nothing to switch between while fog is off
             }
             if (_stageWeatherText != null)
             {
@@ -1938,7 +1979,7 @@ namespace FactionCommand.Menu
                     ? $"  ·  ACTIVE DISASTERS: {dCountSys.ActiveDisasterCount} (1 TILE/TURN)"
                     : "";
                 string fogTag = fogSys != null ? fogSys.HudSummary() : $"FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
-                _stageWeatherText.text = $"{wSummary}{dTag}  ·  {fogTag}  [V] VIEW";
+                _stageWeatherText.text = $"{wSummary}{dTag}  ·  {fogTag}";
             }
             if (_stageDisasterPanel != null && _stageDisasterText != null)
             {
@@ -1992,6 +2033,19 @@ namespace FactionCommand.Menu
                     _victoryOverlay.SetActive(false);
                 }
             }
+        }
+
+        private void RefreshStageMatchupText()
+        {
+            if (_stageMatchupText != null) _stageMatchupText.text = $"{_stageMatchupBase}   ·   SEED: {_worldSeedText}";
+        }
+
+        private void ToggleScenarioDrawer()
+        {
+            if (_scenarioPanel == null) return;
+            bool open = !_scenarioPanel.activeSelf;
+            _scenarioPanel.SetActive(open);
+            if (open && _reinforcePanel != null) _reinforcePanel.SetActive(false);
         }
 
         private void TogglePause(bool pause)
