@@ -37,10 +37,10 @@ namespace FactionCommand.World
                 Vector2Int c = footprint[i];
                 HexTileData tile = HexMath.SampleTile(seed, preset, c.x, c.y);
 
-                // Ground units cannot enter water hexes (Air and Space fly freely over water & cliffs)
-                if (layer == UnitDomainLayer.Ground && tile.Biome == HexBiome.Water)
+                // Ground units cannot enter water, deep ravines, or sheer Lv 8+ mountain peaks (Air & Space fly freely!)
+                if (layer == UnitDomainLayer.Ground && tile.IsImpassableForGround)
                 {
-                    reason = $"BLOCKED: WATER HEX ({c.x},{c.y}) IS IMPASSABLE FOR GROUND UNITS";
+                    reason = $"BLOCKED: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation}) AT ({c.x},{c.y}) IS IMPASSABLE FOR GROUND";
                     return false;
                 }
 

@@ -62,6 +62,15 @@ namespace FactionCommand.Core
         public static readonly Color HexPineLight   = Hex("#5CA032");
         public static readonly Color HexTreeTrunk   = Hex("#4E3722");
         public static readonly Color HexForestBase  = Hex("#1E5D50");
+        public static readonly Color HexRavineFloor = Hex("#1A171C");
+        public static readonly Color HexRavineWall  = Hex("#2C2630");
+        public static readonly Color HexDuneGold    = Hex("#D8A85A");
+        public static readonly Color FogShroud      = Hex("#141D2B");
+        public static readonly Color FogExplored    = Hex("#243247");
+        public static readonly Color SmogCloud      = Hex("#565B60");
+        public static readonly Color WeatherRain    = Hex("#7FB6E6");
+        public static readonly Color WeatherSand    = Hex("#D9A862");
+        public static readonly Color WeatherSnow    = Hex("#E6F2FF");
 
         // Translucent Halo: Reach UI glass roles
         public static readonly Color ReachRailBg    = WithAlpha(VoidInk, 0.82f);

@@ -37,7 +37,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.4";
+            PlayerSettings.bundleVersion = "0.1.5";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;
@@ -58,6 +58,12 @@ namespace FactionCommand.EditorTools
 
             var hexGo = new GameObject("InfiniteHexWorld");
             hexGo.AddComponent<InfiniteHexWorld>();
+
+            var weatherGo = new GameObject("WeatherAndWindSystem");
+            weatherGo.AddComponent<WeatherAndWindSystem>();
+
+            var fogGo = new GameObject("HexFogOfWarSystem");
+            fogGo.AddComponent<HexFogOfWarSystem>();
 
             var menuGo = new GameObject("MainMenuController");
             menuGo.AddComponent<MainMenuController>();

@@ -130,6 +130,7 @@ namespace FactionCommand.Menu
         private TextMeshProUGUI _stageTitleText;
         private TextMeshProUGUI _stageMatchupText;
         private TextMeshProUGUI _stagePhaseText;
+        private TextMeshProUGUI _stageWeatherText;
         private TextMeshProUGUI _stageTurnText;
         private TextMeshProUGUI _hexInspectorText;
         private TextMeshProUGUI _unitTitleText;
@@ -139,6 +140,7 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _btnUnitCover;
         private UnityEngine.UI.Button _btnUnitProne;
         private UnityEngine.UI.Button _btnUnitStand;
+        private UnityEngine.UI.Button _btnFogToggle;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -986,49 +988,64 @@ namespace FactionCommand.Menu
             topBar.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             topBar.rectTransform.anchorMax = new Vector2(0.5f, 1f);
             topBar.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topBar.rectTransform.anchoredPosition = new Vector2(0f, -18f);
-            topBar.rectTransform.sizeDelta = new Vector2(1180f, 88f);
+            topBar.rectTransform.anchoredPosition = new Vector2(0f, -14f);
+            topBar.rectTransform.sizeDelta = new Vector2(1240f, 108f);
 
             UnityEngine.UI.VerticalLayoutGroup tVlg = topBar.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            tVlg.padding = new RectOffset(22, 22, 10, 10);
-            tVlg.spacing = 4f;
+            tVlg.padding = new RectOffset(22, 22, 8, 8);
+            tVlg.spacing = 3f;
             tVlg.childControlWidth = true;
             tVlg.childControlHeight = true;
 
-            _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 20f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
-            _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 14f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
-            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 16f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageTitleText = MenuUiKit.CreateText("StageTitle", topBar.transform, "SKIRMISH", 19f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageMatchupText = MenuUiKit.CreateText("StageMatchup", topBar.transform, "", 13f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
+            _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 15f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 12f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
 
             UnityEngine.UI.Image botBar = MenuUiKit.CreatePanel("BottomBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             botBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
             botBar.rectTransform.pivot = new Vector2(0.5f, 0f);
-            botBar.rectTransform.anchoredPosition = new Vector2(0f, 18f);
-            botBar.rectTransform.sizeDelta = new Vector2(1260f, 66f);
+            botBar.rectTransform.anchoredPosition = new Vector2(0f, 16f);
+            botBar.rectTransform.sizeDelta = new Vector2(1460f, 66f);
 
             UnityEngine.UI.HorizontalLayoutGroup bHlg = botBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-            bHlg.padding = new RectOffset(18, 18, 8, 8);
-            bHlg.spacing = 12f;
+            bHlg.padding = new RectOffset(16, 16, 8, 8);
+            bHlg.spacing = 10f;
             bHlg.childControlWidth = true;
             bHlg.childControlHeight = true;
             bHlg.childForceExpandWidth = false;
 
-            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · WASD (+SHIFT) INFINITE PAN · RMB ORBIT · SCROLL ZOOM", 13f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · WASD (+SHIFT) INFINITE PAN · RMB ORBIT · SCROLL ZOOM", 12f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             _stageTurnText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
+            {
+                _hexWorld?.ToggleFogOfWar();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 48f, fontSize: 13f);
+            _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+
+            UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
+            {
+                _hexWorld?.CycleWeather();
+                UpdateWeatherAndFogHud();
+            }, primary: false, height: 48f, fontSize: 13f);
+            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
 
             UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
             {
                 _worldSeedText = HexMath.GenerateRandomSeedWord();
                 _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
                 UpdatePhaseDisplay();
-            }, primary: false, height: 48f, fontSize: 15f);
-            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
+            }, primary: false, height: 48f, fontSize: 14f);
+            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 128f;
 
-            UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 48f, fontSize: 16f);
-            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 180f;
+            UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 48f, fontSize: 15f);
+            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 165f;
 
-            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 15f);
-            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 145f;
+            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 14f);
+            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 132f;
 
             // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
@@ -1095,10 +1112,25 @@ namespace FactionCommand.Menu
         private void UpdateHexInspector(HexTileData tile)
         {
             if (_hexInspectorText == null) return;
-            string unitsLine = _hexWorld != null ? _hexWorld.Occupancy.DescribeHexOccupants(tile.Q, tile.R) : "NONE";
+            HexVisibilityState vis = HexFogOfWarSystem.Instance != null
+                ? HexFogOfWarSystem.Instance.GetVisibility(tile.Q, tile.R)
+                : HexVisibilityState.Visible;
+
+            if (vis == HexVisibilityState.Unexplored)
+            {
+                _hexInspectorText.text =
+                    $"HEX ({tile.Q}, {tile.R})  ·  [UNEXPLORED SHROUD]\n" +
+                    $"FOG OF WAR ACTIVE — Advance Infantry, Air, or Space units to scout this sector.";
+                return;
+            }
+
+            string visTag = vis == HexVisibilityState.Visible ? "VISIBLE" : "EXPLORED MEMORY";
+            string unitsLine = (vis == HexVisibilityState.Visible && _hexWorld != null)
+                ? _hexWorld.Occupancy.DescribeHexOccupants(tile.Q, tile.R)
+                : "NO LIVE RECON (LAST KNOWN TERRAIN)";
             string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : "OPEN TACTICAL SLOT";
             _hexInspectorText.text =
-                $"HEX ({tile.Q}, {tile.R})  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
+                $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. OVERLAY: {overlayLine}";
@@ -1235,6 +1267,7 @@ namespace FactionCommand.Menu
             {
                 _battleTurn++;
                 _commandPoints++;
+                _hexWorld?.AdvanceBattleTurn(_battleTurn);
             }
             _currentPhase = (TurnPhase)next;
             UpdatePhaseDisplay();
@@ -1252,7 +1285,26 @@ namespace FactionCommand.Menu
             }
             if (_stagePhaseText != null) _stagePhaseText.text = sb.ToString();
             int chunks = _hexWorld != null ? _hexWorld.LoadedChunkCount : 0;
-            if (_stageTurnText != null) _stageTurnText.text = $"ROUND {_battleTurn} · CP: {_commandPoints} · SEED: {_worldSeedText} · CHUNKS: {chunks} · WASD (+SHIFT) INFINITE PAN";
+            if (_stageTurnText != null) _stageTurnText.text = $"ROUND {_battleTurn} · CP: {_commandPoints} · SEED: {_worldSeedText} · CHUNKS: {chunks} · WASD PAN";
+            UpdateWeatherAndFogHud();
+        }
+
+        private void UpdateWeatherAndFogHud()
+        {
+            bool fogOn = _hexWorld == null || _hexWorld.IsFogEnabled;
+            if (_btnFogToggle != null)
+            {
+                TextMeshProUGUI lbl = _btnFogToggle.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null) lbl.text = fogOn ? "FOG: ON" : "FOG: OFF";
+            }
+            if (_stageWeatherText != null)
+            {
+                WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
+                string wSummary = wSys != null
+                    ? wSys.HudSummary()
+                    : "WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)";
+                _stageWeatherText.text = $"{wSummary}  ·  FOG OF WAR: {(fogOn ? "ACTIVE" : "OFF")}";
+            }
         }
 
         private void TogglePause(bool pause)

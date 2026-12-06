@@ -112,6 +112,15 @@ namespace FactionCommand.Units
             if (_selectionRing != null) _selectionRing.gameObject.SetActive(selected);
         }
 
+        public void SetFogVisibility(bool visible)
+        {
+            if (_visualRoot != null) _visualRoot.gameObject.SetActive(visible);
+            if (_groundProjector != null) _groundProjector.gameObject.SetActive(visible);
+            if (_selectionRing != null && !visible) _selectionRing.gameObject.SetActive(false);
+            BoxCollider col = GetComponent<BoxCollider>();
+            if (col != null) col.enabled = visible;
+        }
+
         public void SnapToHex(Vector2Int hex, long seed, WorldBiomePreset preset)
         {
             AnchorHex = hex;

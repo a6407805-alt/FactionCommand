@@ -50,10 +50,17 @@ namespace FactionCommand.Menu
             if (_tableRoot != null) _tableRoot.gameObject.SetActive(!inBattle);
             if (_orbitalRoot != null) _orbitalRoot.gameObject.SetActive(!inBattle);
 
-            if (_cam != null)
-                _cam.backgroundColor = inBattle ? FactionCommandPalette.AmbientSky : FactionCommandPalette.CosmicAbyss;
-            RenderSettings.fogColor = inBattle ? FactionCommandPalette.AmbientEquator : FactionCommandPalette.FogTint;
-            RenderSettings.fogDensity = inBattle ? 0.0085f : 0.0045f;
+            if (inBattle && WeatherAndWindSystem.Instance != null && WeatherAndWindSystem.Instance.IsActive)
+            {
+                WeatherAndWindSystem.Instance.ReapplyVisuals();
+            }
+            else
+            {
+                if (_cam != null)
+                    _cam.backgroundColor = inBattle ? FactionCommandPalette.AmbientSky : FactionCommandPalette.CosmicAbyss;
+                RenderSettings.fogColor = inBattle ? FactionCommandPalette.AmbientEquator : FactionCommandPalette.FogTint;
+                RenderSettings.fogDensity = inBattle ? 0.0085f : 0.0045f;
+            }
             if (_keyLight != null)
             {
                 _keyLight.intensity = inBattle ? 1.55f : 1.25f;
@@ -189,8 +196,9 @@ namespace FactionCommand.Menu
                     _distance = Mathf.Clamp(_distance - scroll * 0.014f * sens, 9f, 52f);
             }
 
-            // Infinite world: never clamp X/Z — notify InfiniteHexWorld to stream chunks continuously!
+            // Infinite world: never clamp X/Z — notify InfiniteHexWorld & WeatherAndWindSystem continuously!
             InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
+            WeatherAndWindSystem.Instance?.SetFocus(_focus);
         }
 
         private void BuildScene()

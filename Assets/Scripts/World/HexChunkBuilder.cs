@@ -23,9 +23,12 @@ namespace FactionCommand.World
         public const int MatTreeTrunk  = 8;
         public const int MatPineDark   = 9;
         public const int MatPineLight  = 10;
-        public const int MatForestBase = 11;
-        public const int MatObjective  = 12;
-        public const int SubmeshCount  = 13;
+        public const int MatForestBase  = 11;
+        public const int MatObjective   = 12;
+        public const int MatRavineFloor = 13;
+        public const int MatRavineWall  = 14;
+        public const int MatDuneTop     = 15;
+        public const int SubmeshCount   = 16;
 
         private sealed class CachedMeshData
         {
@@ -136,7 +139,7 @@ namespace FactionCommand.World
             return data;
         }
 
-        public static Mesh BuildChunkMesh(long seed, WorldBiomePreset preset, int chunkQ, int chunkR)
+        public static Mesh BuildChunkMesh(long seed, WorldBiomePreset preset, int chunkQ, int chunkR, List<Vector3> outBuildingSmogPoints = null)
         {
             EnsureBlenderMeshesLoaded();
 
@@ -164,11 +167,13 @@ namespace FactionCommand.World
                     CachedMeshData tileMesh;
                     switch (tile.Biome)
                     {
-                        case HexBiome.Water:    topMat = MatWater;    wallMat = MatWater;     tileMesh = _tileWater; break;
-                        case HexBiome.Sand:     topMat = MatSandTop;  wallMat = MatSandWall;  tileMesh = _tileSand;  break;
-                        case HexBiome.Highland: topMat = MatRockTop;  wallMat = MatRockWall;  tileMesh = _tileRock;  break;
-                        case HexBiome.SnowPeak: topMat = MatSnowTop;  wallMat = MatRockWall;  tileMesh = _tileSnow;  break;
-                        default:                topMat = MatGrassTop; wallMat = MatEarthWall; tileMesh = _tileGrass; break;
+                        case HexBiome.Water:    topMat = MatWater;       wallMat = MatWater;      tileMesh = _tileWater; break;
+                        case HexBiome.Ravine:   topMat = MatRavineFloor; wallMat = MatRavineWall; tileMesh = _tileRock;  break;
+                        case HexBiome.SandDune: topMat = MatDuneTop;     wallMat = MatSandWall;   tileMesh = _tileSand;  break;
+                        case HexBiome.Sand:     topMat = MatSandTop;     wallMat = MatSandWall;   tileMesh = _tileSand;  break;
+                        case HexBiome.Highland: topMat = MatRockTop;     wallMat = MatRockWall;   tileMesh = _tileRock;  break;
+                        case HexBiome.SnowPeak: topMat = MatSnowTop;     wallMat = MatRockWall;   tileMesh = _tileSnow;  break;
+                        default:                topMat = MatGrassTop;    wallMat = MatEarthWall;  tileMesh = _tileGrass; break;
                     }
 
                     if (tileMesh != null)
@@ -178,23 +183,23 @@ namespace FactionCommand.World
                             : new[] { topMat, wallMat };
                         AppendMesh(verts, norms, uvs, tris, tileMesh, new Vector3(center.x, topY, center.z), hexRot, tileSlotMap);
 
-                        // Stacked stepped cliff skirt below elevated hexes so tall hills have zero gaps
-                        if (tile.Elevation >= 2)
+                        // Deep cliff skirt down to -1.85 so towering Lv 10 mountains next to Lv -3 ravines never show gaps!
+                        if (tile.Biome != HexBiome.Water)
                         {
-                            float skirtTop = topY - 0.50f;
-                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -0.35f, HexMath.HexRadius * 0.968f);
+                            float skirtTop = topY - 0.48f;
+                            if (skirtTop > -1.85f)
+                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -1.85f, HexMath.HexRadius * 0.968f);
                         }
                     }
                     else
                     {
-                        // Procedural fallback
                         float outerR = HexMath.HexRadius * 0.965f;
                         float innerR = HexMath.HexRadius * 0.865f;
                         float bevelY = tile.Biome == HexBiome.Water ? topY - 0.03f : topY - 0.075f;
                         AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
                         AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
                         if (tile.Biome != HexBiome.Water)
-                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -0.35f, outerR);
+                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -1.85f, outerR);
                     }
 
                     // Blender-sculpted miniature forest cluster / boulder / objective ring
@@ -221,6 +226,7 @@ namespace FactionCommand.World
                         {
                             AddFallbackBunker(verts, norms, uvs, tris[MatRockTop], center, topY);
                         }
+                        outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.62f, center.z));
                     }
                     else if (tile.HasBoulder)
                     {

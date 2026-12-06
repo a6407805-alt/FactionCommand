@@ -44,6 +44,9 @@ namespace FactionCommand.World
         private Transform _unitsRoot;
         private Transform _hoverRing;
         private Material[] _chunkMaterials;
+        private WeatherAndWindSystem _weather;
+        private HexFogOfWarSystem _fog;
+        private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
         private readonly HashSet<Vector2Int> _queuedSet = new HashSet<Vector2Int>();
@@ -83,8 +86,17 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatTreeTrunk]  = FactionCommandPalette.CreateUrpLitTextured("HexTreeTrunk",  FactionCommandPalette.HexTreeTrunk,  "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.02f, 0.12f, 0.90f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatPineDark]   = FactionCommandPalette.CreateUrpLitTextured("HexPineDark",   FactionCommandPalette.HexPineLight,  "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.16f, 1.35f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLitTextured("HexPineLight",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.20f, 1.35f, 1.6f);
-            _chunkMaterials[HexChunkBuilder.MatForestBase] = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.18f, 0.38f);
-            _chunkMaterials[HexChunkBuilder.MatObjective]  = FactionCommandPalette.CreateUrpLit("HexObjective",  FactionCommandPalette.TacticalTeal,  0.10f, 0.50f, FactionCommandPalette.TacticalTeal * 1.9f);
+            _chunkMaterials[HexChunkBuilder.MatForestBase]  = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.18f, 0.38f);
+            _chunkMaterials[HexChunkBuilder.MatObjective]   = FactionCommandPalette.CreateUrpLit("HexObjective",  FactionCommandPalette.TacticalTeal,  0.10f, 0.50f, FactionCommandPalette.TacticalTeal * 1.9f);
+            _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.12f, 0.18f, 1.45f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.10f, 0.22f, 1.35f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatDuneTop]     = FactionCommandPalette.CreateUrpLitTextured("HexDuneTop",     FactionCommandPalette.HexDuneGold,    "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.03f, 0.24f, 1.25f, 1.3f);
+
+            _weather = FindFirstObjectByType<WeatherAndWindSystem>();
+            if (_weather == null) _weather = new GameObject("WeatherAndWindSystem").AddComponent<WeatherAndWindSystem>();
+
+            _fog = FindFirstObjectByType<HexFogOfWarSystem>();
+            if (_fog == null) _fog = new GameObject("HexFogOfWarSystem").AddComponent<HexFogOfWarSystem>();
 
             BuildHoverCursor();
         }
@@ -105,8 +117,12 @@ namespace FactionCommand.World
             _unitsRoot.gameObject.SetActive(true);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(true);
 
+            _weather?.InitializeForWorld(ActiveSeed, ActivePreset);
+            _fog?.ResetForNewWorld();
+
             UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 1);
             SpawnCombinedArmsShowcase();
+            RefreshFogOfWar();
         }
 
         public void HideWorld()
@@ -115,9 +131,49 @@ namespace FactionCommand.World
             if (_chunksRoot != null) _chunksRoot.gameObject.SetActive(false);
             if (_unitsRoot != null) _unitsRoot.gameObject.SetActive(false);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
+            _weather?.Deactivate();
+            _fog?.HideFog();
         }
 
-        public void SetStreamingFocus(Vector3 worldFocus) => _streamFocus = worldFocus;
+        public void SetStreamingFocus(Vector3 worldFocus)
+        {
+            _streamFocus = worldFocus;
+            _weather?.SetFocus(worldFocus);
+        }
+
+        public bool IsFogEnabled => _fog == null || _fog.FogEnabled;
+        public WeatherAndWindSystem Weather => _weather;
+        public HexFogOfWarSystem Fog => _fog;
+
+        public void ToggleFogOfWar()
+        {
+            if (_fog == null) return;
+            _fog.SetFogEnabled(!_fog.FogEnabled, Units, _chunks.Keys, ActiveSeed, ActivePreset);
+            NotifyFeedback(_fog.FogEnabled ? "FOG OF WAR ENABLED — Unscouted terrain & hostiles shrouded." : "FOG OF WAR DISABLED — Full battlefield intelligence visible.");
+            if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
+        }
+
+        public void CycleWeather()
+        {
+            if (_weather == null) return;
+            _weather.CycleWeatherManual();
+            RefreshFogOfWar();
+            NotifyFeedback($"WEATHER SHIFTED: {_weather.HudSummary()}");
+        }
+
+        public void AdvanceBattleTurn(int battleRound)
+        {
+            if (_weather == null) return;
+            _weather.AdvanceTurnWindAndWeather(battleRound);
+            RefreshFogOfWar();
+            NotifyFeedback($"ROUND {battleRound} — WIND SHIFTED TO {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}° ({_weather.CurrentWeather.ToString().ToUpperInvariant()})");
+        }
+
+        public void RefreshFogOfWar()
+        {
+            _fogDirty = false;
+            _fog?.RefreshFog(Units, _chunks.Keys, ActiveSeed, ActivePreset);
+        }
 
         private void Update()
         {
@@ -134,6 +190,9 @@ namespace FactionCommand.World
                 CreateChunkObject(cc);
                 built++;
             }
+
+            if (built > 0 || _fogDirty)
+                RefreshFogOfWar();
 
             UpdateHexHover();
             HandleMouseAndTabSelection();
@@ -184,6 +243,7 @@ namespace FactionCommand.World
                 {
                     Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
                     SelectedUnit.MoveToHex(dest, ActiveSeed, ActivePreset);
+                    RefreshFogOfWar();
                     NotifyFeedback($"{SelectedUnit.DisplayName} MOVING TO HEX ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
                     OnHoveredTileChanged?.Invoke(HoveredTile);
                 }
@@ -347,6 +407,14 @@ namespace FactionCommand.World
                 canTakeCover = false, canGoProne = false, canFireWeapon = true
             }, 1, new Vector2Int(3, -1), 3);
 
+            // Hidden flanker concealed in the Fog of War until friendly units scout forward!
+            SpawnUnit(new UnitProfile
+            {
+                id = "obsidian-flanker", name = "Obsidian Recon Pack", unitClass = UnitClass.Infantry,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = true, canGoProne = true, canFireWeapon = true
+            }, 1, new Vector2Int(6, 1), 3);
+
             // Start Infantry crouched in cover behind the ruined bunker so the 4-slot tile shines immediately!
             if (inf != null)
             {
@@ -396,6 +464,8 @@ namespace FactionCommand.World
                     Destroy(go);
                 }
                 _chunks.Remove(k);
+                _weather?.UnregisterChunkSmog(k);
+                _fogDirty = true;
             }
 
             for (int ring = 0; ring <= StreamRadiusChunks; ring++)
@@ -420,12 +490,15 @@ namespace FactionCommand.World
             var go = new GameObject($"HexChunk_{cc.x}_{cc.y}");
             go.transform.SetParent(_chunksRoot, false);
 
-            Mesh mesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y);
+            var smogPoints = new List<Vector3>();
+            Mesh mesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterials = _chunkMaterials;
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
 
             _chunks[cc] = go;
+            _weather?.RegisterChunkSmog(cc, smogPoints);
+            _fogDirty = true;
         }
 
         private void ClearChunks()
@@ -434,6 +507,7 @@ namespace FactionCommand.World
             _queuedSet.Clear();
             foreach (KeyValuePair<Vector2Int, GameObject> kvp in _chunks)
             {
+                _weather?.UnregisterChunkSmog(kvp.Key);
                 if (kvp.Value == null) continue;
                 MeshFilter mf = kvp.Value.GetComponent<MeshFilter>();
                 if (mf != null && mf.sharedMesh != null) Destroy(mf.sharedMesh);
