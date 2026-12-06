@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using FactionCommand.Menu;
 using FactionCommand.Networking;
+using FactionCommand.World;
 
 namespace FactionCommand.EditorTools
 {
@@ -36,7 +37,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.1";
+            PlayerSettings.bundleVersion = "0.1.2";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;
@@ -54,6 +55,9 @@ namespace FactionCommand.EditorTools
 
             var netGo = new GameObject("VpnNetworkSession");
             netGo.AddComponent<VpnNetworkSession>();
+
+            var hexGo = new GameObject("InfiniteHexWorld");
+            hexGo.AddComponent<InfiniteHexWorld>();
 
             var menuGo = new GameObject("MainMenuController");
             menuGo.AddComponent<MainMenuController>();

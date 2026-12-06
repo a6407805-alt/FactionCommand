@@ -10,6 +10,7 @@ using UnityEngine.UI;
 using FactionCommand.Core;
 using FactionCommand.Factions;
 using FactionCommand.Networking;
+using FactionCommand.World;
 
 namespace FactionCommand.Menu
 {
@@ -37,6 +38,7 @@ namespace FactionCommand.Menu
 
         private WarTableBackdrop _backdrop;
         private VpnNetworkSession _vpn;
+        private InfiniteHexWorld _hexWorld;
         private MenuAudioSynth _audio;
         private MenuMusicPlayer _music;
         private UnityEngine.Canvas _canvas;
@@ -65,7 +67,6 @@ namespace FactionCommand.Menu
         };
 
         private static readonly string[] Difficulties = { "RECRUIT", "VETERAN", "COMMANDER", "BRUTAL" };
-        private static readonly string[] BattleMaps = { "Shattered Bastion", "Foundry Crossing", "Obsidian Quarry", "Relay Outpost" };
         private static readonly int[] PointLimits = { 500, 1000, 1500, 2000 };
         private static readonly string[] RulesModes = { "5-PHASE TABLETOP STANDARD", "STREAMLINED TACTICAL" };
 
@@ -78,8 +79,11 @@ namespace FactionCommand.Menu
         private int _skirmishPlayerFactionIndex;
         private int _skirmishAiFactionIndex = 1;
         private int _skirmishPointsIndex = 1;
-        private int _skirmishMapIndex;
+        private int _skirmishPresetIndex;
         private int _skirmishRulesIndex;
+        private string _worldSeedText = "REACH-2552";
+        private TMP_InputField _skirmishSeedField;
+        private TMP_InputField _mpSeedField;
         private TextMeshProUGUI _skirmishPreviewText;
 
         // Multiplayer UI refs
@@ -101,6 +105,7 @@ namespace FactionCommand.Menu
         private TextMeshProUGUI _reachTipTitle;
         private TextMeshProUGUI _reachTipBody;
         private bool _screenshotPending;
+        private bool _screenshotWorldMode;
         private string _screenshotPath;
         private float _screenshotTimer;
         // Factions browser ref
@@ -125,6 +130,7 @@ namespace FactionCommand.Menu
         private TextMeshProUGUI _stageMatchupText;
         private TextMeshProUGUI _stagePhaseText;
         private TextMeshProUGUI _stageTurnText;
+        private TextMeshProUGUI _hexInspectorText;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -139,6 +145,11 @@ namespace FactionCommand.Menu
             _vpn = FindFirstObjectByType<VpnNetworkSession>();
             if (_vpn == null)
                 _vpn = new GameObject("VpnNetworkSession").AddComponent<VpnNetworkSession>();
+
+            _hexWorld = FindFirstObjectByType<InfiniteHexWorld>();
+            if (_hexWorld == null)
+                _hexWorld = new GameObject("InfiniteHexWorld").AddComponent<InfiniteHexWorld>();
+            _hexWorld.OnHoveredTileChanged += UpdateHexInspector;
 
             _audio = FindFirstObjectByType<MenuAudioSynth>();
             if (_audio == null)
@@ -161,8 +172,18 @@ namespace FactionCommand.Menu
                 if (string.Equals(args[i], "--screenshot", StringComparison.OrdinalIgnoreCase))
                 {
                     _screenshotPending = true;
+                    _screenshotWorldMode = false;
                     _screenshotPath = args[i + 1];
                     _screenshotTimer = 1.6f;
+                    break;
+                }
+                if (string.Equals(args[i], "--screenshot-world", StringComparison.OrdinalIgnoreCase))
+                {
+                    _screenshotPending = true;
+                    _screenshotWorldMode = true;
+                    _screenshotPath = args[i + 1];
+                    _screenshotTimer = 1.8f;
+                    EnterTabletopStaging("SKIRMISH — INFINITE HEX FRONTIER", "VANGUARD COALITION  vs  OBSIDIAN DIRECTORATE  ·  1000 PTS", "REACH-2552", WorldBiomePreset.Balanced);
                     break;
                 }
             }
@@ -175,6 +196,8 @@ namespace FactionCommand.Menu
                 _vpn.OnLobbyUpdated -= RefreshMultiplayerUi;
                 _vpn.OnMatchLaunched -= HandleMultiplayerMatchLaunched;
             }
+            if (_hexWorld != null)
+                _hexWorld.OnHoveredTileChanged -= UpdateHexInspector;
         }
 
         private void Update()
@@ -425,7 +448,8 @@ namespace FactionCommand.Menu
             {
                 MissionInfo m = CampaignMissions[_campaignMissionIndex];
                 EnterTabletopStaging($"CAMPAIGN {m.Code} — {m.Title}",
-                    $"{GetFactionName(_campaignFactionIndex)}  vs  AI ({Difficulties[_campaignDiffIndex]})  ·  {m.Points} PTS");
+                    $"{GetFactionName(_campaignFactionIndex)}  vs  AI ({Difficulties[_campaignDiffIndex]})  ·  {m.Points} PTS",
+                    $"CAMPAIGN-{m.Code}", (WorldBiomePreset)(_campaignMissionIndex % HexMath.PresetNames.Length));
             }, () => ShowScreen(MenuScreen.Main));
 
             RefreshCampaignPreview();
@@ -452,11 +476,11 @@ namespace FactionCommand.Menu
             }
         }
 
-        // ==================================================================== SKIRMISH (FACTION SELECT + BATTLE SETUP)
+        // ==================================================================== SKIRMISH (FACTION SELECT + INFINITE SEED)
         private MenuUiKit.MenuPageAnimator BuildSkirmishScreen(Transform parent)
         {
-            RectTransform card = CreateSubMenuCard("SkirmishScreen", parent, "SKIRMISH BATTLE",
-                "Pit any core or imported custom faction against AI on a configurable 5-phase tabletop battlefield.", 980f, 780f);
+            RectTransform card = CreateSubMenuCard("SkirmishScreen", parent, "SKIRMISH — INFINITE HEX WORLD",
+                "Enter any Minecraft-style seed to generate an infinite Heroscape-style 3D hex battlefield.", 1000f, 840f);
 
             MenuUiKit.CreateSettingCycler(card, "YOUR FACTION",
                 () => GetFactionName(_skirmishPlayerFactionIndex),
@@ -478,24 +502,42 @@ namespace FactionCommand.Menu
                 () => PointLimits[_skirmishPointsIndex] + " PTS",
                 d => _skirmishPointsIndex = Wrap(_skirmishPointsIndex + d, PointLimits.Length));
 
-            MenuUiKit.CreateSettingCycler(card, "BATTLEFIELD TABLE",
-                () => BattleMaps[_skirmishMapIndex].ToUpperInvariant(),
-                d => _skirmishMapIndex = Wrap(_skirmishMapIndex + d, BattleMaps.Length));
+            MenuUiKit.CreateSettingCycler(card, "WORLD BIOME PRESET",
+                () => HexMath.PresetNames[_skirmishPresetIndex],
+                d => _skirmishPresetIndex = Wrap(_skirmishPresetIndex + d, HexMath.PresetNames.Length));
+
+            // Minecraft-style World Seed row with Randomize button
+            RectTransform seedRow = CreateRow(card, 46f, 10f);
+            _skirmishSeedField = MenuUiKit.CreateInputField(seedRow, "WORLD SEED (INFINITE MAP)", _worldSeedText, "Type any word or number...", val =>
+            {
+                _worldSeedText = string.IsNullOrWhiteSpace(val) ? HexMath.GenerateRandomSeedWord() : val.Trim();
+            });
+            _skirmishSeedField.transform.parent.gameObject.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            UnityEngine.UI.Button randBtn = MenuUiKit.CreateButton("RandomSeedBtn", seedRow, "RANDOM SEED", () =>
+            {
+                _worldSeedText = HexMath.GenerateRandomSeedWord();
+                if (_skirmishSeedField != null) _skirmishSeedField.text = _worldSeedText;
+            }, primary: false, height: 44f, fontSize: 14f);
+            randBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 175f;
 
             MenuUiKit.CreateSettingCycler(card, "TURN RULESET",
                 () => RulesModes[_skirmishRulesIndex],
                 d => _skirmishRulesIndex = Wrap(_skirmishRulesIndex + d, RulesModes.Length));
 
             UnityEngine.UI.Image previewBox = MenuUiKit.CreatePanel("SkirmishFactionPreview", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.74f), FactionCommandPalette.UiBorderTeal, 1f);
-            previewBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 160f;
+            previewBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 148f;
             _skirmishPreviewText = MenuUiKit.CreateText("SkirmishPreviewText", previewBox.transform, "", 15f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
             MenuUiKit.StretchFill(_skirmishPreviewText.rectTransform, 18f, 14f, 18f, 14f);
 
             RectTransform row = CreateRow(card, 54f, 12f);
-            UnityEngine.UI.Button go = MenuUiKit.CreateButton("StartSkirmishBtn", row, "START SKIRMISH", () =>
+            UnityEngine.UI.Button go = MenuUiKit.CreateButton("StartSkirmishBtn", row, "DEPLOY TO INFINITE MAP", () =>
             {
-                EnterTabletopStaging($"SKIRMISH — {BattleMaps[_skirmishMapIndex].ToUpperInvariant()}",
-                    $"{GetFactionName(_skirmishPlayerFactionIndex)}  vs  {GetFactionName(_skirmishAiFactionIndex)}  ·  {PointLimits[_skirmishPointsIndex]} PTS");
+                string seed = (_skirmishSeedField != null && !string.IsNullOrWhiteSpace(_skirmishSeedField.text)) ? _skirmishSeedField.text.Trim() : _worldSeedText;
+                _worldSeedText = seed;
+                EnterTabletopStaging($"SKIRMISH — {HexMath.PresetNames[_skirmishPresetIndex]}",
+                    $"{GetFactionName(_skirmishPlayerFactionIndex)}  vs  {GetFactionName(_skirmishAiFactionIndex)}  ·  {PointLimits[_skirmishPointsIndex]} PTS",
+                    seed, (WorldBiomePreset)_skirmishPresetIndex);
             }, primary: true, height: 50f, fontSize: 18f);
             go.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
@@ -529,7 +571,7 @@ namespace FactionCommand.Menu
         private MenuUiKit.MenuPageAnimator BuildMultiplayerScreen(Transform parent)
         {
             RectTransform card = CreateSubMenuCard("MultiplayerScreen", parent, "MULTIPLAYER — HAMACHI / RADMIN VPN",
-                "Direct TCP/IP hosting with zero cloud servers. Connect over Radmin VPN (26.x.x.x), Hamachi (25.x.x.x), or LAN.", 1220f, 820f);
+                "Direct TCP/IP hosting with zero cloud servers. Connect over Radmin VPN (26.x.x.x), Hamachi (25.x.x.x), or LAN.", 1220f, 880f);
 
             UnityEngine.UI.Image vpnBox = MenuUiKit.CreatePanel("VpnBox", card, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.9f), FactionCommandPalette.UiBorderTeal, 1f);
             vpnBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 54f;
@@ -572,7 +614,7 @@ namespace FactionCommand.Menu
                     PushLocalMpUpdate();
                 });
 
-            RectTransform cols = CreateRow(card, 245f, 18f);
+            RectTransform cols = CreateRow(card, 298f, 18f);
 
             UnityEngine.UI.Image hostCol = MenuUiKit.CreatePanel("HostColumn", cols, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.72f), FactionCommandPalette.UiBorderBrass, 1f);
             hostCol.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
@@ -611,11 +653,19 @@ namespace FactionCommand.Menu
                     _vpn.MaxPlayers = _mpMaxPlayers;
                 });
 
+            _mpSeedField = MenuUiKit.CreateInputField(hostCol.transform, "WORLD SEED", _worldSeedText, "REACH-2552", val =>
+            {
+                _worldSeedText = string.IsNullOrWhiteSpace(val) ? HexMath.GenerateRandomSeedWord() : val.Trim();
+                _vpn.WorldSeed = _worldSeedText;
+            });
+
             MenuUiKit.CreateButton("BtnStartHost", hostCol.transform, "START HOSTING", () =>
             {
                 int port = ParsePort(_mpPortField.text);
                 _vpn.PointsLimit = PointLimits[_mpPointsIndex];
                 _vpn.MaxPlayers = _mpMaxPlayers;
+                _vpn.WorldSeed = (_mpSeedField != null && !string.IsNullOrWhiteSpace(_mpSeedField.text)) ? _mpSeedField.text.Trim() : _worldSeedText;
+                _vpn.BiomePreset = _skirmishPresetIndex;
                 FactionDefinition fac = GetFaction(_mpFactionIndex);
                 _vpn.StartHost(port, GameSettings.CommanderName, fac.id, fac.name);
             }, primary: true, height: 46f, fontSize: 16f);
@@ -748,7 +798,8 @@ namespace FactionCommand.Menu
             string summary = _vpn.Players.Count >= 2
                 ? $"{_vpn.Players[0].commanderName} ({_vpn.Players[0].factionName})  vs  {_vpn.Players[1].commanderName} ({_vpn.Players[1].factionName})"
                 : $"{GameSettings.CommanderName} ({GetFactionName(_mpFactionIndex)})  ·  VPN MATCH";
-            EnterTabletopStaging($"VPN MULTIPLAYER — {_vpn.MapName.ToUpperInvariant()}", $"{summary}  ·  {_vpn.PointsLimit} PTS");
+            EnterTabletopStaging($"VPN MULTIPLAYER — INFINITE HEX WORLD", $"{summary}  ·  {_vpn.PointsLimit} PTS",
+                _vpn.WorldSeed, (WorldBiomePreset)Mathf.Clamp(_vpn.BiomePreset, 0, HexMath.PresetNames.Length - 1));
         }
 
         // ==================================================================== CUSTOM FACTIONS BROWSER
@@ -941,25 +992,54 @@ namespace FactionCommand.Menu
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
             botBar.rectTransform.pivot = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchoredPosition = new Vector2(0f, 18f);
-            botBar.rectTransform.sizeDelta = new Vector2(960f, 66f);
+            botBar.rectTransform.sizeDelta = new Vector2(1260f, 66f);
 
             UnityEngine.UI.HorizontalLayoutGroup bHlg = botBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
             bHlg.padding = new RectOffset(18, 18, 8, 8);
-            bHlg.spacing = 14f;
+            bHlg.spacing = 12f;
             bHlg.childControlWidth = true;
             bHlg.childControlHeight = true;
             bHlg.childForceExpandWidth = false;
 
-            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "BATTLE ROUND 1  ·  CP: 1  ·  WASD PAN · RMB ORBIT · SCROLL ZOOM", 14f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · WASD (+SHIFT) INFINITE PAN · RMB ORBIT · SCROLL ZOOM", 13f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             _stageTurnText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
+            UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
+            {
+                _worldSeedText = HexMath.GenerateRandomSeedWord();
+                _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
+                UpdatePhaseDisplay();
+            }, primary: false, height: 48f, fontSize: 15f);
+            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 140f;
+
             UnityEngine.UI.Button nextPhase = MenuUiKit.CreateButton("NextPhaseBtn", botBar.transform, "NEXT PHASE  >", AdvanceTurnPhase, primary: true, height: 48f, fontSize: 16f);
-            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 190f;
+            nextPhase.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 180f;
 
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 15f);
-            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 150f;
+            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 145f;
+
+            // Bottom-left Live Hex Tile Inspector card
+            UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
+            hexCard.rectTransform.anchorMin = new Vector2(0f, 0f);
+            hexCard.rectTransform.anchorMax = new Vector2(0f, 0f);
+            hexCard.rectTransform.pivot = new Vector2(0f, 0f);
+            hexCard.rectTransform.anchoredPosition = new Vector2(20f, 96f);
+            hexCard.rectTransform.sizeDelta = new Vector2(360f, 102f);
+
+            _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
+                "HOVER ANY HEX TILE\nBiome · Elevation · Cover Bonus", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 14f, 10f, 14f, 10f);
 
             return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
+        }
+
+        private void UpdateHexInspector(HexTileData tile)
+        {
+            if (_hexInspectorText == null) return;
+            _hexInspectorText.text =
+                $"HEX ({tile.Q}, {tile.R})   ·   ELEVATION LV {tile.Elevation}\n" +
+                $"BIOME: {tile.Biome.ToString().ToUpperInvariant()}" + (tile.HasObjective ? "   [OBJECTIVE]" : "") + "\n" +
+                $"TACTICAL: {tile.CoverLabel}";
         }
 
         private GameObject BuildPauseOverlay(Transform parent)
@@ -1025,6 +1105,8 @@ namespace FactionCommand.Menu
                 _backdrop.SetMenuCameraPreset(target);
             if (_music != null)
                 _music.OnScreenChanged(target);
+            if (_hexWorld != null && target != MenuScreen.TabletopStaging)
+                _hexWorld.HideWorld();
         }
 
         private void OpenSettings(MenuScreen returnTo)
@@ -1040,13 +1122,15 @@ namespace FactionCommand.Menu
             ShowScreen(_settingsReturnScreen);
         }
 
-        private void EnterTabletopStaging(string title, string matchup)
+        private void EnterTabletopStaging(string title, string matchup, string seed, WorldBiomePreset preset)
         {
             _battleTurn = 1;
             _commandPoints = 1;
             _currentPhase = TurnPhase.Command;
+            _worldSeedText = string.IsNullOrWhiteSpace(seed) ? HexMath.GenerateRandomSeedWord() : seed.Trim();
+            _hexWorld?.LoadWorld(_worldSeedText, preset);
             if (_stageTitleText != null) _stageTitleText.text = title;
-            if (_stageMatchupText != null) _stageMatchupText.text = matchup;
+            if (_stageMatchupText != null) _stageMatchupText.text = $"{matchup}   ·   SEED: {_worldSeedText}";
             UpdatePhaseDisplay();
             ShowScreen(MenuScreen.TabletopStaging);
         }
@@ -1074,7 +1158,8 @@ namespace FactionCommand.Menu
                 else sb.Append(labels[i]);
             }
             if (_stagePhaseText != null) _stagePhaseText.text = sb.ToString();
-            if (_stageTurnText != null) _stageTurnText.text = $"BATTLE ROUND {_battleTurn}  ·  CP: {_commandPoints}  ·  WASD PAN · RMB ORBIT · SCROLL ZOOM";
+            int chunks = _hexWorld != null ? _hexWorld.LoadedChunkCount : 0;
+            if (_stageTurnText != null) _stageTurnText.text = $"ROUND {_battleTurn} · CP: {_commandPoints} · SEED: {_worldSeedText} · CHUNKS: {chunks} · WASD (+SHIFT) INFINITE PAN";
         }
 
         private void TogglePause(bool pause)

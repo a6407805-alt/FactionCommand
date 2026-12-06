@@ -3,6 +3,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using FactionCommand.Core;
+using FactionCommand.World;
 
 namespace FactionCommand.Menu
 {
@@ -16,6 +17,7 @@ namespace FactionCommand.Menu
         public bool InteractiveCamera { get; set; }
 
         private Camera _cam;
+        private Light _keyLight;
         private Transform _tableRoot;
         private Transform _orbitalRoot;
         private Transform _planet;
@@ -42,7 +44,22 @@ namespace FactionCommand.Menu
 
         public void SetMenuCameraPreset(MenuScreen screen)
         {
-            InteractiveCamera = (screen == MenuScreen.TabletopStaging);
+            bool inBattle = (screen == MenuScreen.TabletopStaging);
+            InteractiveCamera = inBattle;
+
+            if (_tableRoot != null) _tableRoot.gameObject.SetActive(!inBattle);
+            if (_orbitalRoot != null) _orbitalRoot.gameObject.SetActive(!inBattle);
+
+            if (_cam != null)
+                _cam.backgroundColor = inBattle ? FactionCommandPalette.AmbientSky : FactionCommandPalette.CosmicAbyss;
+            RenderSettings.fogColor = inBattle ? FactionCommandPalette.AmbientEquator : FactionCommandPalette.FogTint;
+            RenderSettings.fogDensity = inBattle ? 0.0085f : 0.0045f;
+            if (_keyLight != null)
+            {
+                _keyLight.intensity = inBattle ? 1.55f : 1.25f;
+                _keyLight.transform.rotation = inBattle ? Quaternion.Euler(48f, 36f, 0f) : Quaternion.Euler(36f, 38f, 0f);
+            }
+
             switch (screen)
             {
                 case MenuScreen.Main:
@@ -89,9 +106,11 @@ namespace FactionCommand.Menu
                     _idleDriftSpeed = 0.6f;
                     break;
                 case MenuScreen.TabletopStaging:
-                    _targetPitch = 40f;
-                    _targetDistance = 19f;
-                    _targetFocus = new Vector3(0f, 0.4f, 0f);
+                    _orbitAngle = 24f;
+                    _pitch = 42f;
+                    _distance = 22f;
+                    _focus = new Vector3(0f, 0.8f, 0f);
+                    InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
                     break;
             }
         }
@@ -144,7 +163,8 @@ namespace FactionCommand.Menu
 
             Vector3 forward = Quaternion.Euler(0f, _orbitAngle, 0f) * Vector3.forward;
             Vector3 right = Quaternion.Euler(0f, _orbitAngle, 0f) * Vector3.right;
-            float panSpeed = 12f * sens * dt;
+            float boost = (kb != null && kb.leftShiftKey.isPressed) ? 2.6f : 1f;
+            float panSpeed = 16f * boost * sens * dt;
 
             if (kb != null)
             {
@@ -166,11 +186,11 @@ namespace FactionCommand.Menu
                 }
                 float scroll = mouse.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
-                    _distance = Mathf.Clamp(_distance - scroll * 0.012f * sens, 9f, 36f);
+                    _distance = Mathf.Clamp(_distance - scroll * 0.014f * sens, 9f, 52f);
             }
 
-            _focus.x = Mathf.Clamp(_focus.x, -11f, 11f);
-            _focus.z = Mathf.Clamp(_focus.z, -8f, 8f);
+            // Infinite world: never clamp X/Z — notify InfiniteHexWorld to stream chunks continuously!
+            InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
         }
 
         private void BuildScene()
@@ -222,6 +242,7 @@ namespace FactionCommand.Menu
             existingKey.intensity = 1.25f;
             existingKey.shadows = LightShadows.Soft;
             existingKey.transform.rotation = Quaternion.Euler(36f, 38f, 0f);
+            _keyLight = existingKey;
 
             var rimGo = new GameObject("Orbital Halo Rim Light");
             rimGo.transform.SetParent(transform, false);

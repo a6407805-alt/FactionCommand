@@ -47,6 +47,22 @@ namespace FactionCommand.Core
         public static readonly Color SquadAlpha     = Hex("#3B84C4");
         public static readonly Color SquadBeta      = Hex("#C44B3B");
 
+        // Heroscape-inspired infinite hex terrain biome palette
+        public static readonly Color HexWater       = Hex("#3A66B8");
+        public static readonly Color HexWaterGlow   = Hex("#1D3D7A");
+        public static readonly Color HexSandTop     = Hex("#C49654");
+        public static readonly Color HexSandWall    = Hex("#8F6735");
+        public static readonly Color HexGrassTop    = Hex("#5F7C37");
+        public static readonly Color HexGrassRich   = Hex("#4C6B2A");
+        public static readonly Color HexEarthWall   = Hex("#5E4429");
+        public static readonly Color HexRockTop     = Hex("#666E77");
+        public static readonly Color HexRockWall    = Hex("#434A52");
+        public static readonly Color HexSnowTop     = Hex("#DCE6F0");
+        public static readonly Color HexPineDark    = Hex("#2F5A24");
+        public static readonly Color HexPineLight   = Hex("#5CA032");
+        public static readonly Color HexTreeTrunk   = Hex("#4E3722");
+        public static readonly Color HexForestBase  = Hex("#1E5D50");
+
         // Translucent Halo: Reach UI glass roles
         public static readonly Color ReachRailBg    = WithAlpha(VoidInk, 0.82f);
         public static readonly Color UiPanelScrim   = WithAlpha(VoidInk, 0.86f);

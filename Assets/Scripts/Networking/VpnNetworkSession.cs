@@ -47,6 +47,8 @@ namespace FactionCommand.Networking
         public string type = "lobby";
         public int pointsLimit = 1000;
         public string mapName = "Shattered Bastion";
+        public string worldSeed = "REACH-2552";
+        public int biomePreset = 0;
         public bool matchStarted;
         public List<LobbyPlayerState> players = new List<LobbyPlayerState>();
     }
@@ -75,6 +77,8 @@ namespace FactionCommand.Networking
         public string ConnectedHostIp { get; private set; } = "";
         public int PointsLimit { get; set; } = 1000;
         public string MapName { get; set; } = "Shattered Bastion";
+        public string WorldSeed { get; set; } = "REACH-2552";
+        public int BiomePreset { get; set; } = 0;
         public int MaxPlayers { get; set; } = 2;
 
         public readonly List<LobbyPlayerState> Players = new List<LobbyPlayerState>();
@@ -417,6 +421,8 @@ namespace FactionCommand.Networking
             {
                 pointsLimit = PointsLimit,
                 mapName = MapName,
+                worldSeed = WorldSeed,
+                biomePreset = BiomePreset,
                 matchStarted = matchStarted,
                 players = new List<LobbyPlayerState>(Players)
             };
@@ -447,6 +453,8 @@ namespace FactionCommand.Networking
                     {
                         PointsLimit = snap.pointsLimit;
                         MapName = snap.mapName;
+                        if (!string.IsNullOrWhiteSpace(snap.worldSeed)) WorldSeed = snap.worldSeed;
+                        BiomePreset = snap.biomePreset;
                         Players.Clear();
                         if (snap.players != null) Players.AddRange(snap.players);
                         StatusText = $"CONNECTED TO {ConnectedHostIp}:{ActivePort} ({Players.Count} IN LOBBY)";
