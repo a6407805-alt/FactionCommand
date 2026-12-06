@@ -5,6 +5,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 
 namespace FactionCommand.World
@@ -20,6 +21,8 @@ namespace FactionCommand.World
     public class InfiniteHexWorld : MonoBehaviour
     {
         public static InfiniteHexWorld Instance { get; private set; }
+        /// <summary>The team this machine commands (0 offline; your lobby slot in multiplayer). Set by SimultaneousTurnManager.</summary>
+        public static int LocalTeamId = 0;
 
         public string ActiveSeedText { get; private set; } = "REACH-2552";
         public long ActiveSeed { get; private set; }
@@ -54,6 +57,8 @@ namespace FactionCommand.World
         private OrbitalLayerSystem _orbital;
         private UndergroundXRaySystem _xray;
         private InfantryThirdPersonAimSystem _ots;
+        private SimultaneousTurnManager _turns;
+        private int _nextUnitId = 1;
         private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
@@ -129,6 +134,10 @@ namespace FactionCommand.World
             if (_ots == null) _ots = new GameObject("InfantryThirdPersonAimSystem").AddComponent<InfantryThirdPersonAimSystem>();
             _ots.OnOtsFeedback += NotifyFeedback;
 
+            _turns = FindFirstObjectByType<SimultaneousTurnManager>();
+            if (_turns == null) _turns = new GameObject("SimultaneousTurnManager").AddComponent<SimultaneousTurnManager>();
+            _turns.Initialize(this);
+
             BuildHoverCursor();
         }
 
@@ -194,6 +203,7 @@ namespace FactionCommand.World
         public OrbitalLayerSystem Orbital => _orbital;
         public UndergroundXRaySystem XRay => _xray;
         public InfantryThirdPersonAimSystem OtsAim => _ots;
+        public SimultaneousTurnManager Turns => _turns;
 
         public void SetCameraLayer(BattlefieldCameraLayer layer)
         {
@@ -212,10 +222,10 @@ namespace FactionCommand.World
             if (otsMode)
             {
                 // Any friendly unit can go 3rd person (ground, air, orbit); fall back to infantry, then any friendly unit.
-                TacticalUnitController trooper = (SelectedUnit != null && SelectedUnit.TeamId == 0 && InfantryThirdPersonAimSystem.IsThirdPersonCapable(SelectedUnit))
+                TacticalUnitController trooper = (SelectedUnit != null && SelectedUnit.TeamId == LocalTeamId && InfantryThirdPersonAimSystem.IsThirdPersonCapable(SelectedUnit))
                     ? SelectedUnit
-                    : Units.Find(u => u != null && u.TeamId == 0 && u.Profile.unitClass == UnitClass.Infantry)
-                      ?? Units.Find(u => u != null && u.TeamId == 0 && InfantryThirdPersonAimSystem.IsThirdPersonCapable(u));
+                    : Units.Find(u => u != null && u.TeamId == LocalTeamId && u.Profile.unitClass == UnitClass.Infantry)
+                      ?? Units.Find(u => u != null && u.TeamId == LocalTeamId && InfantryThirdPersonAimSystem.IsThirdPersonCapable(u));
                 if (trooper != null)
                 {
                     SelectUnit(trooper, $"3RD PERSON: {trooper.DisplayName.ToUpperInvariant()} — [RMB/WASD] AIM · [LMB] FIRE · [TAB] NEXT UNIT");
@@ -541,6 +551,14 @@ namespace FactionCommand.World
             Camera cam = Camera.main;
             if (cam == null) return;
 
+            // Simultaneous turns: while picking a start, a click picks the hovered hex.
+            bool inMatch = _turns != null && _turns.IsMatchActive;
+            if (inMatch && _turns.Phase == TurnLoopPhase.PickingStart)
+            {
+                if (HasHoveredTile) _turns.TryPickStart(new Vector2Int(HoveredTile.Q, HoveredTile.R));
+                return;
+            }
+
             Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
             // 1. Check direct click on any 3D unit (Ground, Air, or Space!)
             if (Physics.Raycast(ray, out RaycastHit hit, 260f))
@@ -548,13 +566,19 @@ namespace FactionCommand.World
                 TacticalUnitController clickedUnit = hit.collider.GetComponentInParent<TacticalUnitController>();
                 if (clickedUnit != null)
                 {
-                    if (clickedUnit.TeamId == 0)
+                    if (clickedUnit.TeamId == LocalTeamId)
                     {
                         SelectUnit(clickedUnit, $"SELECTED {clickedUnit.DisplayName.ToUpperInvariant()} ({clickedUnit.Profile.domainLayer} · {FootprintText(clickedUnit.Profile.footprint)})");
                         return;
                     }
-                    else if (SelectedUnit != null && SelectedUnit.TeamId == 0)
+                    else if (SelectedUnit != null && SelectedUnit.TeamId == LocalTeamId)
                     {
+                        if (inMatch)
+                        {
+                            // Planned, not fired: resolves with everyone else's orders after READY.
+                            _turns.QueueShootAt(SelectedUnit, clickedUnit);
+                            return;
+                        }
                         if (!LayerCombatRules.CanAttack(SelectedUnit, clickedUnit, out string why))
                         {
                             NotifyFeedback($"{SelectedUnit.DisplayName} CAN'T HIT {clickedUnit.DisplayName}: {why}");
@@ -568,10 +592,16 @@ namespace FactionCommand.World
             }
 
             // 2. Otherwise issue a slope-limited A* MOVE order (or 3D layer-by-layer ±1 tunnel path for Underground Moles!)
-            if (SelectedUnit != null && SelectedUnit.TeamId == 0 && HasHoveredTile)
+            if (SelectedUnit != null && SelectedUnit.TeamId == LocalTeamId && HasHoveredTile)
             {
                 Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
                 if (dest == SelectedUnit.AnchorHex) return;
+
+                if (inMatch)
+                {
+                    QueuePlannedMove(SelectedUnit, dest);
+                    return;
+                }
 
                 // DESIGN GUESS v1: a transatmospheric lifter's layer change uses its whole move for the round.
                 if (SelectedUnit.IsTransiting)
@@ -618,7 +648,7 @@ namespace FactionCommand.World
 
         public void CycleSelectedPlayerUnit()
         {
-            var friendly = Units.FindAll(u => u != null && u.TeamId == 0);
+            var friendly = Units.FindAll(u => u != null && u.TeamId == LocalTeamId);
             if (friendly.Count == 0) return;
             int idx = friendly.IndexOf(SelectedUnit);
             TacticalUnitController next = friendly[(idx + 1) % friendly.Count];
@@ -638,6 +668,12 @@ namespace FactionCommand.World
             if (SelectedUnit == null)
             {
                 NotifyFeedback("Select a unit first (click a unit or press TAB).");
+                return;
+            }
+
+            if (_turns != null && _turns.IsMatchActive)
+            {
+                QueuePlannedAction(actionKey);
                 return;
             }
 
@@ -701,6 +737,180 @@ namespace FactionCommand.World
             if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
         }
 
+        // ------------------------------------------------------------------ Simultaneous-turn planning helpers
+        /// <summary>Plans a move (found with the same pathfinding as a live move) instead of moving now.</summary>
+        private void QueuePlannedMove(TacticalUnitController unit, Vector2Int dest)
+        {
+            var path = new List<Vector2Int>();
+            string reason;
+            bool ok;
+            if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+            {
+                ok = Occupancy.FindMole3DPath(unit, dest, ActiveSeed, ActivePreset, out List<(Vector2Int hex, int layer)> molePath, out reason);
+                if (ok) foreach (var step in molePath) if (path.Count == 0 || path[path.Count - 1] != step.hex) path.Add(step.hex);
+                if (path.Count > 0 && path[0] == unit.AnchorHex) path.RemoveAt(0);
+            }
+            else
+            {
+                ok = Occupancy.FindTraversablePath(unit, dest, ActiveSeed, ActivePreset, out path, out reason);
+            }
+            if (!ok || path == null || path.Count == 0) { NotifyFeedback(reason); return; }
+            _turns.QueueMove(unit, path);
+        }
+
+        /// <summary>HUD action buttons and hotkeys become queued orders during a match.</summary>
+        private void QueuePlannedAction(string actionKey)
+        {
+            switch (actionKey)
+            {
+                case "FIRE":
+                {
+                    TacticalUnitController target = FindNearestEnemy(SelectedUnit);
+                    if (target == null) { NotifyFeedback($"{SelectedUnit.DisplayName}: no enemy in reach to target."); return; }
+                    _turns.QueueShootAt(SelectedUnit, target);
+                    return;
+                }
+                case "COVER":     _turns.QueueStance(SelectedUnit, UnitStance.InCover); return;
+                case "PRONE":     _turns.QueueStance(SelectedUnit, UnitStance.ProneInCover); return;
+                case "BRACE":     _turns.QueueStance(SelectedUnit, UnitStance.Braced); return;
+                case "OVERWATCH": _turns.QueueStance(SelectedUnit, UnitStance.HoverOverwatch); return;
+                case "STAND":     _turns.QueueStance(SelectedUnit, UnitStance.Standing); return;
+                case "BROADSIDE": _turns.QueueStance(SelectedUnit, UnitStance.NavalBroadside); return;
+                case "ASCEND":    _turns.QueueLayerShift(SelectedUnit, +1); return;
+                case "DESCEND":   _turns.QueueLayerShift(SelectedUnit, -1); return;
+                default:
+                    NotifyFeedback($"{actionKey} isn't a turn order yet: burrow and dig steps are a follow-up.");
+                    return;
+            }
+        }
+
+        public void PostFeedback(string msg) => NotifyFeedback(msg);
+
+        public TacticalUnitController FindUnitById(int unitId)
+            => unitId < 0 ? null : Units.Find(u => u != null && u.UnitId == unitId);
+
+        public void FocusCameraOn(Vector3 worldPoint)
+        {
+            FindFirstObjectByType<FactionCommand.Menu.WarTableBackdrop>()?.FocusBattleCamera(worldPoint);
+            SetStreamingFocus(worldPoint);
+        }
+
+        /// <summary>Removes every unit (showcase included) before a match's start-location pick.</summary>
+        public void ClearUnitsForMatch()
+        {
+            EnsureInitialized();
+            _ots?.ExitThirdPerson();
+            Occupancy.Clear();
+            Units.Clear();
+            SelectedUnit = null;
+            _nextUnitId = 1;
+            for (int i = _unitsRoot.childCount - 1; i >= 0; i--)
+                Destroy(_unitsRoot.GetChild(i).gameObject);
+            RefreshFogOfWar();
+        }
+
+        /// <summary>A start hex must be dry, walkable ground (no water, ravine, lava or sheer peak).</summary>
+        public bool IsValidStartHex(Vector2Int hex, out string reason)
+        {
+            HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
+            if (tile.IsWaterNavigable || tile.Biome == HexBiome.FrozenIce) { reason = "that's water"; return false; }
+            if (tile.IsLavaHazard) { reason = "that's lava"; return false; }
+            if (tile.IsImpassableForGround) { reason = $"{tile.Biome.ToString().ToLowerInvariant()} is impassable for ground units"; return false; }
+            reason = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Deploys a team's starting army around its chosen start hex. GUESS v1 roster (same for every team):
+        /// riflemen, a marksman, a heavy tank, a siege walker, a gunship and an orbital lifter.
+        /// Every machine calls this in the same order so unit ids match across the network.
+        /// </summary>
+        public List<TacticalUnitController> SpawnStartingArmy(int teamId, Vector2Int center)
+        {
+            EnsureInitialized();
+            bool vanguard = teamId % 2 == 0;
+            string tag = vanguard ? "vanguard" : "obsidian";
+            string side = vanguard ? "Vanguard" : "Obsidian";
+            int facing = vanguard ? 0 : 3;
+            var spawned = new List<TacticalUnitController>();
+
+            void Add(UnitProfile p, Vector2Int offset)
+            {
+                TacticalUnitController u = SpawnUnitNear(p, teamId, center + offset, facing);
+                if (u != null) spawned.Add(u);
+            }
+
+            Add(new UnitProfile { id = $"{tag}-riflemen-t{teamId}", name = $"{side} Riflemen", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, Vector2Int.zero);
+            Add(new UnitProfile { id = $"{tag}-marksman-t{teamId}", name = $"{side} Marksman", role = "Sniper", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, -1));
+            Add(new UnitProfile { id = $"{tag}-tank-t{teamId}", name = $"{side} Heavy Tank", unitClass = UnitClass.Tank, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.DualHex2, canFireWeapon = true }, new Vector2Int(-2, 1));
+            Add(new UnitProfile { id = $"{tag}-walker-t{teamId}", name = $"{side} Siege Walker", unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(1, 1));
+            Add(new UnitProfile { id = $"{tag}-gunship-t{teamId}", name = $"{side} Gunship", unitClass = UnitClass.Air, domainLayer = UnitDomainLayer.Air,
+                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(-1, 0));
+            Add(new UnitProfile { id = $"{tag}-lifter-t{teamId}", name = $"{side} Orbital Lifter", role = "Orbital", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true, canTransitLayers = true }, new Vector2Int(-1, 2));
+
+            if (teamId == LocalTeamId && spawned.Count > 0)
+                SelectUnit(spawned[0], $"{side.ToUpperInvariant()} ARMY DEPLOYED AT ({center.x}, {center.y})");
+            RefreshFogOfWar();
+            return spawned;
+        }
+
+        /// <summary>Spawns a unit on the nearest hex (up to 4 rings out) where it can legally stand.</summary>
+        private TacticalUnitController SpawnUnitNear(UnitProfile profile, int teamId, Vector2Int desired, int facing)
+        {
+            var go = new GameObject(profile.name);
+            go.transform.SetParent(_unitsRoot, false);
+            TacticalUnitController ctrl = go.AddComponent<TacticalUnitController>();
+            ctrl.Initialize(profile, teamId, desired, facing, ActiveSeed, ActivePreset);
+
+            for (int radius = 0; radius <= 4; radius++)
+            {
+                foreach (Vector2Int cand in HexRing(desired, radius))
+                {
+                    if (!Occupancy.CanPlaceUnit(ctrl, cand, facing, ActiveSeed, ActivePreset, out _)) continue;
+                    ctrl.SnapToHex(cand, ActiveSeed, ActivePreset);
+                    Occupancy.RegisterUnit(ctrl, cand, facing);
+                    ctrl.AssignUnitId(_nextUnitId++);
+                    Units.Add(ctrl);
+                    return ctrl;
+                }
+            }
+            Debug.LogWarning($"[InfiniteHexWorld] No legal hex for {profile.name} near ({desired.x},{desired.y}); skipped.");
+            Destroy(go);
+            return null;
+        }
+
+        private static IEnumerable<Vector2Int> HexRing(Vector2Int center, int radius)
+        {
+            if (radius == 0) { yield return center; yield break; }
+            Vector2Int h = center + HexMath.AxialDirections[4] * radius;
+            for (int side = 0; side < 6; side++)
+            {
+                for (int step = 0; step < radius; step++)
+                {
+                    yield return h;
+                    h += HexMath.AxialDirections[side];
+                }
+            }
+        }
+
+        /// <summary>Removes a unit destroyed in turn resolution.</summary>
+        public void DestroyUnit(TacticalUnitController unit)
+        {
+            if (unit == null) return;
+            Occupancy.UnregisterUnit(unit);
+            Units.Remove(unit);
+            if (SelectedUnit == unit) SelectedUnit = null;
+            if (_ots != null && _ots.IsActive && _ots.ActiveTrooper == unit) SetCameraLayer(BattlefieldCameraLayer.Ground);
+            unit.gameObject.SetActive(false);
+            Destroy(unit.gameObject, 0.1f);
+            RefreshFogOfWar();
+        }
+
         /// <summary>Nearest enemy that altitude-layer rules let this shooter hit (e.g. nothing below orbit can target orbit).</summary>
         private TacticalUnitController FindNearestEnemy(TacticalUnitController shooter)
         {
@@ -741,6 +951,7 @@ namespace FactionCommand.World
             Occupancy.Clear();
             Units.Clear();
             SelectedUnit = null;
+            _nextUnitId = 1;
             for (int i = _unitsRoot.childCount - 1; i >= 0; i--)
                 Destroy(_unitsRoot.GetChild(i).gameObject);
 
@@ -857,6 +1068,7 @@ namespace FactionCommand.World
             TacticalUnitController ctrl = go.AddComponent<TacticalUnitController>();
             ctrl.Initialize(profile, teamId, hex, facing, ActiveSeed, ActivePreset);
             Occupancy.RegisterUnit(ctrl, hex, facing);
+            ctrl.AssignUnitId(_nextUnitId++);
             Units.Add(ctrl);
             return ctrl;
         }

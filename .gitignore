@@ -152,3 +152,7 @@ launcher-out/
 launcher-preview.png
 launcher-info.json
 FactionCommand-Launcher.exe
+
+# Turn rules test harness build output
+Tools/TurnSimTests/bin/
+Tools/TurnSimTests/obj/

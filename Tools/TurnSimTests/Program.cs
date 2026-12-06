@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FactionCommand.Turns;
+
+// Plain assert-style tests for the turn resolver, ballistics and start-pick rules.
+internal static class Program
+{
+    private static int _failures;
+
+    private sealed class FlatPositioner : IHexPositioner
+    {
+        public SimVec3 PositionFor(SimUnit unit, HexKey hex, int layer)
+        {
+            float y = layer == SimLayer.Air ? 9f : layer == SimLayer.Space ? 17f : 0.9f;
+            return new SimVec3(hex.q * 2f, y, hex.r * 2f);
+        }
+    }
+
+    private static readonly FlatPositioner Pos = new FlatPositioner();
+    private static readonly FlatTerrain Ground = new FlatTerrain(0f);
+
+    private static int Main()
+    {
+        Run("Bullet drops more over longer range", BulletDrop);
+        Run("Crosswind pushes rounds sideways; storms push harder", WindDrift);
+        Run("Grenade outruns a sniper's second shot: conflict and redo with another unit", SniperGrenade);
+        Run("Shooter killed first: conflict, then hold", ShooterKilledThenHold);
+        Run("No unit left to take over: order just cancels", NoReplacementCancels);
+        Run("Target moved away during movement step: conflict, retarget with same unit", TargetMovedRetarget);
+        Run("Two units moving into one hex: second one redoes its move", MoveContested);
+        Run("Redo budget runs out: further conflicts just cancel", RedoBudget);
+        Run("Ground units can't hit orbit", OrbitRule);
+        Run("Still-air aim assist lands on target with no wind", AimAssist);
+        Run("Start picks too close must re-pick", StartPicks);
+        Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        try { test(); Console.WriteLine("PASS  " + name); }
+        catch (Exception ex) { _failures++; Console.WriteLine("FAIL  " + name + "\n      " + ex.Message); }
+    }
+
+    private static void Check(bool cond, string msg) { if (!cond) throw new Exception(msg); }
+
+    // ------------------------------------------------------------------ fixtures
+    private static WeaponBallistics Rifle() => new WeaponBallistics { label = "RIFLE", damage = 2, muzzleSpeed = 140f, drag = 0.08f, windupSeconds = 0.6f, maxRange = 85f, shotsPerTurn = 3 };
+    private static WeaponBallistics SniperRifle() => new WeaponBallistics { label = "SNIPER", damage = 6, muzzleSpeed = 220f, drag = 0.05f, windupSeconds = 1.4f, maxRange = 150f, shotsPerTurn = 2 };
+    private static WeaponBallistics Frag() => new WeaponBallistics { label = "FRAG", damage = 4, splashRadius = 2.2f, splashDamage = 4, muzzleSpeed = 12f, drag = 0.25f, windupSeconds = 0.8f, maxRange = 40f, shotsPerTurn = 3 };
+
+    private static SimUnit Unit(int id, int team, int q, int r, WeaponBallistics w, int hp = 10, int layer = SimLayer.Ground, WeaponBallistics grenade = null, string name = null)
+    {
+        var u = new SimUnit { unitId = id, teamId = team, ownerPlayerId = team + 1, name = name ?? $"U{id}", layer = layer, hex = new HexKey(q, r), hp = hp, maxHp = hp, primary = w, grenade = grenade, hitRadius = 0.6f };
+        u.position = Pos.PositionFor(u, u.hex, layer);
+        return u;
+    }
+
+    private static int _oid = 1;
+    private static TurnOrder ShootAt(SimUnit shooter, SimUnit target, BattleEnvironment env, TurnOrderKind kind = TurnOrderKind.Shoot)
+    {
+        WeaponBallistics w = kind == TurnOrderKind.Grenade ? shooter.grenade : shooter.primary;
+        var o = new TurnOrder { orderId = _oid++, playerId = shooter.ownerPlayerId, unitId = shooter.unitId, kind = kind, intendedTargetUnitId = target.unitId, intendedTargetHex = target.hex, muzzleOffset = new SimVec3(0, 0.3f, 0) };
+        SimVec3 origin = shooter.position + o.muzzleOffset;
+        o.aimDirection = BallisticsSolver.SolveStillAirAim(origin, target.position, w, env);
+        if (kind == TurnOrderKind.Grenade) o.launchSpeed = w.muzzleSpeed;
+        return o;
+    }
+
+    private static PlayerTurnPlan Plan(int player, params TurnOrder[] orders)
+        => new PlayerTurnPlan { playerId = player, teamId = player - 1, orders = orders.ToList() };
+
+    // ------------------------------------------------------------------ tests
+    private static void BulletDrop()
+    {
+        var env = new BattleEnvironment();
+        var w = Rifle();
+        var o = new SimVec3(0, 50, 0);
+        BallisticResult near = BallisticsSolver.Fly(o, new SimVec3(0, 0, 1) * w.muzzleSpeed, w, env, null, -1, null, null);
+        float hNear, hFar;
+        BallisticsSolver.HeightAtHorizontalDistance(o, new SimVec3(0, 0, 1) * w.muzzleSpeed, w, env, 20f, out hNear);
+        BallisticsSolver.HeightAtHorizontalDistance(o, new SimVec3(0, 0, 1) * w.muzzleSpeed, w, env, 80f, out hFar);
+        Console.WriteLine($"      rifle drop at 20 m: {50 - hNear:0.00} m, at 80 m: {50 - hFar:0.00} m");
+        Check(50 - hNear > 0.05f, "expected some drop at 20 m");
+        Check((50 - hFar) > 4f * (50 - hNear), "drop should grow faster than distance");
+        Check(near.flightSeconds > 0f, "flight time");
+    }
+
+    private static void WindDrift()
+    {
+        var w = Frag();
+        var o = new SimVec3(0, 1.5f, 0);
+        SimVec3 v = new SimVec3(0, 0.5f, 1).Normalized * w.muzzleSpeed;
+        BallisticResult calm = BallisticsSolver.Fly(o, v, w, new BattleEnvironment(), null, -1, null, Ground);
+        BallisticResult breeze = BallisticsSolver.Fly(o, v, w, new BattleEnvironment { windX = 10f }, null, -1, null, Ground);
+        BallisticResult storm = BallisticsSolver.Fly(o, v, w, new BattleEnvironment { windX = 10f, weather = 2 }, null, -1, null, Ground);
+        Console.WriteLine($"      grenade drift calm {calm.impactPoint.x:0.00} m, 10 m/s crosswind {breeze.impactPoint.x:0.00} m, same wind in sandstorm {storm.impactPoint.x:0.00} m");
+        Check(Math.Abs(calm.impactPoint.x) < 0.01f, "no drift in still air");
+        Check(breeze.impactPoint.x > 0.3f, "crosswind should push the grenade downwind (+x)");
+        Check(storm.impactPoint.x > breeze.impactPoint.x, "sandstorm should push harder");
+        Check(breeze.driftMetres > 0f, "drift reported to the right of aim");
+    }
+
+    private static void SniperGrenade()
+    {
+        var env = new BattleEnvironment();
+        SimUnit sniper = Unit(1, 0, 0, 0, SniperRifle(), hp: 4, name: "Sniper");
+        SimUnit spotter = Unit(2, 0, -2, 0, Rifle(), name: "Spotter");
+        SimUnit grenadier = Unit(10, 1, 4, 0, Rifle(), hp: 10, grenade: Frag(), name: "Grenadier");
+        SimUnit other = Unit(11, 1, 6, 1, Rifle(), name: "Other");
+        var units = new List<SimUnit> { sniper, spotter, grenadier, other };
+
+        // Sniper plans two shots at the grenadier; grenadier throws a grenade at the sniper.
+        var p1 = Plan(1, ShootAt(sniper, grenadier, env), ShootAt(sniper, grenadier, env));
+        var p2 = Plan(2, ShootAt(grenadier, sniper, env, TurnOrderKind.Grenade));
+        var r = new SimultaneousTurnResolver(units, new[] { p1, p2 }, env, Ground, Pos, 42);
+        ResolveStatus st = r.Run();
+        Dump(r);
+        Check(st == ResolveStatus.AwaitingRedo, "expected the sniper's second shot to be a conflict");
+        Check(r.PendingConflict.playerId == 1, "conflict belongs to the sniper's player");
+        Check(r.PendingConflict.reason == ConflictReason.ShooterDown || r.PendingConflict.reason == ConflictReason.ShooterHit, "sniper was hit by the grenade first");
+        Check(r.Events.Count(e => e.kind == ResolutionEventKind.Fired && e.unitId == 1) == 1, "sniper's first shot fired before the grenade landed");
+        Check(r.PendingConflict.eligibleUnitIds.Contains(2), "spotter can take over");
+        Check(!r.PendingConflict.eligibleUnitIds.Contains(1), "hit sniper can't take over");
+
+        // Redo: the spotter shoots the grenadier instead.
+        r.GetUnit(10); // grenadier is still where it was
+        TurnOrder redo = ShootAt(r.GetUnit(2), r.GetUnit(10), env);
+        Check(r.SubmitRedo(r.PendingConflict.conflictId, redo, out string err), "redo rejected: " + err);
+        st = r.Run();
+        Dump(r);
+        Check(st == ResolveStatus.Complete, "turn should complete after the redo");
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.Fired && e.unitId == 2), "spotter fired");
+        Check(r.RedosLeft(1) == SimultaneousTurnResolver.MaxRedosPerPlayerPerTurn - 1, "one redo used");
+    }
+
+    private static void ShooterKilledThenHold()
+    {
+        var env = new BattleEnvironment();
+        SimUnit a = Unit(1, 0, 0, 0, SniperRifle(), hp: 2, name: "Slow");
+        SimUnit b = Unit(10, 1, 5, 0, new WeaponBallistics { label = "PISTOL", damage = 5, muzzleSpeed = 120f, windupSeconds = 0.3f, maxRange = 60f, shotsPerTurn = 2 }, name: "Quick");
+        SimUnit reserve = Unit(2, 0, -3, 0, Rifle(), name: "Reserve");
+        var r = new SimultaneousTurnResolver(new[] { a, reserve, b }, new[] { Plan(1, ShootAt(a, b, env)), Plan(2, ShootAt(b, a, env)) }, env, Ground, Pos, 7);
+        Check(r.Run() == ResolveStatus.AwaitingRedo, "expected conflict");
+        Check(r.PendingConflict.reason == ConflictReason.ShooterDown, "slow shooter was killed first, got " + r.PendingConflict.reason);
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.Killed && e.unitId == 1), "kill event");
+        Check(r.SubmitRedo(r.PendingConflict.conflictId, null, out _), "hold accepted");
+        Check(r.Run() == ResolveStatus.Complete, "completes");
+        Check(!r.GetUnit(1).alive, "dead stays dead");
+    }
+
+    private static void TargetMovedRetarget()
+    {
+        var env = new BattleEnvironment();
+        SimUnit shooter = Unit(1, 0, 0, 0, Rifle(), name: "Rifle");
+        SimUnit runner = Unit(10, 1, 5, 0, Rifle(), name: "Runner");
+        TurnOrder shot = ShootAt(shooter, runner, env);
+        var move = new TurnOrder { orderId = _oid++, playerId = 2, unitId = 10, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(5, 1), new HexKey(5, 2) } };
+        var r = new SimultaneousTurnResolver(new[] { shooter, runner }, new[] { Plan(1, shot), Plan(2, move) }, env, Ground, Pos, 3);
+        Check(r.Run() == ResolveStatus.AwaitingRedo, "expected conflict");
+        Check(r.PendingConflict.reason == ConflictReason.TargetMoved, "target moved");
+        Check(r.PendingConflict.eligibleUnitIds.Contains(1), "same unit may retarget");
+        TurnOrder retarget = ShootAt(r.GetUnit(1), r.GetUnit(10), env);
+        Check(r.SubmitRedo(r.PendingConflict.conflictId, retarget, out string err), err);
+        Check(r.Run() == ResolveStatus.Complete, "completes");
+        Check(r.GetUnit(10).hp < 10, "retargeted shot hits the runner at its new hex");
+    }
+
+    private static void MoveContested()
+    {
+        var env = new BattleEnvironment();
+        SimUnit a = Unit(1, 0, 0, 0, Rifle(), name: "A");
+        SimUnit b = Unit(10, 1, 4, 0, Rifle(), name: "B");
+        var ma = new TurnOrder { orderId = _oid++, unitId = 1, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(1, 0), new HexKey(2, 0) } };
+        var mb = new TurnOrder { orderId = _oid++, unitId = 10, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(3, 0), new HexKey(2, 0), new HexKey(2, 0) } };
+        var r = new SimultaneousTurnResolver(new[] { a, b }, new[] { Plan(1, ma), Plan(2, mb) }, env, Ground, Pos, 5);
+        Check(r.Run() == ResolveStatus.AwaitingRedo, "expected a move conflict");
+        Check(r.PendingConflict.movementRedo && r.PendingConflict.unitId == 10, "longer path loses");
+        var alt = new TurnOrder { unitId = 10, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(3, 1) } };
+        Check(r.SubmitRedo(r.PendingConflict.conflictId, alt, out string err), err);
+        Check(r.Run() == ResolveStatus.Complete, "completes");
+        Check(r.GetUnit(10).hex == new HexKey(3, 1) && r.GetUnit(1).hex == new HexKey(2, 0), "final hexes");
+    }
+
+    private static void NoReplacementCancels()
+    {
+        var env = new BattleEnvironment();
+        SimUnit a = Unit(1, 0, 0, 0, SniperRifle(), hp: 2, name: "Lone");
+        SimUnit b = Unit(10, 1, 5, 0, new WeaponBallistics { label = "PISTOL", damage = 5, muzzleSpeed = 120f, windupSeconds = 0.3f, maxRange = 60f, shotsPerTurn = 2 }, name: "Quick");
+        var r = new SimultaneousTurnResolver(new[] { a, b }, new[] { Plan(1, ShootAt(a, b, env)), Plan(2, ShootAt(b, a, env)) }, env, Ground, Pos, 7);
+        Check(r.Run() == ResolveStatus.Complete, "no unit can take over, so no redo prompt");
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.OrderCancelled && e.unitId == 1), "order cancelled");
+    }
+
+    private static void RedoBudget()
+    {
+        var env = new BattleEnvironment();
+        SimUnit t = Unit(10, 1, 6, 0, Rifle(), name: "Target");
+        var mv = new TurnOrder { orderId = _oid++, unitId = 10, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(6, 3) } };
+        var shooters = new List<SimUnit>();
+        var orders = new List<TurnOrder>();
+        for (int i = 0; i < 4; i++) { var s = Unit(1 + i, 0, 0, i * 2, Rifle()); shooters.Add(s); orders.Add(ShootAt(s, t, env)); }
+        var units = new List<SimUnit>(shooters) { t };
+        var r = new SimultaneousTurnResolver(units, new[] { Plan(1, orders.ToArray()), Plan(2, mv) }, env, Ground, Pos, 9);
+        int conflicts = 0;
+        while (r.Run() == ResolveStatus.AwaitingRedo) { conflicts++; r.SubmitRedo(r.PendingConflict.conflictId, null, out _); }
+        int cancelled = r.Events.Count(e => e.kind == ResolutionEventKind.OrderCancelled);
+        Console.WriteLine($"      {conflicts} redo prompts, {cancelled} orders cancelled");
+        Check(conflicts == SimultaneousTurnResolver.MaxRedosPerPlayerPerTurn, "only the allowed number of redo prompts");
+        Check(cancelled == 4 - conflicts, "rest cancelled");
+    }
+
+    private static void OrbitRule()
+    {
+        var env = new BattleEnvironment();
+        SimUnit g = Unit(1, 0, 0, 0, Rifle());
+        SimUnit orbit = Unit(10, 1, 0, 0, Rifle(), layer: SimLayer.Space);
+        Check(!SimCombatRules.CanAttack(g, orbit), "ground can't hit orbit");
+        Check(SimCombatRules.CanAttack(orbit, g), "orbit can hit ground");
+    }
+
+    private static void AimAssist()
+    {
+        var env = new BattleEnvironment();
+        var w = Rifle();
+        var origin = new SimVec3(0, 1, 0);
+        var target = new SimVec3(0, 1, 70);
+        SimVec3 dir = BallisticsSolver.SolveStillAirAim(origin, target, w, env);
+        BallisticsSolver.HeightAtHorizontalDistance(origin, dir * w.muzzleSpeed, w, env, 70f, out float y);
+        Console.WriteLine($"      aim-assisted height error at 70 m: {y - 1f:0.000} m");
+        Check(Math.Abs(y - 1f) < 0.1f, "aim assist should land within 10 cm");
+        Check(dir.y > 0f, "aims slightly up to beat drop");
+    }
+
+    private static void StartPicks()
+    {
+        var picks = new List<StartPick>
+        {
+            new StartPick { playerId = 1, hex = new HexKey(0, 0) },
+            new StartPick { playerId = 2, hex = new HexKey(3, 0) },
+            new StartPick { playerId = 3, hex = new HexKey(20, 0) }
+        };
+        List<int> repick = StartLocationRules.FindRepicks(picks, 8);
+        Check(repick.Contains(1) && repick.Contains(2) && !repick.Contains(3), "players 1 and 2 re-pick");
+        picks[0].hex = new HexKey(-10, 0);
+        picks[2].locked = true;
+        picks[1].hex = new HexKey(15, 0); // too close to locked player 3 only
+        repick = StartLocationRules.FindRepicks(picks, 8);
+        Check(repick.Count == 1 && repick[0] == 2, "only the new pick next to a locked one re-picks");
+    }
+
+    private static void Dump(SimultaneousTurnResolver r)
+    {
+        foreach (var e in r.Events)
+            Console.WriteLine($"      t={e.time:0.00}s {e.kind,-14} unit {e.unitId,3} {e.text}");
+        Console.WriteLine("      --");
+    }
+}

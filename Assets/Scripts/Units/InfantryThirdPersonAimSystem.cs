@@ -6,6 +6,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.Menu;
 using FactionCommand.World;
 
@@ -226,6 +227,22 @@ namespace FactionCommand.Units
                 OnOtsFeedback?.Invoke("WEAPONS OFFLINE DURING LAYER TRANSIT");
                 return;
             }
+
+            // Simultaneous turns: the shot you line up becomes a planned order that resolves after everyone is READY.
+            SimultaneousTurnManager turns = SimultaneousTurnManager.Instance;
+            if (turns != null && turns.IsMatchActive)
+            {
+                _fireCooldown = 0.25f;
+                if (!turns.CapturesOrders)
+                {
+                    OnOtsFeedback?.Invoke("ORDERS ARE LOCKED WHILE THE TURN RESOLVES");
+                    return;
+                }
+                if (TryGetPlannedLaunch(out Vector3 origin, out Vector3 dir, out float speed, out TurnOrderKind kind))
+                    turns.QueueManualShot(ActiveTrooper, kind, origin, dir, speed, kind == TurnOrderKind.Shoot ? AimedEnemy : null);
+                return;
+            }
+
             if (ShotsRemaining <= 0)
             {
                 OnOtsFeedback?.Invoke($"{ActiveTrooper.DisplayName.ToUpperInvariant()} HAS NO MANUAL SHOTS LEFT THIS ROUND — END TURN TO RELOAD");
@@ -235,6 +252,31 @@ namespace FactionCommand.Units
                 ExecuteManualWeaponShot(world);
             else
                 ExecuteManualGrenadeThrow(world);
+        }
+
+        /// <summary>
+        /// Where the current aim would launch a round from, and in which direction (simultaneous-turn planning and the
+        /// ballistic aim preview). Rifle: from the muzzle towards the reticle. Grenade: the same lob the arc preview uses.
+        /// </summary>
+        public bool TryGetPlannedLaunch(out Vector3 origin, out Vector3 direction, out float speed, out TurnOrderKind kind)
+        {
+            origin = Vector3.zero; direction = Vector3.forward; speed = 0f; kind = TurnOrderKind.Shoot;
+            if (!IsActive || ActiveTrooper == null) return false;
+            if (WeaponMode == OtsWeaponMode.Grenade && CanUseGrenades)
+            {
+                Quaternion aimRot = Quaternion.Euler(PitchDeg, YawDeg, 0f);
+                origin = ActiveTrooper.transform.position + Vector3.up * 1.18f + aimRot * new Vector3(0.28f, 0.08f, 0.35f);
+                direction = Quaternion.Euler(Mathf.Clamp(PitchDeg - 26f, -58f, 18f), YawDeg, 0f) * Vector3.forward;
+                speed = TurnUnitAdapter.GrenadeThrowSpeed;
+                kind = TurnOrderKind.Grenade;
+                return true;
+            }
+            origin = SimultaneousTurnManager.MuzzleWorld(ActiveTrooper);
+            Vector3 d = CurrentAimPoint - origin;
+            if (d.sqrMagnitude < 0.01f) d = Quaternion.Euler(PitchDeg, YawDeg, 0f) * Vector3.forward;
+            direction = d.normalized;
+            kind = TurnOrderKind.Shoot;
+            return true;
         }
 
         /// <summary>Updates OTS camera placement directly behind the trooper's right shoulder, handles manual aim &amp; grenade arc.</summary>

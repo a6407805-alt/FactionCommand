@@ -54,6 +54,19 @@ namespace FactionCommand.Networking
     }
 
     [Serializable]
+    public class NetMessageTypeProbe
+    {
+        public string type;
+    }
+
+    [Serializable]
+    public class WelcomeMessage
+    {
+        public string type = "welcome";
+        public int playerId;
+    }
+
+    [Serializable]
     public class ClientHelloMessage
     {
         public string type = "hello";
@@ -86,6 +99,11 @@ namespace FactionCommand.Networking
 
         public event Action OnLobbyUpdated;
         public event Action OnMatchLaunched;
+        /// <summary>In-match messages (turn plans, results, redos): (fromPlayerId, type, rawJson). Raised on the main thread.</summary>
+        public event Action<int, string, string> OnGameMessage;
+
+        /// <summary>This machine's player id: 1 for the host; assigned by the host's welcome message on clients.</summary>
+        public int LocalPlayerId { get; private set; } = 1;
 
         private TcpListener _listener;
         private readonly List<ClientConnection> _clients = new List<ClientConnection>();
@@ -190,6 +208,7 @@ namespace FactionCommand.Networking
                 _listener.Start();
                 Role = NetworkRole.Host;
                 _nextPlayerId = 2;
+                LocalPlayerId = 1;
 
                 Players.Clear();
                 Players.Add(new LobbyPlayerState
@@ -230,6 +249,7 @@ namespace FactionCommand.Networking
 
             ConnectedHostIp = cleanIp;
             Role = NetworkRole.Client;
+            LocalPlayerId = 0; // until the host's welcome arrives
             StatusText = $"CONNECTING TO {cleanIp}:{ActivePort}...";
             OnLobbyUpdated?.Invoke();
 
@@ -358,6 +378,9 @@ namespace FactionCommand.Networking
                         _clients.Add(conn);
                     }
 
+                    try { conn.Writer.WriteLine(JsonUtility.ToJson(new WelcomeMessage { playerId = pid })); }
+                    catch (Exception) { }
+
                     _ = HandleClientAsync(conn, stream, ct);
                 }
                 catch (Exception)
@@ -376,6 +399,16 @@ namespace FactionCommand.Networking
                 {
                     string line = await reader.ReadLineAsync();
                     if (line == null) break;
+                    string msgType = ProbeType(line);
+                    if (msgType != "hello")
+                    {
+                        if (!string.IsNullOrEmpty(msgType))
+                        {
+                            int from = conn.PlayerId;
+                            _mainThreadQueue.Enqueue(() => OnGameMessage?.Invoke(from, msgType, line));
+                        }
+                        continue;
+                    }
                     ClientHelloMessage msg = JsonUtility.FromJson<ClientHelloMessage>(line);
                     if (msg == null || msg.type != "hello") continue;
 
@@ -415,6 +448,56 @@ namespace FactionCommand.Networking
             }
         }
 
+        // ------------------------------------------------------------------ In-match game messages
+        private static string ProbeType(string line)
+        {
+            try { return JsonUtility.FromJson<NetMessageTypeProbe>(line)?.type; }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Client: send one JSON message to the host. Host: delivered to itself as if from player 1.</summary>
+        public void SendGameMessageToHost(string json)
+        {
+            if (Role == NetworkRole.Host)
+            {
+                string t = ProbeType(json);
+                _mainThreadQueue.Enqueue(() => OnGameMessage?.Invoke(1, t, json));
+                return;
+            }
+            if (Role != NetworkRole.Client || _clientWriter == null) return;
+            try { _clientWriter.WriteLine(json); }
+            catch (Exception ex) { Debug.LogWarning("[VpnNetworkSession] Send to host failed: " + ex.Message); }
+        }
+
+        /// <summary>Host: send one JSON message to every connected client (not to itself).</summary>
+        public void BroadcastGameMessage(string json)
+        {
+            if (Role != NetworkRole.Host) return;
+            lock (_clientsLock)
+            {
+                foreach (ClientConnection c in _clients)
+                {
+                    try { c.Writer.WriteLine(json); }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        /// <summary>Host: send one JSON message to a single client.</summary>
+        public void SendGameMessageToPlayer(int playerId, string json)
+        {
+            if (Role != NetworkRole.Host) return;
+            lock (_clientsLock)
+            {
+                foreach (ClientConnection c in _clients)
+                {
+                    if (c.PlayerId != playerId) continue;
+                    try { c.Writer.WriteLine(json); }
+                    catch (Exception) { }
+                }
+            }
+        }
+
         private void BroadcastLobbySnapshot(bool matchStarted)
         {
             var snap = new LobbySnapshotMessage
@@ -446,6 +529,19 @@ namespace FactionCommand.Networking
                 {
                     string line = await reader.ReadLineAsync();
                     if (line == null) break;
+                    string msgType = ProbeType(line);
+                    if (msgType == "welcome")
+                    {
+                        WelcomeMessage welcome = JsonUtility.FromJson<WelcomeMessage>(line);
+                        if (welcome != null) _mainThreadQueue.Enqueue(() => LocalPlayerId = welcome.playerId);
+                        continue;
+                    }
+                    if (msgType != "lobby")
+                    {
+                        if (!string.IsNullOrEmpty(msgType))
+                            _mainThreadQueue.Enqueue(() => OnGameMessage?.Invoke(1, msgType, line));
+                        continue;
+                    }
                     LobbySnapshotMessage snap = JsonUtility.FromJson<LobbySnapshotMessage>(line);
                     if (snap == null || snap.type != "lobby") continue;
 

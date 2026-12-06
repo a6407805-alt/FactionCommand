@@ -121,7 +121,7 @@ namespace FactionCommand.World
                 for (int i = 0; i < units.Count; i++)
                 {
                     TacticalUnitController u = units[i];
-                    if (u == null || u.TeamId != 0) continue;
+                    if (u == null || u.TeamId != InfiniteHexWorld.LocalTeamId) continue;
 
                     int baseVis = GetUnitVisionRadius(u, seed, preset);
                     int localPenalty = weatherSys != null ? weatherSys.GetLocalVisionPenalty(u.AnchorHex.x, u.AnchorHex.y) : 0;
@@ -146,7 +146,7 @@ namespace FactionCommand.World
                 {
                     TacticalUnitController u = units[i];
                     if (u == null) continue;
-                    bool show = !FogEnabled || u.TeamId == 0 || _visible.Contains(u.AnchorHex);
+                    bool show = !FogEnabled || u.TeamId == InfiniteHexWorld.LocalTeamId || _visible.Contains(u.AnchorHex);
                     u.SetFogVisibility(show);
                 }
             }
