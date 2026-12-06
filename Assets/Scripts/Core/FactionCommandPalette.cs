@@ -73,6 +73,13 @@ namespace FactionCommand.Core
         public static readonly Color HexLavaGlow    = Hex("#FF5514");
         public static readonly Color HexFrozenIce   = Hex("#9BD4F0");
         public static readonly Color HexTunnelEarth = Hex("#6B4E31");
+        public static readonly Color BldConcrete     = Hex("#8E959E");
+        public static readonly Color BldSteelDark    = Hex("#3C4654");
+        public static readonly Color BldBrickRed     = Hex("#9E4632");
+        public static readonly Color CoverSandbagTan = Hex("#BEA36E");
+        public static readonly Color CoverTimberLog  = Hex("#6E492A");
+        public static readonly Color BldWindowGlow   = Hex("#F5BD4E");
+        public static readonly Color BldHazardYellow = Hex("#DCA02C");
         public static readonly Color SeasonSpringGrass = Hex("#6B9642");
         public static readonly Color SeasonSummerGrass = Hex("#5D8234");
         public static readonly Color SeasonFallGrass   = Hex("#9B7238");

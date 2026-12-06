@@ -33,9 +33,16 @@ namespace FactionCommand.World
         public const int MatBadlandsTop = 18;
         public const int MatVolcanoRock = 19;
         public const int MatLavaGlow    = 20;
-        public const int MatFrozenIce   = 21;
-        public const int MatTunnelEarth = 22;
-        public const int SubmeshCount   = 23;
+        public const int MatFrozenIce    = 21;
+        public const int MatTunnelEarth  = 22;
+        public const int MatConcrete     = 23;
+        public const int MatSteelDark    = 24;
+        public const int MatBrickRed     = 25;
+        public const int MatSandbagTan   = 26;
+        public const int MatTimberLog    = 27;
+        public const int MatWindowGlow   = 28;
+        public const int MatHazardYellow = 29;
+        public const int SubmeshCount    = 30;
 
         private sealed class CachedMeshData
         {
@@ -54,6 +61,24 @@ namespace FactionCommand.World
         private static CachedMeshData[] _forestProps;
         private static CachedMeshData _boulderProp;
         private static CachedMeshData _buildingProp;
+
+        // 7 Blender-sculpted 3D Architectural Building Types (1-Hex, 2-Hex, and 3-Hex multi-tile!)
+        private static CachedMeshData _bldWatchtower;
+        private static CachedMeshData _bldFuelSilo;
+        private static CachedMeshData _bldBunkerFort;
+        private static CachedMeshData _bldFactory2Hex;
+        private static CachedMeshData _bldBarracks2Hex;
+        private static CachedMeshData _bldCitadel3Hex;
+        private static CachedMeshData _bldPowerPlant3Hex;
+
+        // 7 Blender-sculpted Biome-Matched Deployable Cover Variations!
+        private static CachedMeshData _covSandbags;
+        private static CachedMeshData _covOverturnedLogs;
+        private static CachedMeshData _covSnowPile;
+        private static CachedMeshData _covRockPile;
+        private static CachedMeshData _covBrickPile;
+        private static CachedMeshData _covSandPile;
+        private static CachedMeshData _covBarricade;
 
         private static readonly Vector2[] UnitHex = BuildUnitPointyHex();
         private static readonly Quaternion[] HexRotations = BuildHexRotations();
@@ -94,6 +119,67 @@ namespace FactionCommand.World
                 LoadMeshData("HexMeshes/HexProp_Forest_B"),
                 LoadMeshData("HexMeshes/HexProp_Forest_C")
             };
+
+            _bldWatchtower     = LoadMeshData("HexMeshes/Building_Watchtower");
+            _bldFuelSilo       = LoadMeshData("HexMeshes/Building_FuelSilo");
+            _bldBunkerFort     = LoadMeshData("HexMeshes/Building_BunkerFort");
+            _bldFactory2Hex    = LoadMeshData("HexMeshes/Building_FactoryHall_2Hex");
+            _bldBarracks2Hex   = LoadMeshData("HexMeshes/Building_Barracks_2Hex");
+            _bldCitadel3Hex    = LoadMeshData("HexMeshes/Building_CitadelHQ_3Hex");
+            _bldPowerPlant3Hex = LoadMeshData("HexMeshes/Building_PowerPlant_3Hex");
+
+            _covSandbags       = LoadMeshData("HexMeshes/Cover_Sandbags");
+            _covOverturnedLogs = LoadMeshData("HexMeshes/Cover_OverturnedLogs");
+            _covSnowPile       = LoadMeshData("HexMeshes/Cover_SnowPile");
+            _covRockPile       = LoadMeshData("HexMeshes/Cover_RockPile");
+            _covBrickPile      = LoadMeshData("HexMeshes/Cover_BrickPile");
+            _covSandPile       = LoadMeshData("HexMeshes/Cover_SandPile");
+            _covBarricade      = LoadMeshData("HexMeshes/Cover_Barricade");
+        }
+
+        private static CachedMeshData GetBuildingMesh(HexBuildingType type)
+        {
+            switch (type)
+            {
+                case HexBuildingType.Watchtower:      return _bldWatchtower;
+                case HexBuildingType.FuelSilo:        return _bldFuelSilo;
+                case HexBuildingType.BunkerFort:      return _bldBunkerFort;
+                case HexBuildingType.FactoryHall2Hex: return _bldFactory2Hex;
+                case HexBuildingType.Barracks2Hex:    return _bldBarracks2Hex;
+                case HexBuildingType.CitadelHQ3Hex:   return _bldCitadel3Hex;
+                case HexBuildingType.PowerPlant3Hex:  return _bldPowerPlant3Hex;
+                default:                              return _buildingProp;
+            }
+        }
+
+        private static CachedMeshData GetCoverMesh(DeployableCoverType cover)
+        {
+            switch (cover)
+            {
+                case DeployableCoverType.Sandbags:       return _covSandbags;
+                case DeployableCoverType.OverturnedLogs: return _covOverturnedLogs;
+                case DeployableCoverType.SnowPile:       return _covSnowPile;
+                case DeployableCoverType.RockPile:       return _covRockPile;
+                case DeployableCoverType.BrickPile:      return _covBrickPile;
+                case DeployableCoverType.SandPile:       return _covSandPile;
+                case DeployableCoverType.Barricade:      return _covBarricade;
+                default:                                 return _buildingProp;
+            }
+        }
+
+        private static int[] GetCoverSlotMap(DeployableCoverType cover)
+        {
+            switch (cover)
+            {
+                case DeployableCoverType.Sandbags:       return new[] { MatSandbagTan, MatTimberLog, MatSteelDark };
+                case DeployableCoverType.OverturnedLogs: return new[] { MatTimberLog, MatPineDark, MatRockTop };
+                case DeployableCoverType.SnowPile:       return new[] { MatSnowTop, MatFrozenIce, MatTimberLog };
+                case DeployableCoverType.RockPile:       return new[] { MatRockTop, MatRockWall, MatConcrete };
+                case DeployableCoverType.BrickPile:      return new[] { MatBrickRed, MatEarthWall, MatConcrete };
+                case DeployableCoverType.SandPile:       return new[] { MatDuneTop, MatTimberLog, MatSandWall };
+                case DeployableCoverType.Barricade:      return new[] { MatConcrete, MatSteelDark, MatHazardYellow };
+                default:                                 return new[] { MatConcrete, MatEarthWall, MatPineDark };
+            }
         }
 
         private static CachedMeshData LoadMeshData(string resourcePath)
@@ -237,16 +323,57 @@ namespace FactionCommand.World
                     }
                     else if (tile.HasBuilding)
                     {
-                        if (_buildingProp != null)
+                        // Multi-Hex & 1-Hex 3D Buildings: render once from the Anchor hex, centered cleanly over all footprint tiles!
+                        if (tile.IsBuildingAnchor)
                         {
-                            int[] bldMap = { MatRockTop, MatEarthWall, MatPineDark };
-                            AppendMesh(verts, norms, uvs, tris, _buildingProp, new Vector3(center.x, topY, center.z), hexRot, bldMap);
+                            CachedMeshData bMesh = GetBuildingMesh(tile.BuildingType) ?? _buildingProp;
+                            int[] bldMap = { MatConcrete, MatSteelDark, MatBrickRed, MatWindowGlow };
+                            if (tile.BuildingType == HexBuildingType.FuelSilo)
+                                bldMap = new[] { MatConcrete, MatSteelDark, MatHazardYellow, MatWindowGlow };
+
+                            Vector3 bPos = new Vector3(center.x, topY, center.z);
+                            Quaternion bRot = Quaternion.Euler(0f, -60f * tile.BuildingDir, 0f);
+
+                            if (tile.BuildingFootprintSize == 2)
+                            {
+                                Vector2Int p1 = tile.BuildingAnchorHex + HexMath.AxialDirections[tile.BuildingDir];
+                                Vector3 c1 = HexMath.HexToWorld(p1.x, p1.y, topY);
+                                bPos = (new Vector3(center.x, topY, center.z) + c1) * 0.5f;
+                                bRot = Quaternion.Euler(0f, -60f * tile.BuildingDir, 0f);
+                            }
+                            else if (tile.BuildingFootprintSize == 3)
+                            {
+                                Vector2Int p1 = tile.BuildingAnchorHex + HexMath.AxialDirections[tile.BuildingDir];
+                                Vector2Int p2 = tile.BuildingAnchorHex + HexMath.AxialDirections[(tile.BuildingDir + 1) % 6];
+                                Vector3 c1 = HexMath.HexToWorld(p1.x, p1.y, topY);
+                                Vector3 c2 = HexMath.HexToWorld(p2.x, p2.y, topY);
+                                bPos = (new Vector3(center.x, topY, center.z) + c1 + c2) / 3f;
+                                // Exact 3-fold bastion alignment over the 3 triangular hex centers!
+                                bRot = Quaternion.Euler(0f, 60f - 60f * tile.BuildingDir, 0f);
+                            }
+
+                            if (bMesh != null)
+                                AppendMesh(verts, norms, uvs, tris, bMesh, bPos, bRot, bldMap);
+                            else
+                                AddFallbackBunker(verts, norms, uvs, tris[MatConcrete], center, topY);
+
+                            // Industrial buildings emit authentic downwind smoke / steam plumes!
+                            if (tile.BuildingType == HexBuildingType.FuelSilo)
+                                outBuildingSmogPoints?.Add(bPos + Vector3.up * 1.55f);
+                            else if (tile.BuildingType == HexBuildingType.FactoryHall2Hex)
+                                outBuildingSmogPoints?.Add(bPos + bRot * new Vector3(-1.10f, 2.10f, 0f));
+                            else if (tile.BuildingType == HexBuildingType.PowerPlant3Hex)
+                                outBuildingSmogPoints?.Add(bPos + Vector3.up * 2.05f);
                         }
+                    }
+                    else if (tile.CoverType != DeployableCoverType.None)
+                    {
+                        CachedMeshData cMesh = GetCoverMesh(tile.CoverType) ?? _buildingProp;
+                        int[] covMap = GetCoverSlotMap(tile.CoverType);
+                        if (cMesh != null)
+                            AppendMesh(verts, norms, uvs, tris, cMesh, new Vector3(center.x, topY, center.z), hexRot, covMap);
                         else
-                        {
-                            AddFallbackBunker(verts, norms, uvs, tris[MatRockTop], center, topY);
-                        }
-                        outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.62f, center.z));
+                            AddFallbackBunker(verts, norms, uvs, tris[MatConcrete], center, topY);
                     }
                     else if (tile.HasBoulder)
                     {

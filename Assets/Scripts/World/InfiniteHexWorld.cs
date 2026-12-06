@@ -95,7 +95,7 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatEarthWall]  = FactionCommandPalette.CreateUrpLitTextured("HexEarthWall",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.02f, 0.12f, 1.15f, 1.2f);
             _chunkMaterials[HexChunkBuilder.MatRockTop]    = FactionCommandPalette.CreateUrpLitTextured("HexRockTop",    FactionCommandPalette.IvoryLight,    "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.08f, 0.28f, 1.30f, 1.1f);
             _chunkMaterials[HexChunkBuilder.MatRockWall]   = FactionCommandPalette.CreateUrpLitTextured("HexRockWall",   FactionCommandPalette.HexRockTop,    "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.10f, 0.22f, 1.10f, 1.1f);
-            _chunkMaterials[HexChunkBuilder.MatSnowTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSnowTop",    FactionCommandPalette.HexSnowTop,    null,                                  "HexTextures/Tex_SandCarved_Normal",   0.04f, 0.48f, 0.45f, 1.0f);
+            _chunkMaterials[HexChunkBuilder.MatSnowTop]    = FactionCommandPalette.CreateUrpLit("HexSnowTop", FactionCommandPalette.HexSnowTop, 0.04f, 0.50f);
             _chunkMaterials[HexChunkBuilder.MatTreeTrunk]  = FactionCommandPalette.CreateUrpLitTextured("HexTreeTrunk",  FactionCommandPalette.HexTreeTrunk,  "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.02f, 0.12f, 0.90f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatPineDark]   = FactionCommandPalette.CreateUrpLitTextured("HexPineDark",   FactionCommandPalette.HexPineLight,  "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.16f, 1.35f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLitTextured("HexPineLight",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.20f, 1.35f, 1.6f);
@@ -110,7 +110,14 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatVolcanoRock] = FactionCommandPalette.CreateUrpLitTextured("HexVolcanoRock", FactionCommandPalette.HexVolcanoRock, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.14f, 0.24f, 1.40f, 1.2f);
             _chunkMaterials[HexChunkBuilder.MatLavaGlow]    = FactionCommandPalette.CreateUrpLit("HexLavaGlow",   FactionCommandPalette.HexLavaGlow,   0.08f, 0.40f, FactionCommandPalette.HexLavaGlow * 2.5f);
             _chunkMaterials[HexChunkBuilder.MatFrozenIce]   = FactionCommandPalette.CreateUrpLitTextured("HexFrozenIce",   FactionCommandPalette.HexFrozenIce,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.10f, 0.78f, 0.75f, 1.0f, FactionCommandPalette.HaloIce * 0.18f);
-            _chunkMaterials[HexChunkBuilder.MatTunnelEarth] = FactionCommandPalette.CreateUrpLitTextured("HexTunnelEarth", FactionCommandPalette.HexTunnelEarth, "HexTextures/Tex_EarthCliff_Albedo", "HexTextures/Tex_EarthCliff_Normal", 0.02f, 0.10f, 1.20f, 1.4f);
+            _chunkMaterials[HexChunkBuilder.MatTunnelEarth]  = FactionCommandPalette.CreateUrpLitTextured("HexTunnelEarth",  FactionCommandPalette.HexTunnelEarth,  "HexTextures/Tex_EarthCliff_Albedo", "HexTextures/Tex_EarthCliff_Normal", 0.02f, 0.10f, 1.20f, 1.4f);
+            _chunkMaterials[HexChunkBuilder.MatConcrete]     = FactionCommandPalette.CreateUrpLit("BldConcrete",     FactionCommandPalette.BldConcrete,     0.08f, 0.30f);
+            _chunkMaterials[HexChunkBuilder.MatSteelDark]    = FactionCommandPalette.CreateUrpLit("BldSteelDark",    FactionCommandPalette.BldSteelDark,    0.58f, 0.48f);
+            _chunkMaterials[HexChunkBuilder.MatBrickRed]     = FactionCommandPalette.CreateUrpLit("BldBrickRed",     FactionCommandPalette.BldBrickRed,     0.05f, 0.22f);
+            _chunkMaterials[HexChunkBuilder.MatSandbagTan]   = FactionCommandPalette.CreateUrpLit("CoverSandbagTan", FactionCommandPalette.CoverSandbagTan, 0.02f, 0.16f);
+            _chunkMaterials[HexChunkBuilder.MatTimberLog]    = FactionCommandPalette.CreateUrpLit("CoverTimberLog",  FactionCommandPalette.CoverTimberLog,  0.02f, 0.16f);
+            _chunkMaterials[HexChunkBuilder.MatWindowGlow]   = FactionCommandPalette.CreateUrpLit("BldWindowGlow",           FactionCommandPalette.BldWindowGlow,   0.10f, 0.55f, FactionCommandPalette.BldWindowGlow * 2.2f);
+            _chunkMaterials[HexChunkBuilder.MatHazardYellow] = FactionCommandPalette.CreateUrpLit("BldHazardYellow",         FactionCommandPalette.BldHazardYellow, 0.22f, 0.42f);
 
             _weather = FindFirstObjectByType<WeatherAndWindSystem>();
             if (_weather == null) _weather = new GameObject("WeatherAndWindSystem").AddComponent<WeatherAndWindSystem>();
@@ -280,8 +287,15 @@ namespace FactionCommand.World
             SetMatTint(_chunkMaterials[HexChunkBuilder.MatDeepOcean],   FactionCommandPalette.HexDeepOcean);
             SetMatTint(_chunkMaterials[HexChunkBuilder.MatSwampTop],    FactionCommandPalette.HexSwampTop);
             SetMatTint(_chunkMaterials[HexChunkBuilder.MatBadlandsTop], FactionCommandPalette.HexBadlandsTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatVolcanoRock], FactionCommandPalette.HexVolcanoRock);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatFrozenIce],   FactionCommandPalette.HexFrozenIce);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatVolcanoRock],  FactionCommandPalette.HexVolcanoRock);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatFrozenIce],    FactionCommandPalette.HexFrozenIce);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatConcrete],     FactionCommandPalette.BldConcrete);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSteelDark],    FactionCommandPalette.BldSteelDark);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatBrickRed],     FactionCommandPalette.BldBrickRed);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandbagTan],   FactionCommandPalette.CoverSandbagTan);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatTimberLog],    FactionCommandPalette.CoverTimberLog);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatWindowGlow],   FactionCommandPalette.BldWindowGlow);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatHazardYellow], FactionCommandPalette.BldHazardYellow);
             ApplySeasonMaterials(season);
         }
 
@@ -524,6 +538,25 @@ namespace FactionCommand.World
                 }
                 NotifyFeedback(dmgMsg);
             }
+        }
+
+        /// <summary>Constructs biome-matched 3D Deployable Cover on an open hex and rebuilds its chunk immediately.</summary>
+        public bool DeployBiomeCoverAtHex(Vector2Int hex, out string coverLabel)
+        {
+            coverLabel = "";
+            HexTileData cur = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
+            if (cur.HasBuilding || cur.CoverType != DeployableCoverType.None || cur.IsImpassableForGround)
+                return false;
+
+            DeployableCoverType chosen = HexMath.SelectBiomeCover(cur.Biome, ActiveSeed, hex.x, hex.y);
+            HexMath.StampDeployableCover(hex, chosen);
+            var dirty = new HashSet<Vector2Int>
+            {
+                new Vector2Int(HexMath.FloorDiv(hex.x, HexMath.ChunkSize), HexMath.FloorDiv(hex.y, HexMath.ChunkSize))
+            };
+            RebuildChunksAndUnits(dirty);
+            coverLabel = HexMath.CoverTypeLabel(chosen);
+            return true;
         }
 
         public void RefreshFogOfWar()
@@ -781,8 +814,13 @@ namespace FactionCommand.World
                     break;
                 }
                 case "COVER":
-                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
+                {
+                    string extraCov = DeployBiomeCoverAtHex(SelectedUnit.AnchorHex, out string covName)
+                        ? $" — DEPLOYED {covName}!"
+                        : "";
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset) + extraCov + " [1 ACTION USED]");
                     break;
+                }
                 case "PRONE":
                     NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.ProneInCover, ActiveSeed, ActivePreset) + " [1 ACTION USED]");
                     break;

@@ -843,7 +843,12 @@ namespace FactionCommand.Turns
                     break;
                 }
                 case ResolutionEventKind.StanceChanged:
-                    if (u != null) Feedback(u.SetStanceAction((UnitStance)ev.intValue, _world.ActiveSeed, _world.ActivePreset));
+                    if (u != null)
+                    {
+                        UnitStance st = (UnitStance)ev.intValue;
+                        if (st == UnitStance.InCover) _world.DeployBiomeCoverAtHex(u.AnchorHex, out _);
+                        Feedback(u.SetStanceAction(st, _world.ActiveSeed, _world.ActivePreset));
+                    }
                     break;
                 case ResolutionEventKind.Fired:
                 {

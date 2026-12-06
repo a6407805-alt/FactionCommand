@@ -211,7 +211,18 @@ namespace FactionCommand.Menu
                     _screenshotWorldMode = true;
                     _screenshotPath = args[i + 1];
                     _screenshotTimer = 1.8f;
-                    EnterTabletopStaging("SKIRMISH — INFINITE HEX FRONTIER", "VANGUARD COALITION  vs  OBSIDIAN DIRECTORATE  ·  1000 PTS", "REACH-2552", WorldBiomePreset.Balanced);
+                    WorldBiomePreset cliPreset = WorldBiomePreset.Balanced;
+                    for (int j = 0; j < args.Length - 1; j++)
+                    {
+                        if (string.Equals(args[j], "--preset", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string pv = args[j + 1].ToLowerInvariant();
+                            if (pv == "desert") cliPreset = WorldBiomePreset.DesertCanyon;
+                            else if (pv == "frozen") cliPreset = WorldBiomePreset.FrozenPeaks;
+                            else if (pv == "volcano") cliPreset = WorldBiomePreset.VolcanicCaldera;
+                        }
+                    }
+                    EnterTabletopStaging("SKIRMISH — INFINITE HEX FRONTIER", "VANGUARD COALITION  vs  OBSIDIAN DIRECTORATE  ·  1000 PTS", "REACH-2552", cliPreset);
                     // Optional --layer <underground|ground|air|orbital> for multi-stratum screenshot verification!
                     for (int j = 0; j < args.Length; j++)
                     {
@@ -1558,7 +1569,11 @@ namespace FactionCommand.Menu
                         lbl.text = unit.Stance == UnitStance.Burrowed ? unit.DigSlopeLabel : "ENTER TILE";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
                         lbl.text = "BROADSIDE";
-                    else if (unit.Profile.canTakeCover) lbl.text = "COVER";
+                    else if (unit.Profile.canTakeCover)
+                    {
+                        bool openTile = _hexWorld != null && !HexMath.SampleTile(_hexWorld.ActiveSeed, _hexWorld.ActivePreset, unit.AnchorHex.x, unit.AnchorHex.y).HasCoverTerrain;
+                        lbl.text = openTile ? "DEPLOY COVER" : "TAKE COVER";
+                    }
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Ground) lbl.text = "HULL DOWN";
                     else lbl.text = "OVERWATCH";
                 }

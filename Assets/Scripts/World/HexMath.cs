@@ -56,7 +56,32 @@ namespace FactionCommand.World
         None = 0,
         PineForest = 1,
         Boulder = 2,
-        RuinedBuilding = 3
+        RuinedBuilding = 3,
+        DeployableCover = 4
+    }
+
+    public enum HexBuildingType
+    {
+        None = 0,
+        Watchtower = 1,       // 1-Hex Command Watchtower
+        FuelSilo = 2,         // 1-Hex Twin Fuel Refinery Silo (+smog)
+        BunkerFort = 3,       // 1-Hex Heavy Casemate Pillbox Fort
+        FactoryHall2Hex = 4,  // 2-Hex Sawtooth Munitions Factory (+smog)
+        Barracks2Hex = 5,     // 2-Hex Military Garrison Barracks & Hangar
+        CitadelHQ3Hex = 6,    // 3-Hex Triangular Command Citadel Fortress
+        PowerPlant3Hex = 7    // 3-Hex Geothermal / Reactor Cooling Tower (+steam/smog)
+    }
+
+    public enum DeployableCoverType
+    {
+        None = 0,
+        Sandbags = 1,         // Stacked burlap sandbags + ammo crate
+        OverturnedLogs = 2,   // Fallen mossy timber logs + stump
+        SnowPile = 3,         // Packed snowbank drift + glacial ice chunks
+        RockPile = 4,         // Jagged stacked boulder cairn wall
+        BrickPile = 5,        // Crumbled red masonry brick rubble wall
+        SandPile = 6,         // Heaped desert sand berm + timber stakes
+        Barricade = 7         // Tactical Aegis concrete jersey barriers + steel shields
     }
 
     public enum WorldBiomePreset
@@ -70,7 +95,7 @@ namespace FactionCommand.World
         StormShattered = 6
     }
 
-    /// <summary>Persistent terrain mutation applied by Natural Disasters or Underground Tunneling.</summary>
+    /// <summary>Persistent terrain mutation applied by Natural Disasters, Underground Tunneling, or Deployable Cover.</summary>
     public struct HexTileMutation
     {
         public int ElevationDelta;
@@ -78,18 +103,26 @@ namespace FactionCommand.World
         public HexBiome BiomeOverride;
         public bool StripProps;
         public bool HasTunnelMound;
+        public bool HasCoverOverride;
+        public DeployableCoverType CoverOverride;
     }
 
     public struct HexTileData
     {
         public int Q;
         public int R;
-        public int Elevation;       // -4..-1 = ravines, 0 = water, 1..14 = extreme stepped mountain & volcano layers
+        public int Elevation;       // -8..-1 = ravines, 0 = water, 1..20 = extreme stepped mountain & volcano layers
         public HexBiome Biome;
         public HexTerrainProp TerrainProp; // Slot 2: 3D cover/terrain prop sharing this hex
         public bool HasForest;
         public bool HasBoulder;
         public bool HasBuilding;
+        public HexBuildingType BuildingType;
+        public Vector2Int BuildingAnchorHex;
+        public int BuildingDir;
+        public int BuildingFootprintSize; // 1, 2, or 3 tiles!
+        public bool IsBuildingAnchor;
+        public DeployableCoverType CoverType;
         public bool HasObjective;   // Slot 4: tactical overlay/objective marker
         public bool HasTunnelMound; // Underground burrowing trail marker
         public bool IsRampPass;     // Carved gradual access ramp up a mountain or down into a ravine
@@ -99,7 +132,7 @@ namespace FactionCommand.World
             ? 0.14f
             : (Elevation < 0 ? Elevation * HexMath.StepHeight : (Elevation == 0 ? 0.14f : Elevation * HexMath.StepHeight));
 
-        public bool HasCoverTerrain => TerrainProp != HexTerrainProp.None;
+        public bool HasCoverTerrain => TerrainProp != HexTerrainProp.None || CoverType != DeployableCoverType.None || HasBuilding;
         public bool IsWaterNavigable => Biome == HexBiome.Water || Biome == HexBiome.DeepOcean;
         public bool IsLavaHazard => Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
         public bool IsImpassableForGround =>
@@ -113,12 +146,17 @@ namespace FactionCommand.World
             get
             {
                 string extra = HasTunnelMound ? " + TUNNEL BOREHOLE" : (IsRampPass ? " + GRADUAL ACCESS RAMP" : "");
+                if (HasBuilding && BuildingType != HexBuildingType.None)
+                    return $"{HexMath.BuildingLabel(BuildingType)} ({BuildingFootprintSize}-HEX BUILDING)" + extra;
+                if (CoverType != DeployableCoverType.None)
+                    return $"DEPLOYABLE COVER: {HexMath.CoverTypeLabel(CoverType)}" + extra;
                 switch (TerrainProp)
                 {
-                    case HexTerrainProp.PineForest:     return "PINE FOREST (DENSE COVER)" + extra;
-                    case HexTerrainProp.Boulder:        return "BOULDER OUTCROP (HARD COVER)" + extra;
-                    case HexTerrainProp.RuinedBuilding: return "INDUSTRIAL BUNKER (COVER + SMOG)" + extra;
-                    default:                            return HasTunnelMound ? "UNDERGROUND TUNNEL BOREHOLE" : (IsRampPass ? "TERRACED ACCESS RAMP (MAX SLOPE ±1)" : "NONE");
+                    case HexTerrainProp.PineForest:      return "PINE FOREST (DENSE COVER)" + extra;
+                    case HexTerrainProp.Boulder:         return "BOULDER OUTCROP (HARD COVER)" + extra;
+                    case HexTerrainProp.RuinedBuilding:  return "FORTIFIED BUNKER (HEAVY COVER)" + extra;
+                    case HexTerrainProp.DeployableCover: return "DEPLOYABLE COVER (+2 SAVE)" + extra;
+                    default:                             return HasTunnelMound ? "UNDERGROUND TUNNEL BOREHOLE" : (IsRampPass ? "TERRACED ACCESS RAMP (MAX SLOPE ±1)" : "NONE");
                 }
             }
         }
@@ -135,7 +173,13 @@ namespace FactionCommand.World
                 if (Biome == HexBiome.FrozenIce) return "WINTER FROZEN ICE (GROUND CROSSABLE)";
                 if (IsRampPass)                  return "SWITCHBACK RAMP (ALL GROUND UNITS CAN CLIMB)";
                 if (Elevation >= 10)             return "HIGH ALPINE SUMMIT (+2 VISION · CLIMB VIA RAMP)";
-                if (HasBuilding)                 return "FORTIFIED COVER (+2 SAVE · SMOG PLUME)";
+                if (HasBuilding)
+                {
+                    string span = BuildingFootprintSize > 1 ? $" · {BuildingFootprintSize}-TILE STRUCTURE" : "";
+                    return $"GARRISON HEAVY COVER (+2 SAVE{span})";
+                }
+                if (CoverType != DeployableCoverType.None)
+                    return $"DEPLOYABLE COVER — {HexMath.CoverTypeLabel(CoverType)} (+2 SAVE)";
                 if (HasForest)                   return "DENSE COVER (+1 SAVE · OBSCURING)";
                 if (HasBoulder)                  return "HARD COVER (+1 SAVE)";
                 if (Biome == HexBiome.Swamp)     return "SWAMP MARSH (-1 MOVE · CONCEALMENT)";
@@ -189,9 +233,103 @@ namespace FactionCommand.World
                 cur.HasBiomeOverride = true;
                 cur.BiomeOverride = delta.BiomeOverride;
             }
-            if (delta.StripProps) cur.StripProps = true;
+            if (delta.StripProps)
+            {
+                cur.StripProps = true;
+                cur.HasCoverOverride = false;
+                cur.CoverOverride = DeployableCoverType.None;
+            }
             if (delta.HasTunnelMound) cur.HasTunnelMound = true;
+            if (delta.HasCoverOverride)
+            {
+                cur.HasCoverOverride = true;
+                cur.CoverOverride = delta.CoverOverride;
+                cur.StripProps = false;
+            }
             Mutations[hex] = cur;
+        }
+
+        public static void StampDeployableCover(Vector2Int hex, DeployableCoverType cover)
+        {
+            Mutations.TryGetValue(hex, out HexTileMutation cur);
+            cur.HasCoverOverride = true;
+            cur.CoverOverride = cover;
+            Mutations[hex] = cur;
+        }
+
+        public static int BuildingFootprint(HexBuildingType type)
+        {
+            switch (type)
+            {
+                case HexBuildingType.None:            return 0;
+                case HexBuildingType.FactoryHall2Hex:
+                case HexBuildingType.Barracks2Hex:    return 2;
+                case HexBuildingType.CitadelHQ3Hex:
+                case HexBuildingType.PowerPlant3Hex:  return 3;
+                default:                              return 1;
+            }
+        }
+
+        public static string BuildingLabel(HexBuildingType type)
+        {
+            switch (type)
+            {
+                case HexBuildingType.Watchtower:      return "COMMAND WATCHTOWER";
+                case HexBuildingType.FuelSilo:        return "REFINERY FUEL SILO";
+                case HexBuildingType.BunkerFort:      return "CASEMATE BUNKER FORT";
+                case HexBuildingType.FactoryHall2Hex: return "MUNITIONS FACTORY HALL";
+                case HexBuildingType.Barracks2Hex:    return "GARRISON BARRACKS & HANGAR";
+                case HexBuildingType.CitadelHQ3Hex:   return "COMMAND CITADEL HQ";
+                case HexBuildingType.PowerPlant3Hex:  return "REACTOR POWER PLANT";
+                default:                              return "STRUCTURE";
+            }
+        }
+
+        public static string CoverTypeLabel(DeployableCoverType cover)
+        {
+            switch (cover)
+            {
+                case DeployableCoverType.Sandbags:       return "SANDBAG BREASTWORK";
+                case DeployableCoverType.OverturnedLogs: return "OVERTURNED TIMBER LOGS";
+                case DeployableCoverType.SnowPile:       return "PACKED SNOW PILE";
+                case DeployableCoverType.RockPile:       return "JAGGED ROCK PILE";
+                case DeployableCoverType.BrickPile:      return "CRUMBLED BRICK PILE";
+                case DeployableCoverType.SandPile:       return "HEAPED SAND PILE";
+                case DeployableCoverType.Barricade:      return "AEGIS DEPLOYABLE BARRICADE";
+                default:                                 return "NONE";
+            }
+        }
+
+        /// <summary>Selects an authentic biome- & season-matched Deployable Cover variation for any tile!</summary>
+        public static DeployableCoverType SelectBiomeCover(HexBiome biome, long seed, int q, int r)
+        {
+            uint v = HashHex(seed, q, r, 557u) % 10u;
+            if (ActiveSeason == WorldSeason.Winter && (biome == HexBiome.SnowPeak || biome == HexBiome.FrozenIce || (biome == HexBiome.Grass && v < 6u)))
+                return v < 7u ? DeployableCoverType.SnowPile : DeployableCoverType.Barricade;
+
+            switch (biome)
+            {
+                case HexBiome.SnowPeak:
+                case HexBiome.FrozenIce:
+                    return v < 7u ? DeployableCoverType.SnowPile : DeployableCoverType.RockPile;
+                case HexBiome.Forest:
+                case HexBiome.Swamp:
+                    return v < 7u ? DeployableCoverType.OverturnedLogs : DeployableCoverType.Sandbags;
+                case HexBiome.Sand:
+                case HexBiome.SandDune:
+                    return v < 5u ? DeployableCoverType.SandPile : (v < 9u ? DeployableCoverType.Sandbags : DeployableCoverType.Barricade);
+                case HexBiome.Highland:
+                case HexBiome.Ravine:
+                case HexBiome.Volcano:
+                    return v < 7u ? DeployableCoverType.RockPile : DeployableCoverType.Barricade;
+                case HexBiome.Badlands:
+                    return v < 6u ? DeployableCoverType.BrickPile : (v < 8u ? DeployableCoverType.RockPile : DeployableCoverType.Sandbags);
+                default: // Grass / Frontier plains — rich mix of Sandbags, Brick Piles, Overturned Logs & Aegis Barricades!
+                    if (v < 4u) return DeployableCoverType.Sandbags;
+                    if (v < 6u) return DeployableCoverType.BrickPile;
+                    if (v < 8u) return DeployableCoverType.OverturnedLogs;
+                    return DeployableCoverType.Barricade;
+            }
         }
 
         public static void StampTunnelHex(Vector2Int hex)
@@ -595,19 +733,15 @@ namespace FactionCommand.World
                              (volcNoise > volcThreshold - 0.055f && elevF >= 6.5f && !inOriginSafe && !isShowcaseBay);
         }
 
-        /// <summary>
-        /// Samples dramatic yet gradually terraced Heroscape-style terrain across the infinite world:
-        /// deep ravines (Lv -8..-1) with dual access ramps, coastal bays &amp; deep oceans, rolling sand dunes,
-        /// lush forests, ruined bunkers, active smoking volcanoes, and towering gradual alpine peaks (up to Lv 20).
-        /// </summary>
-        public static HexTileData SampleTile(long seed, WorldBiomePreset preset, int q, int r)
+        private static void EvaluateBaseTile(
+            long seed, WorldBiomePreset preset, int q, int r,
+            out int elevation, out HexBiome biome, out float moisture, out bool isRampPass)
         {
             Vector3 wp = HexToWorld(q, r);
             EvaluateSmoothTerrainField(seed, preset, q, r, wp,
-                out float elevF, out float moisture, out float temp, out float duneWave,
-                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay);
+                out float elevF, out moisture, out float temp, out float duneWave,
+                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out isRampPass, out bool isShowcaseBay);
 
-            // Universal gentle 1-ring topographic smoothing (prevents ANY sheer vertical sinkholes or abrupt cliff spikes!)
             if (!isShowcaseBay && !isVolcanoCenter)
             {
                 float sum = elevF * 2.5f;
@@ -620,9 +754,6 @@ namespace FactionCommand.World
                 }
                 elevF = sum / 8.5f;
             }
-
-            int elevation;
-            HexBiome biome;
 
             if (isShowcaseBay)
             {
@@ -675,21 +806,166 @@ namespace FactionCommand.World
                 else
                     biome = HexBiome.Grass;
             }
+        }
 
-            // Slot 2 Terrain Props: Forests, Boulders, and Industrial Smog-Emitting Ruined Buildings (keep ramps clear!)
+        private static bool IsBuildableFoundation(HexBiome biome, int elev, bool isRampPass)
+        {
+            if (isRampPass) return false;
+            if (elev < 1 || elev > 8) return false;
+            return biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+                   biome != HexBiome.Ravine && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
+        }
+
+        /// <summary>
+        /// O(1) deterministic 4x4 Building District evaluator:
+        /// Each 4x4 district hosts at most one 1-Hex, 2-Hex, or 3-Hex architectural building whose entire
+        /// multi-tile footprint fits cleanly inside the district with zero cross-district overlap!
+        /// </summary>
+        private static bool TrySampleDistrictBuilding(
+            long seed, WorldBiomePreset preset, int q, int r,
+            out HexBuildingType bType, out Vector2Int anchorHex, out int dirIdx, out int footprintSize, out int padElevation)
+        {
+            bType = HexBuildingType.None;
+            anchorHex = Vector2Int.zero;
+            dirIdx = 0;
+            footprintSize = 0;
+            padElevation = 0;
+
+            int cellQ = FloorDiv(q, 4);
+            int cellR = FloorDiv(r, 4);
+
+            // Keep exact origin spawn hex (0,0) clear, while placing showcase multi-hex buildings in adjacent districts!
+            bool isShowcaseCitadel = (cellQ == -1 && cellR == 0);
+            bool isShowcaseFactory = (cellQ == 0 && cellR == 1);
+            bool isShowcaseBarracks = (cellQ == 1 && cellR == 0);
+            bool isShowcasePower = (cellQ == -1 && cellR == 1);
+            bool isShowcaseTower = (cellQ == 0 && cellR == 0);
+
+            uint cellHash = HashHex(seed, cellQ, cellR, 743u);
+            if (!isShowcaseCitadel && !isShowcaseFactory && !isShowcaseBarracks && !isShowcasePower && !isShowcaseTower)
+            {
+                if ((cellHash % 100u) >= 56u) return false;
+            }
+
+            // Anchor strictly inside {1..2} x {1..2} so anchor + any axial neighbor is 100% inside this 4x4 district!
+            int localAQ = isShowcaseTower ? 2 : (1 + (int)((cellHash >> 8) & 1u));
+            int localAR = isShowcaseTower ? 1 : (1 + (int)((cellHash >> 9) & 1u));
+            anchorHex = new Vector2Int(cellQ * 4 + localAQ, cellR * 4 + localAR);
+            dirIdx = (int)((cellHash >> 10) % 6u);
+
+            if (isShowcaseCitadel)       bType = HexBuildingType.CitadelHQ3Hex;
+            else if (isShowcaseFactory)  bType = HexBuildingType.FactoryHall2Hex;
+            else if (isShowcaseBarracks) bType = HexBuildingType.Barracks2Hex;
+            else if (isShowcasePower)    bType = HexBuildingType.PowerPlant3Hex;
+            else if (isShowcaseTower)    bType = HexBuildingType.Watchtower;
+            else
+            {
+                uint typeRoll = (cellHash >> 16) % 100u;
+                if (typeRoll < 16u)      bType = HexBuildingType.CitadelHQ3Hex;
+                else if (typeRoll < 30u) bType = HexBuildingType.PowerPlant3Hex;
+                else if (typeRoll < 48u) bType = HexBuildingType.FactoryHall2Hex;
+                else if (typeRoll < 64u) bType = HexBuildingType.Barracks2Hex;
+                else if (typeRoll < 78u) bType = HexBuildingType.Watchtower;
+                else if (typeRoll < 90u) bType = HexBuildingType.FuelSilo;
+                else                     bType = HexBuildingType.BunkerFort;
+            }
+
+            // Quick reject if (q,r) is not even part of this district's footprint
+            Vector2Int p0 = anchorHex;
+            Vector2Int p1 = anchorHex + AxialDirections[dirIdx];
+            Vector2Int p2 = anchorHex + AxialDirections[(dirIdx + 1) % 6];
+            footprintSize = BuildingFootprint(bType);
+
+            bool inFootprint = (q == p0.x && r == p0.y)
+                || (footprintSize >= 2 && q == p1.x && r == p1.y)
+                || (footprintSize >= 3 && q == p2.x && r == p2.y);
+            if (!inFootprint) return false;
+
+            // Validate terrain buildability for all footprint hexes (gracefully downgrade 3-hex -> 2-hex -> 1-hex if coast/cliff cuts in)
+            EvaluateBaseTile(seed, preset, p0.x, p0.y, out int e0, out HexBiome b0, out _, out bool r0);
+            if (!IsBuildableFoundation(b0, e0, r0)) return false;
+
+            if (footprintSize >= 2)
+            {
+                EvaluateBaseTile(seed, preset, p1.x, p1.y, out int e1, out HexBiome b1, out _, out bool r1);
+                bool ok1 = IsBuildableFoundation(b1, e1, r1) && Mathf.Abs(e1 - e0) <= 1;
+                bool ok2 = false;
+                if (footprintSize == 3 && ok1)
+                {
+                    EvaluateBaseTile(seed, preset, p2.x, p2.y, out int e2, out HexBiome b2, out _, out bool r2);
+                    ok2 = IsBuildableFoundation(b2, e2, r2) && Mathf.Abs(e2 - e0) <= 1;
+                }
+
+                if (footprintSize == 3 && !ok2)
+                {
+                    // Downgrade cleanly to 2-hex or 1-hex if third hex hits water/cliff!
+                    if (ok1)
+                    {
+                        bType = (cellHash & 1u) == 0u ? HexBuildingType.FactoryHall2Hex : HexBuildingType.Barracks2Hex;
+                        footprintSize = 2;
+                        if (q == p2.x && r == p2.y) return false;
+                    }
+                    else
+                    {
+                        bType = HexBuildingType.BunkerFort;
+                        footprintSize = 1;
+                        if (q != p0.x || r != p0.y) return false;
+                    }
+                }
+                else if (footprintSize == 2 && !ok1)
+                {
+                    bType = HexBuildingType.FuelSilo;
+                    footprintSize = 1;
+                    if (q != p0.x || r != p0.y) return false;
+                }
+            }
+
+            padElevation = e0;
+            return true;
+        }
+
+        /// <summary>
+        /// Samples dramatic yet gradually terraced Heroscape-style terrain across the infinite world:
+        /// multi-hex 3D buildings (1-, 2-, and 3-tile footprints), 7 biome-matched deployable cover variations,
+        /// deep ravines (Lv -8..-1) with dual access ramps, coastal bays &amp; deep oceans, rolling sand dunes,
+        /// lush forests, active smoking volcanoes, and towering gradual alpine peaks (up to Lv 20).
+        /// </summary>
+        public static HexTileData SampleTile(long seed, WorldBiomePreset preset, int q, int r)
+        {
+            Vector3 wp = HexToWorld(q, r);
+            EvaluateBaseTile(seed, preset, q, r, out int elevation, out HexBiome biome, out float moisture, out bool isRampPass);
+
+            // Check O(1) 4x4 Building District first — multi-hex buildings level their foundation pad to anchor elevation!
+            bool hasForest = false;
+            bool hasBoulder = false;
+            bool hasBuilding = false;
+            HexBuildingType buildingType = HexBuildingType.None;
+            Vector2Int buildingAnchor = Vector2Int.zero;
+            int buildingDir = 0;
+            int buildingFootprint = 0;
+            bool isBuildingAnchor = false;
+            DeployableCoverType coverType = DeployableCoverType.None;
+            HexTerrainProp terrainProp = HexTerrainProp.None;
+
+            if (TrySampleDistrictBuilding(seed, preset, q, r,
+                out buildingType, out buildingAnchor, out buildingDir, out buildingFootprint, out int padElev))
+            {
+                elevation = padElev;
+                hasBuilding = true;
+                isBuildingAnchor = (q == buildingAnchor.x && r == buildingAnchor.y);
+                terrainProp = HexTerrainProp.RuinedBuilding;
+            }
+
+            // Slot 2 Terrain Props: Forests, Biome-Matched Deployable Cover, and Boulders (keep ramps & buildings clear!)
             float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
             float nx = wp.x * 0.052f;
             float nz = wp.z * 0.052f;
             float propRoll = Hash01(seed, q, r, 709u);
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
-            bool hasForest = false;
-            bool hasBoulder = false;
-            bool hasBuilding = false;
-            HexTerrainProp terrainProp = HexTerrainProp.None;
 
-            if (!isRampPass && (biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 4)
+            if (!hasBuilding && !isRampPass && (biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 4)
             {
-                if (moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.38f && distOrigin > 2.2f)
+                if (moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.34f && distOrigin > 2.2f)
                 {
                     hasForest = true;
                     biome = HexBiome.Forest;
@@ -697,35 +973,33 @@ namespace FactionCommand.World
                 }
             }
 
-            bool canHostProp = !isRampPass && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
-                               biome != HexBiome.Ravine && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
-            if (terrainProp == HexTerrainProp.None && canHostProp && elevation <= 7 && distOrigin > 2.0f)
+            bool canHostProp = !hasBuilding && !isRampPass && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+                               biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
+            if (terrainProp == HexTerrainProp.None && canHostProp && elevation <= 12 && distOrigin > 1.8f)
             {
-                if (propRoll > 0.915f && elevation >= 1 && elevation <= 5)
+                if (propRoll > 0.875f)
                 {
-                    hasBuilding = true;
-                    terrainProp = HexTerrainProp.RuinedBuilding;
+                    // Biome- & Season-matched Deployable Cover (Sandbags, Logs, Snow Pile, Rock Pile, Brick Pile, Sand Pile, Barricade!)
+                    coverType = SelectBiomeCover(biome, seed, q, r);
+                    terrainProp = HexTerrainProp.DeployableCover;
                 }
-                else if (propRoll > 0.84f)
+                else if (propRoll > 0.815f && biome != HexBiome.Ravine && elevation <= 8)
                 {
                     hasBoulder = true;
                     terrainProp = HexTerrainProp.Boulder;
                 }
             }
 
-            // Guarantee showcase ruined industrial bunkers near origin for immediate cover + smog!
-            if ((q == -1 && r == 0) || (q == 2 && r == -2))
+            // Guarantee showcase biome Deployable Cover variations near origin for immediate tactical cover!
+            if (!hasBuilding && !hasForest && canHostProp)
             {
-                if (biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow)
-                {
-                    hasForest = false;
-                    hasBoulder = false;
-                    hasBuilding = true;
-                    terrainProp = HexTerrainProp.RuinedBuilding;
-                }
+                if (q == -1 && r == 0)      { coverType = DeployableCoverType.Sandbags;       terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
+                else if (q == 2 && r == -2) { coverType = DeployableCoverType.Barricade;      terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
+                else if (q == 1 && r == -1) { coverType = DeployableCoverType.BrickPile;      terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
+                else if (q == -2 && r == 1) { coverType = DeployableCoverType.OverturnedLogs; terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
             }
 
-            // Apply persistent Natural Disaster, Spreading Lava & Underground Tunnel mutations!
+            // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel & Player-Deployed Cover mutations!
             bool hasTunnelMound = false;
             if (Mutations.TryGetValue(new Vector2Int(q, r), out HexTileMutation mut))
             {
@@ -736,12 +1010,23 @@ namespace FactionCommand.World
                     hasForest = false;
                     hasBoulder = false;
                     hasBuilding = false;
+                    buildingType = HexBuildingType.None;
+                    buildingFootprint = 0;
+                    isBuildingAnchor = false;
+                    coverType = DeployableCoverType.None;
                     terrainProp = HexTerrainProp.None;
+                }
+                if (mut.HasCoverOverride && mut.CoverOverride != DeployableCoverType.None && !hasBuilding)
+                {
+                    hasForest = false;
+                    hasBoulder = false;
+                    coverType = mut.CoverOverride;
+                    terrainProp = HexTerrainProp.DeployableCover;
                 }
                 hasTunnelMound = mut.HasTunnelMound;
             }
 
-            // Apply live 4-Season terraforming (Winter freezes coastal water & drops snowline; Summer melts snow!)
+            // Apply live 4-Season terraforming (Winter freezes coastal water, drops snowline & snow-covers ground props!)
             if (ActiveSeason == WorldSeason.Winter)
             {
                 if (biome == HexBiome.Water)
@@ -750,6 +1035,10 @@ namespace FactionCommand.World
                     biome = HexBiome.SnowPeak;
                 else if (biome == HexBiome.Grass && elevation >= 4 && !hasForest)
                     biome = HexBiome.SnowPeak;
+
+                // Natural Sand/Rock cover piles in snowed-over hexes morph into Packed Snow Piles in Winter!
+                if (coverType == DeployableCoverType.SandPile && biome == HexBiome.SnowPeak)
+                    coverType = DeployableCoverType.SnowPile;
             }
             else if (ActiveSeason == WorldSeason.Summer)
             {
@@ -780,6 +1069,12 @@ namespace FactionCommand.World
                 HasForest = hasForest,
                 HasBoulder = hasBoulder,
                 HasBuilding = hasBuilding,
+                BuildingType = buildingType,
+                BuildingAnchorHex = buildingAnchor,
+                BuildingDir = buildingDir,
+                BuildingFootprintSize = buildingFootprint,
+                IsBuildingAnchor = isBuildingAnchor,
+                CoverType = coverType,
                 HasObjective = hasObjective,
                 HasTunnelMound = hasTunnelMound,
                 IsRampPass = isRampPass,
