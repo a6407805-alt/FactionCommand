@@ -49,6 +49,8 @@ namespace FactionCommand.World
         private WeatherAndWindSystem _weather;
         private HexFogOfWarSystem _fog;
         private NaturalDisasterSystem _disasters;
+        private ArtilleryStrikeSystem _artillery;
+        private int _artilleryBarrageCount;
         private OrbitalLayerSystem _orbital;
         private UndergroundXRaySystem _xray;
         private InfantryThirdPersonAimSystem _ots;
@@ -114,6 +116,9 @@ namespace FactionCommand.World
             _disasters = FindFirstObjectByType<NaturalDisasterSystem>();
             if (_disasters == null) _disasters = new GameObject("NaturalDisasterSystem").AddComponent<NaturalDisasterSystem>();
 
+            _artillery = FindFirstObjectByType<ArtilleryStrikeSystem>();
+            if (_artillery == null) _artillery = new GameObject("ArtilleryStrikeSystem").AddComponent<ArtilleryStrikeSystem>();
+
             _orbital = FindFirstObjectByType<OrbitalLayerSystem>();
             if (_orbital == null) _orbital = new GameObject("OrbitalLayerSystem").AddComponent<OrbitalLayerSystem>();
 
@@ -150,6 +155,8 @@ namespace FactionCommand.World
             _weather?.InitializeForWorld(ActiveSeed, ActivePreset);
             _fog?.ResetForNewWorld();
             _disasters?.ResetForWorld();
+            _artillery?.ResetForWorld();
+            _artilleryBarrageCount = 0;
             _orbital?.InitializeForWorld(ActiveSeed);
             _xray?.InitializeForWorld(ActiveSeed, ActivePreset);
 
@@ -283,6 +290,16 @@ namespace FactionCommand.World
         public void TriggerNaturalDisaster()
         {
             _disasters?.TriggerNextDisaster(_streamFocus, this);
+        }
+
+        /// <summary>HUD ARTILLERY button: shells the hovered hex (or the camera focus) and terraforms on every impact.</summary>
+        public void CallArtilleryStrike()
+        {
+            if (_artillery == null) return;
+            Vector2Int target = HasHoveredTile ? new Vector2Int(HoveredTile.Q, HoveredTile.R) : HexMath.WorldToHex(_streamFocus);
+            _artilleryBarrageCount++;
+            NotifyFeedback($"ARTILLERY INBOUND ON HEX ({target.x}, {target.y})!");
+            _artillery.CallBarrage(target, _artilleryBarrageCount, this, attackerTeam: 0);
         }
 
         /// <summary>Spawns a Player-Deployed Recon Satellite on the hovered open Orbital hex (or near the Sovereign Cruiser), granting +5 Fog-of-War vision!</summary>
@@ -701,7 +718,7 @@ namespace FactionCommand.World
             return best;
         }
 
-        private void NotifyFeedback(string msg)
+        public void NotifyFeedback(string msg)
         {
             LastActionFeedback = msg;
             OnUnitSelectionOrFeedbackChanged?.Invoke(SelectedUnit, msg);
