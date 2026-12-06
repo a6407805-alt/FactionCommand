@@ -37,7 +37,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.2";
+            PlayerSettings.bundleVersion = "0.1.4";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;
@@ -90,8 +90,9 @@ namespace FactionCommand.EditorTools
                 return;
             }
 
-            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitBase.mat", litShader, emissive: false);
-            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitEmissive.mat", litShader, emissive: true);
+            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitBase.mat", litShader, emissive: false, bumped: false);
+            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitEmissive.mat", litShader, emissive: true, bumped: false);
+            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitBump.mat", litShader, emissive: false, bumped: true);
 
             // Also add Universal Render Pipeline/Lit to GraphicsSettings Always Included Shaders so Unity never strips it
             var graphicsAsset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
@@ -121,7 +122,7 @@ namespace FactionCommand.EditorTools
             }
         }
 
-        private static void CreateOrUpdateTemplateMat(string assetPath, Shader shader, bool emissive)
+        private static void CreateOrUpdateTemplateMat(string assetPath, Shader shader, bool emissive, bool bumped)
         {
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
             if (mat == null)
@@ -133,12 +134,21 @@ namespace FactionCommand.EditorTools
             {
                 mat.shader = shader;
             }
-            mat.SetColor("_BaseColor", new Color(0.5f, 0.5f, 0.5f, 1f));
+            mat.SetColor("_BaseColor", new Color(0.85f, 0.85f, 0.85f, 1f));
             if (emissive)
             {
                 mat.EnableKeyword("_EMISSION");
                 mat.SetColor("_EmissionColor", new Color(0.2f, 0.5f, 0.9f, 1f));
                 mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            }
+            if (bumped)
+            {
+                mat.EnableKeyword("_NORMALMAP");
+                Texture2D nrm = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/HexTextures/Tex_GrassFlock_Normal.png");
+                Texture2D alb = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/HexTextures/Tex_GrassFlock_Albedo.png");
+                if (alb != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", alb);
+                if (nrm != null && mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", nrm);
+                if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 1f);
             }
             EditorUtility.SetDirty(mat);
         }

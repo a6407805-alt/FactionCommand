@@ -75,6 +75,7 @@ namespace FactionCommand.Core
 
         private static Material _cachedLitTemplate;
         private static Material _cachedEmissiveTemplate;
+        private static Material _cachedBumpTemplate;
 
         public static Color Hex(string hex)
         {
@@ -130,6 +131,46 @@ namespace FactionCommand.Core
             return mat;
         }
 
+        /// <summary>
+        /// Creates a textured URP Lit PBR material (Albedo + Tangent Normal Map) by cloning baked Resources
+        /// template materials so _NORMALMAP and _BASEMAP variants survive Unity build shader stripping.
+        /// </summary>
+        public static Material CreateUrpLitTextured(string name, Color tint, string albedoResource, string normalResource,
+            float metallic = 0.05f, float smoothness = 0.25f, float bumpScale = 0.9f, float tiling = 1f, Color? emission = null)
+        {
+            Texture2D albedo = string.IsNullOrEmpty(albedoResource) ? null : Resources.Load<Texture2D>(albedoResource);
+            Texture2D normal = string.IsNullOrEmpty(normalResource) ? null : Resources.Load<Texture2D>(normalResource);
+
+            Material template = (normal != null && !emission.HasValue) ? LoadBumpTemplate()
+                              : (emission.HasValue ? LoadEmissiveTemplate() : LoadLitTemplate());
+            Material mat = template != null ? new Material(template) : CreateUrpLit(name, tint, metallic, smoothness, emission);
+            if (mat == null) return null;
+
+            mat.name = name;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+
+            if (albedo != null && mat.HasProperty("_BaseMap"))
+            {
+                mat.SetTexture("_BaseMap", albedo);
+                mat.SetTextureScale("_BaseMap", new Vector2(tiling, tiling));
+            }
+            if (normal != null && mat.HasProperty("_BumpMap"))
+            {
+                mat.EnableKeyword("_NORMALMAP");
+                mat.SetTexture("_BumpMap", normal);
+                mat.SetTextureScale("_BumpMap", new Vector2(tiling, tiling));
+                if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", bumpScale);
+            }
+            if (emission.HasValue && mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", emission.Value);
+            }
+            return mat;
+        }
+
         private static Material LoadLitTemplate()
         {
             if (_cachedLitTemplate == null)
@@ -142,6 +183,13 @@ namespace FactionCommand.Core
             if (_cachedEmissiveTemplate == null)
                 _cachedEmissiveTemplate = Resources.Load<Material>("FC_UrpLitEmissive");
             return _cachedEmissiveTemplate ?? LoadLitTemplate();
+        }
+
+        private static Material LoadBumpTemplate()
+        {
+            if (_cachedBumpTemplate == null)
+                _cachedBumpTemplate = Resources.Load<Material>("FC_UrpLitBump");
+            return _cachedBumpTemplate ?? LoadLitTemplate();
         }
     }
 }

@@ -1,15 +1,21 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using FactionCommand.Core;
+using FactionCommand.Factions;
+using FactionCommand.Units;
 
 namespace FactionCommand.World
 {
     /// <summary>
-    /// Streams an infinite Minecraft-seeded Heroscape-style 3D hex world around the active camera focus.
-    /// Dynamically builds and recycles 10x10 hex chunks with zero border wall, highlights the hovered hex tile,
-    /// and places starter tabletop squads cleanly onto dry terrain near the origin.
+    /// Streams an infinite Minecraft-seeded Heroscape-style 3D hex world (using Blender-sculpted FBX tiles & props)
+    /// and manages the 4-slot hex architecture:
+    ///   Slot 1: Base Hex Tile (Grass/Sand/Water/Rock/Snow)
+    ///   Slot 2: 3D Terrain / Cover Prop (PineForest/Boulder/RuinedBuilding)
+    ///   Slot 3: Multi-Domain Animated Units (Ground / Air / Space + variable hex footprints)
+    ///   Slot 4: Tactical Overlays (Objectives, Hex Hover Cursor, Selection Rings)
     /// </summary>
     public class InfiniteHexWorld : MonoBehaviour
     {
@@ -23,13 +29,19 @@ namespace FactionCommand.World
         public HexTileData HoveredTile { get; private set; }
         public bool HasHoveredTile { get; private set; }
 
-        public event Action<HexTileData> OnHoveredTileChanged;
+        public readonly HexOccupancyGrid Occupancy = new HexOccupancyGrid();
+        public readonly List<TacticalUnitController> Units = new List<TacticalUnitController>();
+        public TacticalUnitController SelectedUnit { get; private set; }
+        public string LastActionFeedback { get; private set; } = "Click a unit to select, click a hex to move, or use the Unit Command buttons.";
 
-        private const int StreamRadiusChunks = 3; // 7x7 chunks = 4,900 live beveled 3D hexes around camera
+        public event Action<HexTileData> OnHoveredTileChanged;
+        public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
+
+        private const int StreamRadiusChunks = 3;
         private const int MaxChunksPerFrame = 3;
 
         private Transform _chunksRoot;
-        private Transform _squadsRoot;
+        private Transform _unitsRoot;
         private Transform _hoverRing;
         private Material[] _chunkMaterials;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
@@ -56,22 +68,22 @@ namespace FactionCommand.World
             _chunksRoot = new GameObject("InfiniteHexChunks").transform;
             _chunksRoot.SetParent(transform, false);
 
-            _squadsRoot = new GameObject("TabletopSquads").transform;
-            _squadsRoot.SetParent(transform, false);
+            _unitsRoot = new GameObject("TacticalUnits").transform;
+            _unitsRoot.SetParent(transform, false);
 
             _chunkMaterials = new Material[HexChunkBuilder.SubmeshCount];
-            _chunkMaterials[HexChunkBuilder.MatWater]      = FactionCommandPalette.CreateUrpLit("HexWater",      FactionCommandPalette.HexWater,      0.15f, 0.78f, FactionCommandPalette.HexWaterGlow * 0.45f);
-            _chunkMaterials[HexChunkBuilder.MatSandTop]    = FactionCommandPalette.CreateUrpLit("HexSandTop",    FactionCommandPalette.HexSandTop,    0.04f, 0.18f);
-            _chunkMaterials[HexChunkBuilder.MatSandWall]   = FactionCommandPalette.CreateUrpLit("HexSandWall",   FactionCommandPalette.HexSandWall,   0.05f, 0.15f);
-            _chunkMaterials[HexChunkBuilder.MatGrassTop]   = FactionCommandPalette.CreateUrpLit("HexGrassTop",   FactionCommandPalette.HexGrassTop,   0.02f, 0.16f);
-            _chunkMaterials[HexChunkBuilder.MatEarthWall]  = FactionCommandPalette.CreateUrpLit("HexEarthWall",  FactionCommandPalette.HexEarthWall,  0.04f, 0.12f);
-            _chunkMaterials[HexChunkBuilder.MatRockTop]    = FactionCommandPalette.CreateUrpLit("HexRockTop",    FactionCommandPalette.HexRockTop,    0.10f, 0.25f);
-            _chunkMaterials[HexChunkBuilder.MatRockWall]   = FactionCommandPalette.CreateUrpLit("HexRockWall",   FactionCommandPalette.HexRockWall,   0.12f, 0.20f);
-            _chunkMaterials[HexChunkBuilder.MatSnowTop]    = FactionCommandPalette.CreateUrpLit("HexSnowTop",    FactionCommandPalette.HexSnowTop,    0.05f, 0.42f);
-            _chunkMaterials[HexChunkBuilder.MatTreeTrunk]  = FactionCommandPalette.CreateUrpLit("HexTreeTrunk",  FactionCommandPalette.HexTreeTrunk,  0.02f, 0.12f);
-            _chunkMaterials[HexChunkBuilder.MatPineDark]   = FactionCommandPalette.CreateUrpLit("HexPineDark",   FactionCommandPalette.HexPineDark,   0.02f, 0.18f);
-            _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLit("HexPineLight",  FactionCommandPalette.HexPineLight,  0.02f, 0.22f);
-            _chunkMaterials[HexChunkBuilder.MatForestBase] = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.15f, 0.30f);
+            _chunkMaterials[HexChunkBuilder.MatWater]      = FactionCommandPalette.CreateUrpLitTextured("HexWater",      FactionCommandPalette.IvoryLight,    "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.14f, 0.86f, 1.15f, 1.2f, FactionCommandPalette.HexWaterGlow * 0.35f);
+            _chunkMaterials[HexChunkBuilder.MatSandTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSandTop",    FactionCommandPalette.IvoryLight,    "HexTextures/Tex_SandCarved_Albedo",   "HexTextures/Tex_SandCarved_Normal",   0.02f, 0.20f, 1.10f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatSandWall]   = FactionCommandPalette.CreateUrpLitTextured("HexSandWall",   FactionCommandPalette.HexSandTop,    "HexTextures/Tex_SandCarved_Albedo",   "HexTextures/Tex_SandCarved_Normal",   0.04f, 0.16f, 0.90f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatGrassTop]   = FactionCommandPalette.CreateUrpLitTextured("HexGrassTop",   FactionCommandPalette.IvoryLight,    "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.14f, 1.25f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatEarthWall]  = FactionCommandPalette.CreateUrpLitTextured("HexEarthWall",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.02f, 0.12f, 1.15f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRockTop]    = FactionCommandPalette.CreateUrpLitTextured("HexRockTop",    FactionCommandPalette.IvoryLight,    "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.08f, 0.28f, 1.30f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatRockWall]   = FactionCommandPalette.CreateUrpLitTextured("HexRockWall",   FactionCommandPalette.HexRockTop,    "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.10f, 0.22f, 1.10f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatSnowTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSnowTop",    FactionCommandPalette.HexSnowTop,    null,                                  "HexTextures/Tex_SandCarved_Normal",   0.04f, 0.48f, 0.45f, 1.0f);
+            _chunkMaterials[HexChunkBuilder.MatTreeTrunk]  = FactionCommandPalette.CreateUrpLitTextured("HexTreeTrunk",  FactionCommandPalette.HexTreeTrunk,  "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.02f, 0.12f, 0.90f, 1.6f);
+            _chunkMaterials[HexChunkBuilder.MatPineDark]   = FactionCommandPalette.CreateUrpLitTextured("HexPineDark",   FactionCommandPalette.HexPineLight,  "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.16f, 1.35f, 1.6f);
+            _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLitTextured("HexPineLight",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.20f, 1.35f, 1.6f);
+            _chunkMaterials[HexChunkBuilder.MatForestBase] = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.18f, 0.38f);
             _chunkMaterials[HexChunkBuilder.MatObjective]  = FactionCommandPalette.CreateUrpLit("HexObjective",  FactionCommandPalette.TacticalTeal,  0.10f, 0.50f, FactionCommandPalette.TacticalTeal * 1.9f);
 
             BuildHoverCursor();
@@ -90,26 +102,22 @@ namespace FactionCommand.World
             _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
 
             _chunksRoot.gameObject.SetActive(true);
-            _squadsRoot.gameObject.SetActive(true);
+            _unitsRoot.gameObject.SetActive(true);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(true);
 
-            // Synchronously build the immediate 3x3 center chunks so the first frame is 100% populated immediately
             UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 1);
-            SpawnStarterSquadsOnHexes();
+            SpawnCombinedArmsShowcase();
         }
 
         public void HideWorld()
         {
             IsWorldActive = false;
             if (_chunksRoot != null) _chunksRoot.gameObject.SetActive(false);
-            if (_squadsRoot != null) _squadsRoot.gameObject.SetActive(false);
+            if (_unitsRoot != null) _unitsRoot.gameObject.SetActive(false);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
         }
 
-        public void SetStreamingFocus(Vector3 worldFocus)
-        {
-            _streamFocus = worldFocus;
-        }
+        public void SetStreamingFocus(Vector3 worldFocus) => _streamFocus = worldFocus;
 
         private void Update()
         {
@@ -128,8 +136,237 @@ namespace FactionCommand.World
             }
 
             UpdateHexHover();
+            HandleMouseAndTabSelection();
         }
 
+        // ------------------------------------------------------------------ Multi-Domain Selection & Orders
+        private void HandleMouseAndTabSelection()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null && kb.tabKey.wasPressedThisFrame)
+                CycleSelectedPlayerUnit();
+
+            Mouse mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
+
+            Camera cam = Camera.main;
+            if (cam == null) return;
+
+            Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
+            // 1. Check direct click on any 3D unit (Ground, Air, or Space!)
+            if (Physics.Raycast(ray, out RaycastHit hit, 260f))
+            {
+                TacticalUnitController clickedUnit = hit.collider.GetComponentInParent<TacticalUnitController>();
+                if (clickedUnit != null)
+                {
+                    if (clickedUnit.TeamId == 0)
+                    {
+                        SelectUnit(clickedUnit, $"SELECTED {clickedUnit.DisplayName.ToUpperInvariant()} ({clickedUnit.Profile.domainLayer} · {FootprintText(clickedUnit.Profile.footprint)})");
+                        return;
+                    }
+                    else if (SelectedUnit != null && SelectedUnit.TeamId == 0)
+                    {
+                        SelectedUnit.FireWeaponAt(clickedUnit.transform.position);
+                        NotifyFeedback($"{SelectedUnit.DisplayName} FIRING ON {clickedUnit.DisplayName}!");
+                        return;
+                    }
+                }
+            }
+
+            // 2. Otherwise issue a MOVE order to the hovered hex for the selected player unit
+            if (SelectedUnit != null && SelectedUnit.TeamId == 0 && HasHoveredTile)
+            {
+                Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
+                if (dest == SelectedUnit.AnchorHex) return;
+
+                if (Occupancy.CanPlaceUnit(SelectedUnit, dest, SelectedUnit.Facing, ActiveSeed, ActivePreset, out string reason))
+                {
+                    Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
+                    SelectedUnit.MoveToHex(dest, ActiveSeed, ActivePreset);
+                    NotifyFeedback($"{SelectedUnit.DisplayName} MOVING TO HEX ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
+                    OnHoveredTileChanged?.Invoke(HoveredTile);
+                }
+                else
+                {
+                    NotifyFeedback(reason);
+                }
+            }
+        }
+
+        public void CycleSelectedPlayerUnit()
+        {
+            var friendly = Units.FindAll(u => u != null && u.TeamId == 0);
+            if (friendly.Count == 0) return;
+            int idx = friendly.IndexOf(SelectedUnit);
+            TacticalUnitController next = friendly[(idx + 1) % friendly.Count];
+            SelectUnit(next, $"SELECTED {next.DisplayName.ToUpperInvariant()} ({next.Profile.domainLayer} · {FootprintText(next.Profile.footprint)})");
+        }
+
+        public void SelectUnit(TacticalUnitController unit, string message)
+        {
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i] != null) Units[i].SetSelected(Units[i] == unit);
+            SelectedUnit = unit;
+            NotifyFeedback(message);
+        }
+
+        public void ExecuteSelectedUnitAction(string actionKey)
+        {
+            if (SelectedUnit == null)
+            {
+                NotifyFeedback("Select a unit first (click a unit or press TAB).");
+                return;
+            }
+
+            switch (actionKey)
+            {
+                case "FIRE":
+                {
+                    TacticalUnitController target = FindNearestEnemy(SelectedUnit.transform.position);
+                    Vector3 aimPos = target != null
+                        ? target.transform.position
+                        : (HasHoveredTile ? HexMath.HexToWorld(HoveredTile.Q, HoveredTile.R, HoveredTile.TopY) : SelectedUnit.transform.position + SelectedUnit.transform.forward * 6f);
+                    SelectedUnit.FireWeaponAt(aimPos);
+                    string wLabel = SelectedUnit.Profile.unitClass == UnitClass.Space ? "ORBITAL BARRAGE" : "WEAPON FIRE";
+                    NotifyFeedback($"{SelectedUnit.DisplayName}: {wLabel}" + (target != null ? $" -> {target.DisplayName}!" : "!"));
+                    break;
+                }
+                case "COVER":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset));
+                    break;
+                case "PRONE":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.ProneInCover, ActiveSeed, ActivePreset));
+                    break;
+                case "BRACE":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Braced, ActiveSeed, ActivePreset));
+                    break;
+                case "OVERWATCH":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.HoverOverwatch, ActiveSeed, ActivePreset));
+                    break;
+                case "STAND":
+                    NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.Standing, ActiveSeed, ActivePreset));
+                    break;
+            }
+
+            if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
+        }
+
+        private TacticalUnitController FindNearestEnemy(Vector3 from)
+        {
+            TacticalUnitController best = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                TacticalUnitController u = Units[i];
+                if (u == null || u.TeamId == 0) continue;
+                float d = Vector3.Distance(from, u.transform.position);
+                if (d < bestDist) { bestDist = d; best = u; }
+            }
+            return best;
+        }
+
+        private void NotifyFeedback(string msg)
+        {
+            LastActionFeedback = msg;
+            OnUnitSelectionOrFeedbackChanged?.Invoke(SelectedUnit, msg);
+        }
+
+        public static string FootprintText(UnitFootprint fp)
+        {
+            switch (fp)
+            {
+                case UnitFootprint.DualHex2:     return "2-HEX";
+                case UnitFootprint.TriangleHex3: return "3-HEX";
+                case UnitFootprint.RingHex7:     return "7-HEX";
+                default:                         return "1-HEX";
+            }
+        }
+
+        // ------------------------------------------------------------------ Spawn Multi-Domain Combined Arms Showcase
+        private void SpawnCombinedArmsShowcase()
+        {
+            Occupancy.Clear();
+            Units.Clear();
+            SelectedUnit = null;
+            for (int i = _unitsRoot.childCount - 1; i >= 0; i--)
+                Destroy(_unitsRoot.GetChild(i).gameObject);
+
+            // 1. Player Infantry right on (-1, 0) beside the guaranteed Ruined Bunker cover prop!
+            TacticalUnitController inf = SpawnUnit(new UnitProfile
+            {
+                id = "vanguard-infantry", name = "Vanguard Riflemen", unitClass = UnitClass.Infantry,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = true, canGoProne = true, canFireWeapon = true
+            }, 0, new Vector2Int(-1, 0), 0);
+
+            // 2. Player Heavy Tank (2-hex Ground footprint — cannot overlap Infantry on Ground!)
+            SpawnUnit(new UnitProfile
+            {
+                id = "bastion-tank", name = "Bastion Heavy Tank", unitClass = UnitClass.Tank,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.DualHex2,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 0, new Vector2Int(-3, 0), 0);
+
+            // 3. Player Siege Walker (Ground)
+            SpawnUnit(new UnitProfile
+            {
+                id = "aegis-walker", name = "Aegis Siege Walker", unitClass = UnitClass.Walker,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 0, new Vector2Int(-2, 2), 0);
+
+            // 4. Player Air Gunship hovering DIRECTLY ABOVE Infantry on (-1, 0) — Air overlaps Ground!
+            SpawnUnit(new UnitProfile
+            {
+                id = "valkyrie-gunship", name = "Valkyrie Gunship", unitClass = UnitClass.Air,
+                domainLayer = UnitDomainLayer.Air, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 0, new Vector2Int(-1, 0), 0);
+
+            // 5. Player Space Cruiser cruising high overhead on (-2, 0) — Space overlaps Air & Ground!
+            SpawnUnit(new UnitProfile
+            {
+                id = "sovereign-cruiser", name = "Sovereign Cruiser", unitClass = UnitClass.Space,
+                domainLayer = UnitDomainLayer.Space, footprint = UnitFootprint.TriangleHex3,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 0, new Vector2Int(-2, 0), 0);
+
+            // Enemy units across the valley
+            SpawnUnit(new UnitProfile
+            {
+                id = "obsidian-reavers", name = "Obsidian Reavers", unitClass = UnitClass.Infantry,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = true, canGoProne = true, canFireWeapon = true
+            }, 1, new Vector2Int(3, 0), 3);
+
+            SpawnUnit(new UnitProfile
+            {
+                id = "obsidian-walker", name = "Wraith Construct", unitClass = UnitClass.Walker,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 1, new Vector2Int(3, -1), 3);
+
+            // Start Infantry crouched in cover behind the ruined bunker so the 4-slot tile shines immediately!
+            if (inf != null)
+            {
+                inf.SetStanceAction(UnitStance.InCover, ActiveSeed, ActivePreset);
+                SelectUnit(inf, "Vanguard Riflemen in cover at (-1,0) — Valkyrie Gunship hovering overhead!");
+            }
+        }
+
+        private TacticalUnitController SpawnUnit(UnitProfile profile, int teamId, Vector2Int hex, int facing)
+        {
+            var go = new GameObject(profile.name);
+            go.transform.SetParent(_unitsRoot, false);
+            TacticalUnitController ctrl = go.AddComponent<TacticalUnitController>();
+            ctrl.Initialize(profile, teamId, hex, facing, ActiveSeed, ActivePreset);
+            Occupancy.RegisterUnit(ctrl, hex, facing);
+            Units.Add(ctrl);
+            return ctrl;
+        }
+
+        // ------------------------------------------------------------------ Infinite Chunk Streaming
         private void UpdateStreamingCenter(Vector3 worldFocus, int immediateCoreRadius)
         {
             Vector2Int hex = HexMath.WorldToHex(worldFocus);
@@ -140,7 +377,6 @@ namespace FactionCommand.World
             if (centerChunk == _lastCenterChunk) return;
             _lastCenterChunk = centerChunk;
 
-            // Unload chunks outside StreamRadiusChunks + 1
             var toRemove = new List<Vector2Int>();
             foreach (KeyValuePair<Vector2Int, GameObject> kvp in _chunks)
             {
@@ -162,7 +398,6 @@ namespace FactionCommand.World
                 _chunks.Remove(k);
             }
 
-            // Enqueue missing chunks in radial order (closest first)
             for (int ring = 0; ring <= StreamRadiusChunks; ring++)
             {
                 for (int dx = -ring; dx <= ring; dx++)
@@ -173,14 +408,8 @@ namespace FactionCommand.World
                         var cc = new Vector2Int(centerChunk.x + dx, centerChunk.y + dy);
                         if (_chunks.ContainsKey(cc)) continue;
 
-                        if (ring <= immediateCoreRadius)
-                        {
-                            CreateChunkObject(cc);
-                        }
-                        else if (_queuedSet.Add(cc))
-                        {
-                            _buildQueue.Enqueue(cc);
-                        }
+                        if (ring <= immediateCoreRadius) CreateChunkObject(cc);
+                        else if (_queuedSet.Add(cc)) _buildQueue.Enqueue(cc);
                     }
                 }
             }
@@ -192,14 +421,9 @@ namespace FactionCommand.World
             go.transform.SetParent(_chunksRoot, false);
 
             Mesh mesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y);
-            MeshFilter mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
-
-            MeshRenderer mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterials = _chunkMaterials;
-
-            MeshCollider mc = go.AddComponent<MeshCollider>();
-            mc.sharedMesh = mesh;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterials = _chunkMaterials;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
 
             _chunks[cc] = go;
         }
@@ -226,7 +450,7 @@ namespace FactionCommand.World
 
             Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
             Vector3 hitPoint;
-            if (Physics.Raycast(ray, out RaycastHit hit, 250f))
+            if (Physics.Raycast(ray, out RaycastHit hit, 260f))
             {
                 hitPoint = hit.point;
             }
@@ -244,9 +468,7 @@ namespace FactionCommand.World
                 HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
                 HasHoveredTile = true;
                 if (_hoverRing != null)
-                {
                     _hoverRing.position = HexMath.HexToWorld(hex.x, hex.y, HoveredTile.TopY + 0.05f);
-                }
                 OnHoveredTileChanged?.Invoke(HoveredTile);
             }
 
@@ -293,67 +515,6 @@ namespace FactionCommand.World
             go.AddComponent<MeshRenderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit(
                 "HexCursorMat", FactionCommandPalette.BrassBright, 0.1f, 0.5f, FactionCommandPalette.BrassBright * 2.2f);
             go.SetActive(false);
-        }
-
-        private void SpawnStarterSquadsOnHexes()
-        {
-            for (int i = _squadsRoot.childCount - 1; i >= 0; i--)
-                Destroy(_squadsRoot.GetChild(i).gameObject);
-
-            Material matAlpha = FactionCommandPalette.CreateUrpLit("HexSquadAlpha", FactionCommandPalette.SquadAlpha, 0.35f, 0.45f);
-            Material matBeta  = FactionCommandPalette.CreateUrpLit("HexSquadBeta",  FactionCommandPalette.SquadBeta,  0.35f, 0.45f);
-            Material matBrass = FactionCommandPalette.CreateUrpLit("HexSquadBrass", FactionCommandPalette.BrassGold,  0.72f, 0.58f);
-            Material matBase  = FactionCommandPalette.CreateUrpLit("HexSquadBase",  FactionCommandPalette.VoidInk,    0.20f, 0.35f);
-            Material matTeal  = FactionCommandPalette.CreateUrpLit("HexSquadTeal",  FactionCommandPalette.TacticalTeal, 0.2f, 0.45f, FactionCommandPalette.TacticalTeal * 1.4f);
-
-            Vector2Int[] alphaHexes = { new Vector2Int(-3, 0), new Vector2Int(-2, 1), new Vector2Int(-3, 1) };
-            Vector2Int[] betaHexes  = { new Vector2Int(3, 0),  new Vector2Int(2, -1), new Vector2Int(3, -1) };
-
-            for (int i = 0; i < alphaHexes.Length; i++)
-                SpawnMiniatureOnHex($"AlphaUnit_{i + 1}", alphaHexes[i], 60f, matAlpha, matBrass, matBase, isWalker: i == 0);
-
-            for (int i = 0; i < betaHexes.Length; i++)
-                SpawnMiniatureOnHex($"BetaUnit_{i + 1}", betaHexes[i], -120f, matBeta, matTeal, matBase, isWalker: i == 0);
-        }
-
-        private void SpawnMiniatureOnHex(string name, Vector2Int coord, float yaw, Material bodyMat, Material accentMat, Material baseMat, bool isWalker)
-        {
-            HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, coord.x, coord.y);
-            Vector3 pos = HexMath.HexToWorld(coord.x, coord.y, tile.TopY);
-
-            Transform root = new GameObject(name).transform;
-            root.SetParent(_squadsRoot, false);
-            root.position = pos;
-            root.rotation = Quaternion.Euler(0f, yaw, 0f);
-
-            if (isWalker)
-            {
-                MakePart(PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.05f, 0f), new Vector3(1.15f, 0.05f, 1.15f), baseMat, root);
-                MakePart(PrimitiveType.Cube, "LegL", new Vector3(-0.28f, 0.36f, 0f), new Vector3(0.20f, 0.62f, 0.26f), baseMat, root);
-                MakePart(PrimitiveType.Cube, "LegR", new Vector3(0.28f, 0.36f, 0f), new Vector3(0.20f, 0.62f, 0.26f), baseMat, root);
-                MakePart(PrimitiveType.Cube, "Hull", new Vector3(0f, 1.0f, 0f), new Vector3(0.88f, 0.76f, 0.72f), bodyMat, root);
-                MakePart(PrimitiveType.Cube, "Crest", new Vector3(0f, 1.42f, 0.04f), new Vector3(0.64f, 0.12f, 0.48f), accentMat, root);
-                MakePart(PrimitiveType.Cube, "Cannon", new Vector3(0.58f, 0.96f, 0.28f), new Vector3(0.20f, 0.22f, 0.92f), accentMat, root);
-            }
-            else
-            {
-                MakePart(PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.04f, 0f), new Vector3(0.66f, 0.04f, 0.66f), baseMat, root);
-                MakePart(PrimitiveType.Cube, "Torso", new Vector3(0f, 0.48f, 0f), new Vector3(0.28f, 0.42f, 0.20f), bodyMat, root);
-                MakePart(PrimitiveType.Cube, "Pauldrons", new Vector3(0f, 0.64f, 0f), new Vector3(0.46f, 0.17f, 0.24f), accentMat, root);
-                MakePart(PrimitiveType.Sphere, "Helmet", new Vector3(0f, 0.82f, 0.02f), new Vector3(0.20f, 0.20f, 0.20f), bodyMat, root);
-                MakePart(PrimitiveType.Cube, "Rifle", new Vector3(0.18f, 0.50f, 0.20f), new Vector3(0.08f, 0.08f, 0.46f), baseMat, root);
-            }
-        }
-
-        private static void MakePart(PrimitiveType type, string name, Vector3 pos, Vector3 scale, Material mat, Transform parent)
-        {
-            GameObject go = GameObject.CreatePrimitive(type);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            go.GetComponent<Renderer>().sharedMaterial = mat;
-            Destroy(go.GetComponent<Collider>());
         }
     }
 }

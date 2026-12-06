@@ -4,9 +4,37 @@ using System.Collections.Generic;
 namespace FactionCommand.Factions
 {
     /// <summary>
+    /// Elevation domain layer on the hex grid.
+    /// Ground units block other Ground units; Air can overlap above Ground; Space can overlap above Air and Ground.
+    /// </summary>
+    public enum UnitDomainLayer
+    {
+        Ground = 0,
+        Air = 1,
+        Space = 2
+    }
+
+    public enum UnitClass
+    {
+        Infantry = 0,
+        Tank = 1,
+        Walker = 2,
+        Air = 3,
+        Space = 4
+    }
+
+    /// <summary>Number of hexes a unit physically occupies on its domain layer.</summary>
+    public enum UnitFootprint
+    {
+        SingleHex = 0,      // 1 hex (Infantry, light scouts, fighters)
+        DualHex2 = 1,       // 2 adjacent hexes (Heavy Tanks, artillery)
+        TriangleHex3 = 2,   // 3 hex cluster (Heavy Walkers, Gunships, Cruisers)
+        RingHex7 = 3        // 7 hex ring (Super-heavy Titans, Capital Ships)
+    }
+
+    /// <summary>
     /// Data-driven schema for custom tabletop factions loaded from JSON + standard 3D models (.glb/.gltf).
-    /// Supports 5-phase turn-based tabletop wargame stat blocks (Move, Toughness, Save, Wounds, Leadership, Objective Control)
-    /// and weapon profiles (Range, Attacks, Skill, Strength, Armor Penetration, Damage, Traits).
+    /// Supports 5-phase turn-based tabletop wargame stat blocks, domain layers, hex footprints, and action capabilities.
     /// </summary>
     [Serializable]
     public class FactionDefinition
@@ -31,13 +59,23 @@ namespace FactionCommand.Factions
     {
         public string id = "";
         public string name = "Rifle Squad";
-        public string role = "Battleline";          // Character, Battleline, Elite, Vehicle, Monster, HeavySupport
+        public string role = "Battleline";          // Character, Battleline, Elite, Vehicle, Monster, Air, Orbital
+        public UnitClass unitClass = UnitClass.Infantry;
+        public UnitDomainLayer domainLayer = UnitDomainLayer.Ground;
+        public UnitFootprint footprint = UnitFootprint.SingleHex;
+
+        // Unit-determined action capabilities (customizable per faction datasheet)
+        public bool canTakeCover = true;
+        public bool canGoProne = true;
+        public bool canFireWeapon = true;
+
         public int pointsCost = 100;
         public int modelCount = 5;
         public float baseDiameterMm = 32f;
 
         // Core tabletop stat block
         public float movementInches = 6f;
+        public int movementHexes = 4;
         public int toughness = 4;
         public int armorSave = 4;                   // 4+ save
         public int invulnSave = 0;                  // 0 = none, e.g. 5 = 5++
@@ -45,7 +83,7 @@ namespace FactionCommand.Factions
         public int leadership = 7;                  // 2D6 >= leadership
         public int objectiveControl = 2;
 
-        // Relative path to a standard .glb/.gltf model inside the faction folder (optional; falls back to stylized miniature)
+        // Relative path to a standard .glb/.gltf model inside the faction folder (optional)
         public string modelGlbPath = "";
         public List<string> keywords = new List<string>();
         public List<WeaponProfile> weapons = new List<WeaponProfile>();
@@ -57,12 +95,12 @@ namespace FactionCommand.Factions
         public string name = "Pulse Carbine";
         public bool isMelee = false;
         public float rangeInches = 24f;
-        public string attacks = "2";                // e.g. "2", "D6", "D3+1"
-        public int skillThreshold = 3;              // 3+ BS/WS
+        public string attacks = "2";
+        public int skillThreshold = 3;
         public int strength = 4;
         public int armorPenetration = -1;
-        public string damage = "1";                 // e.g. "1", "D3", "D6+2"
-        public List<string> traits = new List<string>(); // e.g. "ASSAULT", "HEAVY", "RAPID FIRE 1", "LETHAL HITS"
+        public string damage = "1";
+        public List<string> traits = new List<string>();
     }
 
     /// <summary>Core 5-phase tabletop turn sequence.</summary>

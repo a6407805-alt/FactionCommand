@@ -1,0 +1,425 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using FactionCommand.Core;
+using FactionCommand.Factions;
+using FactionCommand.World;
+
+namespace FactionCommand.Units
+{
+    public enum UnitStance
+    {
+        Standing = 0,
+        InCover = 1,
+        ProneInCover = 2,
+        Braced = 3,
+        HoverOverwatch = 4
+    }
+
+    /// <summary>
+    /// Slot 3 animated 3D tabletop unit controller supporting Infantry, Tanks, Walkers, Air Gunships, and Space Cruisers.
+    /// Drives articulated animations (idle breathing, hex movement stride/banking, crouched cover, prone cover,
+    /// turret rotation, weapon firing + tracers, and orbital lance beams) and enforces domain altitude + footprint rules.
+    /// </summary>
+    public class TacticalUnitController : MonoBehaviour
+    {
+        public UnitProfile Profile { get; private set; }
+        public string DisplayName => Profile != null ? Profile.name : name;
+        public int TeamId { get; private set; } // 0 = Player, 1 = Enemy AI
+        public Vector2Int AnchorHex { get; private set; }
+        public int Facing { get; private set; } // 0..5 axial direction
+        public UnitStance Stance { get; private set; } = UnitStance.Standing;
+        public bool IsMoving { get; private set; }
+        public bool IsFiring { get; private set; }
+        public bool IsSelected { get; private set; }
+
+        public string CurrentActionLabel
+        {
+            get
+            {
+                if (IsMoving) return "MOVING";
+                if (IsFiring) return "FIRING";
+                switch (Stance)
+                {
+                    case UnitStance.InCover:       return "IN COVER";
+                    case UnitStance.ProneInCover:  return "PRONE";
+                    case UnitStance.Braced:        return "HULL DOWN";
+                    case UnitStance.HoverOverwatch:return "OVERWATCH";
+                    default:                       return "READY";
+                }
+            }
+        }
+
+        private Transform _visualRoot;
+        private Transform _bodyPivot;
+        private Transform _turretOrWeapon;
+        private Transform _muzzlePoint;
+        private Transform _selectionRing;
+        private Transform _groundProjector;
+        private float _animTime;
+        private Vector3 _baseLocalOffset;
+        private Vector3 _targetLocalOffset;
+        private Quaternion _targetBodyRot = Quaternion.identity;
+        private float _recoil;
+        private Coroutine _moveRoutine;
+
+        public void Initialize(UnitProfile profile, int teamId, Vector2Int startHex, int facing, long seed, WorldBiomePreset preset)
+        {
+            Profile = profile;
+            TeamId = teamId;
+            AnchorHex = startHex;
+            Facing = ((facing % 6) + 6) % 6;
+
+            Material bodyMat = FactionCommandPalette.CreateUrpLit(
+                $"UnitBody_{profile.id}",
+                teamId == 0 ? FactionCommandPalette.SquadAlpha : FactionCommandPalette.SquadBeta,
+                profile.unitClass == UnitClass.Infantry ? 0.25f : 0.55f,
+                0.45f);
+            Material accentMat = FactionCommandPalette.CreateUrpLit(
+                $"UnitAccent_{profile.id}",
+                teamId == 0 ? FactionCommandPalette.BrassGold : FactionCommandPalette.TacticalTeal,
+                0.70f, 0.55f);
+            Material darkMat = FactionCommandPalette.CreateUrpLit($"UnitDark_{profile.id}", FactionCommandPalette.VoidInk, 0.3f, 0.35f);
+            Material glowMat = FactionCommandPalette.CreateUrpLit(
+                $"UnitGlow_{profile.id}",
+                teamId == 0 ? FactionCommandPalette.HaloBlue : FactionCommandPalette.SignalCrimson,
+                0.1f, 0.5f,
+                (teamId == 0 ? FactionCommandPalette.HaloBlue : FactionCommandPalette.SignalCrimson) * 2.2f);
+
+            _visualRoot = new GameObject("VisualRoot").transform;
+            _visualRoot.SetParent(transform, false);
+            _bodyPivot = new GameObject("BodyPivot").transform;
+            _bodyPivot.SetParent(_visualRoot, false);
+
+            BuildClassModel(profile.unitClass, bodyMat, accentMat, darkMat, glowMat);
+            BuildSelectionRing(teamId == 0 ? FactionCommandPalette.BrassBright : FactionCommandPalette.SignalCrimson);
+
+            // Air & Space units get a vertical holographic beacon line down to the ground hex they overlap!
+            if (profile.domainLayer != UnitDomainLayer.Ground)
+                BuildDomainProjector(glowMat, HexMath.DomainAltitudeOffset(profile.domainLayer));
+
+            // Add click collider so clicking the unit selects it directly
+            BoxCollider col = gameObject.AddComponent<BoxCollider>();
+            col.center = new Vector3(0f, 0.65f, 0f);
+            col.size = profile.footprint == UnitFootprint.SingleHex ? new Vector3(1.1f, 1.3f, 1.1f) : new Vector3(1.9f, 1.4f, 1.9f);
+
+            SnapToHex(startHex, seed, preset);
+        }
+
+        public void SetSelected(bool selected)
+        {
+            IsSelected = selected;
+            if (_selectionRing != null) _selectionRing.gameObject.SetActive(selected);
+        }
+
+        public void SnapToHex(Vector2Int hex, long seed, WorldBiomePreset preset)
+        {
+            AnchorHex = hex;
+            transform.position = ComputeWorldPosition(hex, seed, preset);
+            transform.rotation = Quaternion.Euler(0f, Facing * 60f, 0f);
+            ApplyCoverOffsetForHex(hex, seed, preset);
+        }
+
+        public void MoveToHex(Vector2Int targetHex, long seed, WorldBiomePreset preset)
+        {
+            if (_moveRoutine != null) StopCoroutine(_moveRoutine);
+            Stance = UnitStance.Standing;
+            _targetBodyRot = Quaternion.identity;
+            _moveRoutine = StartCoroutine(MoveRoutine(targetHex, seed, preset));
+        }
+
+        private IEnumerator MoveRoutine(Vector2Int targetHex, long seed, WorldBiomePreset preset)
+        {
+            IsMoving = true;
+            Vector3 startPos = transform.position;
+            Vector3 endPos = ComputeWorldPosition(targetHex, seed, preset);
+            Vector3 dir = endPos - startPos;
+            dir.y = 0f;
+            Quaternion startRot = transform.rotation;
+            Quaternion endRot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : startRot;
+
+            float dist = Vector3.Distance(startPos, endPos);
+            float duration = Mathf.Clamp(dist * 0.14f, 0.35f, 1.4f);
+            float t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / duration;
+                float s = t * t * (3f - 2f * t);
+                Vector3 pos = Vector3.Lerp(startPos, endPos, s);
+                // Smooth hop over terrain step for ground units
+                if (Profile.domainLayer == UnitDomainLayer.Ground)
+                    pos.y += Mathf.Sin(s * Mathf.PI) * 0.25f;
+                transform.position = pos;
+                transform.rotation = Quaternion.Slerp(startRot, endRot, Mathf.Min(1f, s * 2.2f));
+                yield return null;
+            }
+
+            AnchorHex = targetHex;
+            transform.position = endPos;
+            ApplyCoverOffsetForHex(targetHex, seed, preset);
+            IsMoving = false;
+            _moveRoutine = null;
+        }
+
+        /// <summary>Executes stance actions determined by unit class (Take Cover, Go Prone, Stand Ready, Hull Down, Overwatch).</summary>
+        public string SetStanceAction(UnitStance newStance, long seed, WorldBiomePreset preset)
+        {
+            if (newStance == UnitStance.InCover && !Profile.canTakeCover)
+                return $"{DisplayName} cannot take infantry cover.";
+            if (newStance == UnitStance.ProneInCover && !Profile.canGoProne)
+                return $"{DisplayName} cannot go prone.";
+
+            Stance = newStance;
+            ApplyCoverOffsetForHex(AnchorHex, seed, preset);
+
+            switch (newStance)
+            {
+                case UnitStance.InCover:
+                    _targetBodyRot = Quaternion.Euler(14f, 0f, 0f);
+                    return $"{DisplayName} crouched into cover!";
+                case UnitStance.ProneInCover:
+                    // Lay flat prone in cover!
+                    _targetBodyRot = Quaternion.Euler(82f, 0f, 0f);
+                    return $"{DisplayName} dropped PRONE in cover (+defensive profile)!";
+                case UnitStance.Braced:
+                    _targetBodyRot = Quaternion.identity;
+                    return $"{DisplayName} locked into HULL-DOWN / BRACED stance!";
+                case UnitStance.HoverOverwatch:
+                    _targetBodyRot = Quaternion.Euler(-8f, 0f, 0f);
+                    return $"{DisplayName} entered AIR OVERWATCH!";
+                default:
+                    _targetBodyRot = Quaternion.identity;
+                    return $"{DisplayName} standing ready.";
+            }
+        }
+
+        /// <summary>Aims toward target world position and plays weapon firing animation + glowing tracer/beam VFX.</summary>
+        public void FireWeaponAt(Vector3 targetWorldPos)
+        {
+            StartCoroutine(FireRoutine(targetWorldPos));
+        }
+
+        private IEnumerator FireRoutine(Vector3 targetWorldPos)
+        {
+            IsFiring = true;
+            Vector3 lookDir = targetWorldPos - transform.position;
+            lookDir.y = 0f;
+            if (lookDir.sqrMagnitude > 0.01f)
+            {
+                if (_turretOrWeapon != null && Profile.unitClass == UnitClass.Tank)
+                    _turretOrWeapon.rotation = Quaternion.LookRotation(lookDir.normalized, Vector3.up);
+                else
+                    transform.rotation = Quaternion.LookRotation(lookDir.normalized, Vector3.up);
+            }
+
+            // Fire burst (1 heavy cannon / orbital beam or 3 infantry/air pulses)
+            int shots = (Profile.unitClass == UnitClass.Infantry || Profile.unitClass == UnitClass.Air) ? 3 : 1;
+            Color boltColor = TeamId == 0 ? FactionCommandPalette.HaloBlue : FactionCommandPalette.SignalCrimson;
+            if (Profile.unitClass == UnitClass.Space) boltColor = FactionCommandPalette.BrassBright;
+
+            for (int i = 0; i < shots; i++)
+            {
+                _recoil = 1f;
+                Vector3 muzzle = _muzzlePoint != null ? _muzzlePoint.position : (transform.position + Vector3.up * 0.7f);
+                SpawnTracerBeam(muzzle, targetWorldPos + Vector3.up * 0.45f, boltColor, Profile.unitClass == UnitClass.Space ? 0.36f : 0.09f);
+                yield return new WaitForSeconds(0.16f);
+            }
+
+            yield return new WaitForSeconds(0.25f);
+            IsFiring = false;
+        }
+
+        private void SpawnTracerBeam(Vector3 from, Vector3 to, Color color, float thickness)
+        {
+            GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            beam.name = "WeaponTracer";
+            Destroy(beam.GetComponent<Collider>());
+            Vector3 mid = (from + to) * 0.5f;
+            float dist = Vector3.Distance(from, to);
+            beam.transform.position = mid;
+            beam.transform.up = (to - from).normalized;
+            beam.transform.localScale = new Vector3(thickness, dist * 0.5f, thickness);
+            beam.GetComponent<Renderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit("TracerMat", color, 0.1f, 0.5f, color * 3.2f);
+            Destroy(beam, 0.22f);
+        }
+
+        private void Update()
+        {
+            _animTime += Time.deltaTime;
+            if (_recoil > 0f) _recoil = Mathf.Max(0f, _recoil - Time.deltaTime * 5.5f);
+
+            if (_bodyPivot == null) return;
+
+            // Smooth pose interpolation (Standing / Crouched Cover / Prone / Air Hover / Space Drift)
+            float targetY = 0f;
+            Vector3 targetScale = Vector3.one;
+
+            if (Profile.domainLayer == UnitDomainLayer.Air)
+            {
+                targetY = Mathf.Sin(_animTime * 3.2f) * 0.14f;
+            }
+            else if (Profile.domainLayer == UnitDomainLayer.Space)
+            {
+                targetY = Mathf.Sin(_animTime * 1.1f) * 0.18f;
+            }
+            else if (Stance == UnitStance.InCover)
+            {
+                targetY = -0.18f;
+                targetScale = new Vector3(1.04f, 0.76f, 1.04f);
+            }
+            else if (Stance == UnitStance.ProneInCover)
+            {
+                targetY = 0.14f;
+            }
+            else if (IsMoving)
+            {
+                targetY = Mathf.Abs(Mathf.Sin(_animTime * 11f)) * 0.10f;
+            }
+            else
+            {
+                targetY = Mathf.Sin(_animTime * 2.2f) * 0.02f;
+            }
+
+            _baseLocalOffset = Vector3.Lerp(_baseLocalOffset, _targetLocalOffset, Time.deltaTime * 8f);
+            Vector3 recoilKick = Vector3.back * (_recoil * 0.16f);
+            _bodyPivot.localPosition = Vector3.Lerp(_bodyPivot.localPosition, _baseLocalOffset + new Vector3(0f, targetY, 0f) + recoilKick, Time.deltaTime * 12f);
+            _bodyPivot.localRotation = Quaternion.Slerp(_bodyPivot.localRotation, _targetBodyRot, Time.deltaTime * 10f);
+            _bodyPivot.localScale = Vector3.Lerp(_bodyPivot.localScale, targetScale, Time.deltaTime * 10f);
+        }
+
+        private Vector3 ComputeWorldPosition(Vector2Int hex, long seed, WorldBiomePreset preset)
+        {
+            HexTileData tile = HexMath.SampleTile(seed, preset, hex.x, hex.y);
+            float y = tile.TopY + HexMath.DomainAltitudeOffset(Profile.domainLayer);
+            return HexMath.HexToWorld(hex.x, hex.y, y);
+        }
+
+        private void ApplyCoverOffsetForHex(Vector2Int hex, long seed, WorldBiomePreset preset)
+        {
+            // When sharing a hex with Slot 2 cover terrain (building/rock/tree), nestle into the cover pocket (just like user's diagram!)
+            HexTileData tile = HexMath.SampleTile(seed, preset, hex.x, hex.y);
+            if (Profile.domainLayer == UnitDomainLayer.Ground && tile.HasCoverTerrain)
+            {
+                _targetLocalOffset = (Stance == UnitStance.InCover || Stance == UnitStance.ProneInCover)
+                    ? new Vector3(0.0f, 0f, -0.34f)
+                    : new Vector3(0.18f, 0f, -0.26f);
+            }
+            else
+            {
+                _targetLocalOffset = Vector3.zero;
+            }
+        }
+
+        // ------------------------------------------------------------------ 3D Unit Silhouettes per Class
+        private void BuildClassModel(UnitClass cls, Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
+        {
+            _muzzlePoint = new GameObject("MuzzlePoint").transform;
+            _muzzlePoint.SetParent(_bodyPivot, false);
+
+            switch (cls)
+            {
+                case UnitClass.Infantry:
+                    // Articulated tactical trooper standing on miniature base
+                    Part(PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.03f, 0f), new Vector3(0.58f, 0.03f, 0.58f), darkMat, _visualRoot);
+                    Part(PrimitiveType.Cube, "LegL", new Vector3(-0.09f, 0.22f, 0f), new Vector3(0.11f, 0.36f, 0.13f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "LegR", new Vector3(0.09f, 0.22f, 0f), new Vector3(0.11f, 0.36f, 0.13f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Torso", new Vector3(0f, 0.54f, 0f), new Vector3(0.28f, 0.38f, 0.20f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Pauldrons", new Vector3(0f, 0.67f, 0f), new Vector3(0.44f, 0.16f, 0.24f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Sphere, "Helmet", new Vector3(0f, 0.86f, 0.02f), new Vector3(0.20f, 0.20f, 0.22f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Visor", new Vector3(0f, 0.87f, 0.11f), new Vector3(0.14f, 0.06f, 0.05f), glowMat, _bodyPivot);
+                    GameObject rifle = Part(PrimitiveType.Cube, "Rifle", new Vector3(0.17f, 0.56f, 0.26f), new Vector3(0.07f, 0.09f, 0.54f), darkMat, _bodyPivot);
+                    _turretOrWeapon = rifle.transform;
+                    _muzzlePoint.localPosition = new Vector3(0.17f, 0.56f, 0.56f);
+                    break;
+
+                case UnitClass.Tank:
+                    // Heavy 2-hex tracked battle tank with rotating turret
+                    Part(PrimitiveType.Cube, "TrackL", new Vector3(-0.56f, 0.20f, 0.45f), new Vector3(0.28f, 0.36f, 1.95f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "TrackR", new Vector3(0.56f, 0.20f, 0.45f), new Vector3(0.28f, 0.36f, 1.95f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 0.36f, 0.45f), new Vector3(0.95f, 0.42f, 1.78f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Glacis", new Vector3(0f, 0.46f, 1.20f), new Vector3(0.88f, 0.18f, 0.42f), accentMat, _bodyPivot);
+
+                    Transform turret = new GameObject("Turret").transform;
+                    turret.SetParent(_bodyPivot, false);
+                    turret.localPosition = new Vector3(0f, 0.68f, 0.38f);
+                    Part(PrimitiveType.Cube, "TurretBody", Vector3.zero, new Vector3(0.76f, 0.32f, 0.86f), accentMat, turret);
+                    Part(PrimitiveType.Cylinder, "MainCannon", new Vector3(0f, 0.04f, 0.85f), new Vector3(0.12f, 0.72f, 0.12f), darkMat, turret).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    _turretOrWeapon = turret;
+                    _muzzlePoint.SetParent(turret, false);
+                    _muzzlePoint.localPosition = new Vector3(0f, 0.04f, 1.58f);
+                    break;
+
+                case UnitClass.Walker:
+                    Part(PrimitiveType.Cylinder, "WalkerBase", new Vector3(0f, 0.05f, 0f), new Vector3(1.22f, 0.05f, 1.22f), darkMat, _visualRoot);
+                    Part(PrimitiveType.Cube, "LegL", new Vector3(-0.30f, 0.38f, 0f), new Vector3(0.22f, 0.66f, 0.28f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "LegR", new Vector3(0.30f, 0.38f, 0f), new Vector3(0.22f, 0.66f, 0.28f), darkMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 1.05f, 0f), new Vector3(0.92f, 0.80f, 0.76f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Crest", new Vector3(0f, 1.48f, 0.05f), new Vector3(0.68f, 0.14f, 0.52f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Visor", new Vector3(0f, 1.12f, 0.40f), new Vector3(0.46f, 0.12f, 0.06f), glowMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "CannonArm", new Vector3(0.62f, 1.02f, 0.32f), new Vector3(0.22f, 0.24f, 1.05f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "ClawArm", new Vector3(-0.62f, 0.94f, 0.18f), new Vector3(0.24f, 0.28f, 0.64f), darkMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0.62f, 1.02f, 0.88f);
+                    break;
+
+                case UnitClass.Air:
+                    // VTOL Dropship / Attack Gunship hovering above ground units!
+                    Part(PrimitiveType.Cube, "Fuselage", Vector3.zero, new Vector3(0.72f, 0.36f, 1.85f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Cockpit", new Vector3(0f, 0.14f, 0.75f), new Vector3(0.48f, 0.20f, 0.55f), glowMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "Wings", new Vector3(0f, 0.04f, -0.08f), new Vector3(2.35f, 0.08f, 0.56f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "TailFin", new Vector3(0f, 0.26f, -0.82f), new Vector3(0.10f, 0.42f, 0.40f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cylinder, "ThrusterL", new Vector3(-0.92f, -0.06f, -0.10f), new Vector3(0.26f, 0.18f, 0.26f), glowMat, _bodyPivot);
+                    Part(PrimitiveType.Cylinder, "ThrusterR", new Vector3(0.92f, -0.06f, -0.10f), new Vector3(0.26f, 0.18f, 0.26f), glowMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0f, -0.18f, 0.95f);
+                    break;
+
+                case UnitClass.Space:
+                    // High-altitude Orbital Battle Cruiser overlapping above Air & Ground!
+                    Part(PrimitiveType.Cube, "MainSpine", new Vector3(0f, 0f, 0.2f), new Vector3(1.15f, 0.52f, 3.20f), bodyMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "ProwArmor", new Vector3(0f, 0.04f, 1.55f), new Vector3(0.88f, 0.64f, 0.78f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "BridgeTower", new Vector3(0f, 0.52f, -0.62f), new Vector3(0.56f, 0.56f, 0.85f), accentMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "BridgeGlow", new Vector3(0f, 0.64f, -0.18f), new Vector3(0.42f, 0.12f, 0.08f), glowMat, _bodyPivot);
+                    Part(PrimitiveType.Cube, "DriveCore", new Vector3(0f, 0f, -1.45f), new Vector3(0.85f, 0.36f, 0.24f), glowMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0f, -0.32f, 1.2f);
+                    break;
+            }
+        }
+
+        private void BuildSelectionRing(Color col)
+        {
+            GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "SelectionRing";
+            Destroy(ring.GetComponent<Collider>());
+            ring.transform.SetParent(transform, false);
+            ring.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+            float sz = Profile.footprint == UnitFootprint.SingleHex ? 1.55f : 2.15f;
+            ring.transform.localScale = new Vector3(sz, 0.02f, sz);
+            ring.GetComponent<Renderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit("SelRingMat", col, 0.1f, 0.5f, col * 2.2f);
+            ring.SetActive(false);
+            _selectionRing = ring.transform;
+        }
+
+        private void BuildDomainProjector(Material glowMat, float altitude)
+        {
+            GameObject line = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            line.name = "AltitudeProjector";
+            Destroy(line.GetComponent<Collider>());
+            line.transform.SetParent(transform, false);
+            line.transform.localPosition = new Vector3(0f, -altitude * 0.5f, 0f);
+            line.transform.localScale = new Vector3(0.035f, altitude * 0.5f, 0.035f);
+            line.GetComponent<Renderer>().sharedMaterial = glowMat;
+            _groundProjector = line.transform;
+        }
+
+        private static GameObject Part(PrimitiveType type, string name, Vector3 pos, Vector3 scale, Material mat, Transform parent)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = scale;
+            go.GetComponent<Renderer>().sharedMaterial = mat;
+            return go;
+        }
+    }
+}

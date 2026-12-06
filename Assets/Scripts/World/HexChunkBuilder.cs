@@ -5,13 +5,13 @@ using UnityEngine.Rendering;
 namespace FactionCommand.World
 {
     /// <summary>
-    /// Builds a single multi-submesh procedural Mesh for a 10x10 Heroscape-inspired hex chunk:
-    /// beveled hex tops, earthy stepped cliff sides, glossy water hexes, clustered 3D pine trees on hex bases,
-    /// tactical rock boulders, and glowing objective rings.
+    /// Builds a single multi-submesh Mesh for a 10x10 Heroscape-inspired hex chunk by baking
+    /// real Blender-sculpted FBX hex tiles, notched teal forest bases with flocked pine trees,
+    /// and sculpted boulders (loaded from Assets/Resources/HexMeshes/) directly into each chunk.
+    /// Automatically falls back to clean procedural geometry if any FBX is missing.
     /// </summary>
     public static class HexChunkBuilder
     {
-        // Submesh material slots (matched in InfiniteHexWorld.ChunkMaterials)
         public const int MatWater      = 0;
         public const int MatSandTop    = 1;
         public const int MatSandWall   = 2;
@@ -27,25 +27,122 @@ namespace FactionCommand.World
         public const int MatObjective  = 12;
         public const int SubmeshCount  = 13;
 
+        private sealed class CachedMeshData
+        {
+            public Vector3[] Verts;
+            public Vector3[] Norms;
+            public Vector2[] Uvs;
+            public int[][] SubTris;
+        }
+
+        private static bool _meshesLoaded;
+        private static CachedMeshData _tileGrass;
+        private static CachedMeshData _tileSand;
+        private static CachedMeshData _tileWater;
+        private static CachedMeshData _tileRock;
+        private static CachedMeshData _tileSnow;
+        private static CachedMeshData[] _forestProps;
+        private static CachedMeshData _boulderProp;
+        private static CachedMeshData _buildingProp;
+
         private static readonly Vector2[] UnitHex = BuildUnitPointyHex();
+        private static readonly Quaternion[] HexRotations = BuildHexRotations();
 
         private static Vector2[] BuildUnitPointyHex()
         {
             var pts = new Vector2[6];
             for (int i = 0; i < 6; i++)
             {
-                float angleDeg = 60f * i - 30f;
-                float rad = angleDeg * Mathf.Deg2Rad;
+                float rad = (60f * i - 30f) * Mathf.Deg2Rad;
                 pts[i] = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
             }
             return pts;
         }
 
+        private static Quaternion[] BuildHexRotations()
+        {
+            var rots = new Quaternion[6];
+            for (int i = 0; i < 6; i++) rots[i] = Quaternion.Euler(0f, i * 60f, 0f);
+            return rots;
+        }
+
+        private static void EnsureBlenderMeshesLoaded()
+        {
+            if (_meshesLoaded) return;
+            _meshesLoaded = true;
+
+            _tileGrass   = LoadMeshData("HexMeshes/HexTile_Grass");
+            _tileSand    = LoadMeshData("HexMeshes/HexTile_Sand");
+            _tileWater   = LoadMeshData("HexMeshes/HexTile_Water");
+            _tileRock    = LoadMeshData("HexMeshes/HexTile_Rock");
+            _tileSnow    = LoadMeshData("HexMeshes/HexTile_Snow");
+            _boulderProp  = LoadMeshData("HexMeshes/HexProp_Boulder");
+            _buildingProp = LoadMeshData("HexMeshes/HexProp_Building");
+            _forestProps = new[]
+            {
+                LoadMeshData("HexMeshes/HexProp_Forest_A"),
+                LoadMeshData("HexMeshes/HexProp_Forest_B"),
+                LoadMeshData("HexMeshes/HexProp_Forest_C")
+            };
+        }
+
+        private static CachedMeshData LoadMeshData(string resourcePath)
+        {
+            Mesh m = null;
+            Matrix4x4 xform = Matrix4x4.identity;
+
+            // Load as GameObject prefab FIRST so we capture Unity's FBX Blender Z-up -> Y-up root transform (-90 deg X & scale)
+            GameObject prefab = Resources.Load<GameObject>(resourcePath);
+            if (prefab != null)
+            {
+                MeshFilter mf = prefab.GetComponentInChildren<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    m = mf.sharedMesh;
+                    xform = Matrix4x4.TRS(Vector3.zero, mf.transform.rotation, mf.transform.lossyScale);
+                }
+            }
+
+            if (m == null)
+            {
+                m = Resources.Load<Mesh>(resourcePath);
+                xform = Matrix4x4.Rotate(Quaternion.Euler(-90f, 0f, 0f));
+            }
+            if (m == null || !m.isReadable) return null;
+
+            Vector3[] rawVerts = m.vertices;
+            Vector3[] rawNorms = m.normals;
+            Vector3[] bakedVerts = new Vector3[rawVerts.Length];
+            Vector3[] bakedNorms = new Vector3[rawNorms.Length];
+
+            // Compute inverse-transpose for normals (safe under non-uniform scale if any)
+            Matrix4x4 normMat = xform.inverse.transpose;
+            for (int i = 0; i < rawVerts.Length; i++)
+                bakedVerts[i] = xform.MultiplyPoint3x4(rawVerts[i]);
+            for (int i = 0; i < rawNorms.Length; i++)
+                bakedNorms[i] = normMat.MultiplyVector(rawNorms[i]).normalized;
+
+            var data = new CachedMeshData
+            {
+                Verts = bakedVerts,
+                Norms = bakedNorms,
+                Uvs = m.uv,
+                SubTris = new int[m.subMeshCount][]
+            };
+            if (data.Uvs == null || data.Uvs.Length != data.Verts.Length)
+                data.Uvs = new Vector2[data.Verts.Length];
+            for (int s = 0; s < m.subMeshCount; s++)
+                data.SubTris[s] = m.GetTriangles(s);
+            return data;
+        }
+
         public static Mesh BuildChunkMesh(long seed, WorldBiomePreset preset, int chunkQ, int chunkR)
         {
-            var verts = new List<Vector3>(8192);
-            var norms = new List<Vector3>(8192);
-            var uvs   = new List<Vector2>(8192);
+            EnsureBlenderMeshesLoaded();
+
+            var verts = new List<Vector3>(16384);
+            var norms = new List<Vector3>(16384);
+            var uvs   = new List<Vector2>(16384);
             var tris  = new List<int>[SubmeshCount];
             for (int i = 0; i < SubmeshCount; i++) tris[i] = new List<int>(1024);
 
@@ -61,42 +158,81 @@ namespace FactionCommand.World
                     HexTileData tile = HexMath.SampleTile(seed, preset, q, r);
                     Vector3 center = HexMath.HexToWorld(q, r, 0f);
                     float topY = tile.TopY;
-                    float baseY = -0.35f;
+                    Quaternion hexRot = HexRotations[HexMath.HashHex(seed, q, r, 41u) % 6u];
 
                     int topMat, wallMat;
+                    CachedMeshData tileMesh;
                     switch (tile.Biome)
                     {
-                        case HexBiome.Water:    topMat = MatWater;   wallMat = MatWater;     break;
-                        case HexBiome.Sand:     topMat = MatSandTop; wallMat = MatSandWall;  break;
-                        case HexBiome.Highland: topMat = MatRockTop; wallMat = MatRockWall;  break;
-                        case HexBiome.SnowPeak: topMat = MatSnowTop; wallMat = MatRockWall;  break;
-                        default:                topMat = MatGrassTop; wallMat = MatEarthWall; break;
+                        case HexBiome.Water:    topMat = MatWater;    wallMat = MatWater;     tileMesh = _tileWater; break;
+                        case HexBiome.Sand:     topMat = MatSandTop;  wallMat = MatSandWall;  tileMesh = _tileSand;  break;
+                        case HexBiome.Highland: topMat = MatRockTop;  wallMat = MatRockWall;  tileMesh = _tileRock;  break;
+                        case HexBiome.SnowPeak: topMat = MatSnowTop;  wallMat = MatRockWall;  tileMesh = _tileSnow;  break;
+                        default:                topMat = MatGrassTop; wallMat = MatEarthWall; tileMesh = _tileGrass; break;
                     }
 
-                    // Heroscape-style beveled hexagonal prism (inset top cap + crisp chamfer + vertical cliff skirt)
-                    float outerR = HexMath.HexRadius * 0.965f;
-                    float innerR = HexMath.HexRadius * 0.865f;
-                    float bevelY = tile.Biome == HexBiome.Water ? topY - 0.03f : topY - 0.075f;
-
-                    AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
-                    AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
-
-                    if (tile.Biome != HexBiome.Water)
+                    if (tileMesh != null)
                     {
-                        AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, baseY, outerR);
+                        int[] tileSlotMap = tile.Biome == HexBiome.Water
+                            ? new[] { MatWater }
+                            : new[] { topMat, wallMat };
+                        AppendMesh(verts, norms, uvs, tris, tileMesh, new Vector3(center.x, topY, center.z), hexRot, tileSlotMap);
+
+                        // Stacked stepped cliff skirt below elevated hexes so tall hills have zero gaps
+                        if (tile.Elevation >= 2)
+                        {
+                            float skirtTop = topY - 0.50f;
+                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -0.35f, HexMath.HexRadius * 0.968f);
+                        }
+                    }
+                    else
+                    {
+                        // Procedural fallback
+                        float outerR = HexMath.HexRadius * 0.965f;
+                        float innerR = HexMath.HexRadius * 0.865f;
+                        float bevelY = tile.Biome == HexBiome.Water ? topY - 0.03f : topY - 0.075f;
+                        AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
+                        AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
+                        if (tile.Biome != HexBiome.Water)
+                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -0.35f, outerR);
                     }
 
+                    // Blender-sculpted miniature forest cluster / boulder / objective ring
                     if (tile.HasForest)
                     {
-                        AddForestCluster(verts, norms, uvs, tris, center, topY, tile.TreeVariant, seed, q, r);
+                        CachedMeshData fp = (_forestProps != null && _forestProps.Length > 0)
+                            ? _forestProps[Mathf.Clamp(tile.TreeVariant, 0, _forestProps.Length - 1)]
+                            : null;
+                        if (fp != null)
+                        {
+                            // Matches build_forest_prop slots: 0=ForestBase, 1=GrassTop, 2=RockTop, 3=TreeTrunk, 4=PineDark, 5=PineLight
+                            int[] forestMap = { MatForestBase, MatGrassTop, MatRockTop, MatTreeTrunk, MatPineDark, MatPineLight };
+                            AppendMesh(verts, norms, uvs, tris, fp, new Vector3(center.x, topY, center.z), hexRot, forestMap);
+                        }
+                    }
+                    else if (tile.HasBuilding)
+                    {
+                        if (_buildingProp != null)
+                        {
+                            int[] bldMap = { MatRockTop, MatEarthWall, MatPineDark };
+                            AppendMesh(verts, norms, uvs, tris, _buildingProp, new Vector3(center.x, topY, center.z), hexRot, bldMap);
+                        }
+                        else
+                        {
+                            AddFallbackBunker(verts, norms, uvs, tris[MatRockTop], center, topY);
+                        }
                     }
                     else if (tile.HasBoulder)
                     {
-                        AddBoulder(verts, norms, uvs, tris[MatRockTop], center, topY, seed, q, r);
+                        if (_boulderProp != null)
+                        {
+                            int[] boulderMap = { MatRockTop, MatPineDark };
+                            AppendMesh(verts, norms, uvs, tris, _boulderProp, new Vector3(center.x, topY, center.z), hexRot, boulderMap);
+                        }
                     }
                     else if (tile.HasObjective)
                     {
-                        AddObjectiveRing(verts, norms, uvs, tris[MatObjective], center, topY + 0.025f);
+                        AddObjectiveRing(verts, norms, uvs, tris[MatObjective], center, topY + 0.03f);
                     }
                 }
             }
@@ -104,7 +240,7 @@ namespace FactionCommand.World
             var mesh = new Mesh
             {
                 name = $"HexChunk_{chunkQ}_{chunkR}",
-                indexFormat = verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16,
+                indexFormat = IndexFormat.UInt32,
                 subMeshCount = SubmeshCount
             };
             mesh.SetVertices(verts);
@@ -116,13 +252,39 @@ namespace FactionCommand.World
             return mesh;
         }
 
+        private static void AppendMesh(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int>[] tris,
+            CachedMeshData src, Vector3 pos, Quaternion rot, int[] slotMap)
+        {
+            int baseIdx = verts.Count;
+            Vector3[] sv = src.Verts;
+            Vector3[] sn = src.Norms;
+            Vector2[] su = src.Uvs;
+            int count = sv.Length;
+
+            for (int i = 0; i < count; i++)
+            {
+                verts.Add(pos + rot * sv[i]);
+                norms.Add(rot * sn[i]);
+                uvs.Add(su[i]);
+            }
+
+            int subs = src.SubTris.Length;
+            for (int s = 0; s < subs; s++)
+            {
+                int targetSlot = (s < slotMap.Length) ? slotMap[s] : slotMap[slotMap.Length - 1];
+                List<int> dst = tris[targetSlot];
+                int[] st = src.SubTris[s];
+                for (int t = 0; t < st.Length; t++)
+                    dst.Add(baseIdx + st[t]);
+            }
+        }
+
         private static void AddHexTopCap(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri, Vector3 c, float y, float r)
         {
             int centerIdx = verts.Count;
             verts.Add(new Vector3(c.x, y, c.z));
             norms.Add(Vector3.up);
             uvs.Add(new Vector2(0.5f, 0.5f));
-
             for (int i = 0; i < 6; i++)
             {
                 Vector2 p = UnitHex[i] * r;
@@ -130,14 +292,11 @@ namespace FactionCommand.World
                 norms.Add(Vector3.up);
                 uvs.Add(new Vector2(0.5f + UnitHex[i].x * 0.5f, 0.5f + UnitHex[i].y * 0.5f));
             }
-
             for (int i = 0; i < 6; i++)
             {
-                int a = centerIdx + 1 + i;
-                int b = centerIdx + 1 + ((i + 1) % 6);
                 tri.Add(centerIdx);
-                tri.Add(b);
-                tri.Add(a);
+                tri.Add(centerIdx + 1 + ((i + 1) % 6));
+                tri.Add(centerIdx + 1 + i);
             }
         }
 
@@ -147,11 +306,11 @@ namespace FactionCommand.World
             for (int i = 0; i < 6; i++)
             {
                 int next = (i + 1) % 6;
-                Vector3 ti0 = new Vector3(c.x + UnitHex[i].x * innerR, topY, c.z + UnitHex[i].y * innerR);
-                Vector3 ti1 = new Vector3(c.x + UnitHex[next].x * innerR, topY, c.z + UnitHex[next].y * innerR);
-                Vector3 bo0 = new Vector3(c.x + UnitHex[i].x * outerR, botY, c.z + UnitHex[i].y * outerR);
-                Vector3 bo1 = new Vector3(c.x + UnitHex[next].x * outerR, botY, c.z + UnitHex[next].y * outerR);
-                AddQuad(verts, norms, uvs, tri, ti0, ti1, bo1, bo0);
+                AddQuad(verts, norms, uvs, tri,
+                    new Vector3(c.x + UnitHex[i].x * innerR, topY, c.z + UnitHex[i].y * innerR),
+                    new Vector3(c.x + UnitHex[next].x * innerR, topY, c.z + UnitHex[next].y * innerR),
+                    new Vector3(c.x + UnitHex[next].x * outerR, botY, c.z + UnitHex[next].y * outerR),
+                    new Vector3(c.x + UnitHex[i].x * outerR, botY, c.z + UnitHex[i].y * outerR));
             }
         }
 
@@ -161,66 +320,27 @@ namespace FactionCommand.World
             for (int i = 0; i < 6; i++)
             {
                 int next = (i + 1) % 6;
-                Vector3 t0 = new Vector3(c.x + UnitHex[i].x * r, topY, c.z + UnitHex[i].y * r);
-                Vector3 t1 = new Vector3(c.x + UnitHex[next].x * r, topY, c.z + UnitHex[next].y * r);
-                Vector3 b0 = new Vector3(c.x + UnitHex[i].x * r, botY, c.z + UnitHex[i].y * r);
-                Vector3 b1 = new Vector3(c.x + UnitHex[next].x * r, botY, c.z + UnitHex[next].y * r);
-                AddQuad(verts, norms, uvs, tri, t0, t1, b1, b0);
+                AddQuad(verts, norms, uvs, tri,
+                    new Vector3(c.x + UnitHex[i].x * r, topY, c.z + UnitHex[i].y * r),
+                    new Vector3(c.x + UnitHex[next].x * r, topY, c.z + UnitHex[next].y * r),
+                    new Vector3(c.x + UnitHex[next].x * r, botY, c.z + UnitHex[next].y * r),
+                    new Vector3(c.x + UnitHex[i].x * r, botY, c.z + UnitHex[i].y * r));
             }
         }
 
-        private static void AddForestCluster(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int>[] tris,
-            Vector3 c, float topY, int variant, long seed, int q, int r)
+        private static void AddFallbackBunker(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri, Vector3 c, float y)
         {
-            // Heroscape-style raised dark-teal hex forest base rim
-            AddHexBevelRing(verts, norms, uvs, tris[MatForestBase], c, topY + 0.08f, HexMath.HexRadius * 0.72f, topY, HexMath.HexRadius * 0.80f);
-
-            // 2 or 3 stylized layered pine trees per forest hex
-            int count = (variant == 0) ? 2 : 3;
-            for (int i = 0; i < count; i++)
-            {
-                float ang = (i * (Mathf.PI * 2f / count)) + HexMath.Hash01(seed, q, r, (uint)(800 + i)) * 1.2f;
-                float dist = count == 2 ? 0.28f : 0.34f;
-                Vector3 basePos = new Vector3(c.x + Mathf.Cos(ang) * dist, topY + 0.04f, c.z + Mathf.Sin(ang) * dist);
-                float scale = 0.82f + HexMath.Hash01(seed, q, r, (uint)(850 + i)) * 0.45f;
-                int leafMat = (i % 2 == 0) ? MatPineDark : MatPineLight;
-
-                // Trunk
-                AddCone(verts, norms, uvs, tris[MatTreeTrunk], basePos, 0.09f * scale, 0.05f * scale, 0.38f * scale, 5);
-                // Three stacked conifer tiers
-                AddCone(verts, norms, uvs, tris[leafMat], basePos + Vector3.up * (0.28f * scale), 0.34f * scale, 0.02f, 0.56f * scale, 6);
-                AddCone(verts, norms, uvs, tris[leafMat], basePos + Vector3.up * (0.60f * scale), 0.26f * scale, 0.01f, 0.52f * scale, 6);
-                AddCone(verts, norms, uvs, tris[leafMat], basePos + Vector3.up * (0.88f * scale), 0.17f * scale, 0.005f, 0.44f * scale, 6);
-            }
-        }
-
-        private static void AddBoulder(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri,
-            Vector3 c, float topY, long seed, int q, int r)
-        {
-            float scale = 0.32f + HexMath.Hash01(seed, q, r, 601u) * 0.24f;
-            Vector3 pos = new Vector3(c.x, topY, c.z);
-            AddCone(verts, norms, uvs, tri, pos, scale * 1.15f, scale * 0.65f, scale * 0.72f, 6);
-            AddHexTopCap(verts, norms, uvs, tri, pos, topY + scale * 0.72f, scale * 0.65f);
+            // Compact bunker cover wall on +Z side of hex
+            Vector3 p0 = new Vector3(c.x - 0.45f, y + 0.42f, c.z + 0.36f);
+            Vector3 p1 = new Vector3(c.x + 0.45f, y + 0.42f, c.z + 0.36f);
+            Vector3 p2 = new Vector3(c.x + 0.45f, y, c.z + 0.36f);
+            Vector3 p3 = new Vector3(c.x - 0.45f, y, c.z + 0.36f);
+            AddQuad(verts, norms, uvs, tri, p0, p1, p2, p3);
         }
 
         private static void AddObjectiveRing(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri, Vector3 c, float y)
         {
             AddHexBevelRing(verts, norms, uvs, tri, c, y + 0.03f, HexMath.HexRadius * 0.55f, y, HexMath.HexRadius * 0.76f);
-        }
-
-        private static void AddCone(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri,
-            Vector3 baseCenter, float botR, float topR, float height, int sides)
-        {
-            for (int i = 0; i < sides; i++)
-            {
-                float a0 = (i / (float)sides) * Mathf.PI * 2f;
-                float a1 = ((i + 1) / (float)sides) * Mathf.PI * 2f;
-                Vector3 b0 = baseCenter + new Vector3(Mathf.Cos(a0) * botR, 0f, Mathf.Sin(a0) * botR);
-                Vector3 b1 = baseCenter + new Vector3(Mathf.Cos(a1) * botR, 0f, Mathf.Sin(a1) * botR);
-                Vector3 t0 = baseCenter + new Vector3(Mathf.Cos(a0) * topR, height, Mathf.Sin(a0) * topR);
-                Vector3 t1 = baseCenter + new Vector3(Mathf.Cos(a1) * topR, height, Mathf.Sin(a1) * topR);
-                AddQuad(verts, norms, uvs, tri, t0, t1, b1, b0);
-            }
         }
 
         private static void AddQuad(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tri,

@@ -10,6 +10,7 @@ using UnityEngine.UI;
 using FactionCommand.Core;
 using FactionCommand.Factions;
 using FactionCommand.Networking;
+using FactionCommand.Units;
 using FactionCommand.World;
 
 namespace FactionCommand.Menu
@@ -131,6 +132,13 @@ namespace FactionCommand.Menu
         private TextMeshProUGUI _stagePhaseText;
         private TextMeshProUGUI _stageTurnText;
         private TextMeshProUGUI _hexInspectorText;
+        private TextMeshProUGUI _unitTitleText;
+        private TextMeshProUGUI _unitMetaText;
+        private TextMeshProUGUI _unitFeedbackText;
+        private UnityEngine.UI.Button _btnUnitFire;
+        private UnityEngine.UI.Button _btnUnitCover;
+        private UnityEngine.UI.Button _btnUnitProne;
+        private UnityEngine.UI.Button _btnUnitStand;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -150,6 +158,7 @@ namespace FactionCommand.Menu
             if (_hexWorld == null)
                 _hexWorld = new GameObject("InfiniteHexWorld").AddComponent<InfiniteHexWorld>();
             _hexWorld.OnHoveredTileChanged += UpdateHexInspector;
+            _hexWorld.OnUnitSelectionOrFeedbackChanged += UpdateUnitCommandCard;
 
             _audio = FindFirstObjectByType<MenuAudioSynth>();
             if (_audio == null)
@@ -197,7 +206,10 @@ namespace FactionCommand.Menu
                 _vpn.OnMatchLaunched -= HandleMultiplayerMatchLaunched;
             }
             if (_hexWorld != null)
+            {
                 _hexWorld.OnHoveredTileChanged -= UpdateHexInspector;
+                _hexWorld.OnUnitSelectionOrFeedbackChanged -= UpdateUnitCommandCard;
+            }
         }
 
         private void Update()
@@ -1018,17 +1030,64 @@ namespace FactionCommand.Menu
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 48f, fontSize: 15f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 145f;
 
-            // Bottom-left Live Hex Tile Inspector card
+            // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
             hexCard.rectTransform.anchorMin = new Vector2(0f, 0f);
             hexCard.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexCard.rectTransform.pivot = new Vector2(0f, 0f);
             hexCard.rectTransform.anchoredPosition = new Vector2(20f, 96f);
-            hexCard.rectTransform.sizeDelta = new Vector2(360f, 102f);
+            hexCard.rectTransform.sizeDelta = new Vector2(460f, 134f);
 
             _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
-                "HOVER ANY HEX TILE\nBiome · Elevation · Cover Bonus", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+                "HOVER ANY HEX TILE\n1. Base Tile · 2. 3D Terrain · 3. Ground/Air/Space Units · 4. Overlay", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
             MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 14f, 10f, 14f, 10f);
+
+            // Bottom-right Selected Unit Action & Domain Command Card
+            UnityEngine.UI.Image unitCard = MenuUiKit.CreatePanel("UnitCommandCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
+            unitCard.rectTransform.anchorMin = new Vector2(1f, 0f);
+            unitCard.rectTransform.anchorMax = new Vector2(1f, 0f);
+            unitCard.rectTransform.pivot = new Vector2(1f, 0f);
+            unitCard.rectTransform.anchoredPosition = new Vector2(-20f, 96f);
+            unitCard.rectTransform.sizeDelta = new Vector2(520f, 174f);
+
+            UnityEngine.UI.VerticalLayoutGroup uVlg = unitCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            uVlg.padding = new RectOffset(16, 16, 10, 10);
+            uVlg.spacing = 6f;
+            uVlg.childControlWidth = true;
+            uVlg.childControlHeight = true;
+            uVlg.childForceExpandHeight = false;
+
+            _unitTitleText = MenuUiKit.CreateText("UnitTitle", unitCard.transform, "SELECT A UNIT (CLICK OR TAB)", 16f, FactionCommandPalette.BrassBright, FontStyles.Bold);
+            _unitTitleText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
+
+            _unitMetaText = MenuUiKit.CreateText("UnitMeta", unitCard.transform, "Domain: Ground / Air / Space · Footprint: 1-7 Hexes", 12f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            _unitMetaText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
+
+            _unitFeedbackText = MenuUiKit.CreateText("UnitFeedback", unitCard.transform, "Click any hex to move. Air overlaps Ground; Tanks block Infantry.", 12f, FactionCommandPalette.MutedAsh);
+            _unitFeedbackText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 32f;
+
+            RectTransform actRow = CreateRow(unitCard.transform, 42f, 8f);
+            _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () => _hexWorld?.ExecuteSelectedUnitAction("FIRE"), primary: true, height: 38f, fontSize: 13f);
+            _btnUnitFire.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _btnUnitCover = MenuUiKit.CreateButton("BtnCover", actRow, "COVER", () =>
+            {
+                TacticalUnitController u = _hexWorld?.SelectedUnit;
+                if (u == null) return;
+                if (u.Profile.canTakeCover) _hexWorld.ExecuteSelectedUnitAction("COVER");
+                else if (u.Profile.domainLayer == UnitDomainLayer.Ground) _hexWorld.ExecuteSelectedUnitAction("BRACE");
+                else _hexWorld.ExecuteSelectedUnitAction("OVERWATCH");
+            }, primary: false, height: 38f, fontSize: 12f);
+            _btnUnitCover.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () => _hexWorld?.ExecuteSelectedUnitAction("PRONE"), primary: false, height: 38f, fontSize: 12f);
+            _btnUnitProne.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            _btnUnitStand = MenuUiKit.CreateButton("BtnStand", actRow, "READY", () => _hexWorld?.ExecuteSelectedUnitAction("STAND"), primary: false, height: 38f, fontSize: 12f);
+            _btnUnitStand.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 88f;
+
+            UnityEngine.UI.Button nextUnitBtn = MenuUiKit.CreateButton("BtnNextUnit", actRow, "NEXT", () => _hexWorld?.CycleSelectedPlayerUnit(), primary: false, height: 38f, fontSize: 12f);
+            nextUnitBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 74f;
 
             return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
         }
@@ -1036,10 +1095,44 @@ namespace FactionCommand.Menu
         private void UpdateHexInspector(HexTileData tile)
         {
             if (_hexInspectorText == null) return;
+            string unitsLine = _hexWorld != null ? _hexWorld.Occupancy.DescribeHexOccupants(tile.Q, tile.R) : "NONE";
+            string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : "OPEN TACTICAL SLOT";
             _hexInspectorText.text =
-                $"HEX ({tile.Q}, {tile.R})   ·   ELEVATION LV {tile.Elevation}\n" +
-                $"BIOME: {tile.Biome.ToString().ToUpperInvariant()}" + (tile.HasObjective ? "   [OBJECTIVE]" : "") + "\n" +
-                $"TACTICAL: {tile.CoverLabel}";
+                $"HEX ({tile.Q}, {tile.R})  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
+                $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
+                $"3. UNITS: {unitsLine}\n" +
+                $"4. OVERLAY: {overlayLine}";
+        }
+
+        private void UpdateUnitCommandCard(TacticalUnitController unit, string feedback)
+        {
+            if (_unitFeedbackText != null) _unitFeedbackText.text = feedback ?? "";
+            if (unit == null)
+            {
+                if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED (CLICK UNIT OR TAB)";
+                return;
+            }
+            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{unit.CurrentActionLabel}]";
+            if (_unitMetaText != null)
+            {
+                _unitMetaText.text = $"CLASS: {unit.Profile.unitClass.ToString().ToUpperInvariant()}  ·  LAYER: {unit.Profile.domainLayer.ToString().ToUpperInvariant()}  ·  FOOTPRINT: {InfiniteHexWorld.FootprintText(unit.Profile.footprint)}  ·  HEX ({unit.AnchorHex.x},{unit.AnchorHex.y})";
+            }
+            if (_btnUnitFire != null)
+            {
+                TextMeshProUGUI lbl = _btnUnitFire.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null) lbl.text = unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE";
+            }
+            if (_btnUnitCover != null)
+            {
+                TextMeshProUGUI lbl = _btnUnitCover.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null)
+                {
+                    if (unit.Profile.canTakeCover) lbl.text = "COVER";
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Ground) lbl.text = "HULL DOWN";
+                    else lbl.text = "OVERWATCH";
+                }
+            }
+            if (_btnUnitProne != null) _btnUnitProne.interactable = unit.Profile.canGoProne;
         }
 
         private GameObject BuildPauseOverlay(Transform parent)

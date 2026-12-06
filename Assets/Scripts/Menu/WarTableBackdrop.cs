@@ -226,7 +226,8 @@ namespace FactionCommand.Menu
             SetupPostProcessing();
             BuildOrbitalVista();
             BuildWarTableGeometry();
-            SetMenuCameraPreset(MenuScreen.Main);
+            if (!InteractiveCamera) SetMenuCameraPreset(MenuScreen.Main);
+            else SetMenuCameraPreset(MenuScreen.TabletopStaging);
         }
 
         private void SetupLighting()

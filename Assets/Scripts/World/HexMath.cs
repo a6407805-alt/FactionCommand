@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using FactionCommand.Factions;
 
 namespace FactionCommand.World
 {
@@ -11,6 +13,14 @@ namespace FactionCommand.World
         Forest = 3,
         Highland = 4,
         SnowPeak = 5
+    }
+
+    public enum HexTerrainProp
+    {
+        None = 0,
+        PineForest = 1,
+        Boulder = 2,
+        RuinedBuilding = 3
     }
 
     public enum WorldBiomePreset
@@ -26,20 +36,38 @@ namespace FactionCommand.World
     {
         public int Q;
         public int R;
-        public int Elevation;       // 0 = water level, 1..6 = stepped Heroscape elevation layers
+        public int Elevation;       // 0 = water level, 1..5 = stepped Heroscape elevation layers
         public HexBiome Biome;
+        public HexTerrainProp TerrainProp; // Slot 2: 3D cover/terrain prop sharing this hex
         public bool HasForest;
         public bool HasBoulder;
-        public bool HasObjective;
+        public bool HasBuilding;
+        public bool HasObjective;   // Slot 4: tactical overlay/objective marker
         public int TreeVariant;
 
         public float TopY => Elevation <= 0 ? 0.14f : Elevation * HexMath.StepHeight;
+        public bool HasCoverTerrain => TerrainProp != HexTerrainProp.None;
+
+        public string TerrainPropLabel
+        {
+            get
+            {
+                switch (TerrainProp)
+                {
+                    case HexTerrainProp.PineForest:     return "PINE FOREST (DENSE COVER)";
+                    case HexTerrainProp.Boulder:        return "BOULDER OUTCROP (HARD COVER)";
+                    case HexTerrainProp.RuinedBuilding: return "RUINED BUNKER (FORTIFIED COVER)";
+                    default:                            return "NONE";
+                }
+            }
+        }
 
         public string CoverLabel
         {
             get
             {
-                if (Biome == HexBiome.Water) return "IMPASSABLE / SHALLOW WATER";
+                if (Biome == HexBiome.Water) return "IMPASSABLE FOR GROUND (AIR/SPACE PASSABLE)";
+                if (HasBuilding) return "FORTIFIED COVER (+2 SAVE · PRONE READY)";
                 if (HasForest) return "DENSE COVER (+1 SAVE · OBSCURING)";
                 if (HasBoulder) return "HARD COVER (+1 SAVE)";
                 if (Elevation >= 4) return "HIGH GROUND (+1 TO HIT)";
@@ -124,6 +152,55 @@ namespace FactionCommand.World
             if (dq > dr && dq > ds) rq = -rr - rs;
             else if (dr > ds) rr = -rq - rs;
             return new Vector2Int(rq, rr);
+        }
+
+        public static readonly Vector2Int[] AxialDirections =
+        {
+            new Vector2Int(1, 0),
+            new Vector2Int(1, -1),
+            new Vector2Int(0, -1),
+            new Vector2Int(-1, 0),
+            new Vector2Int(-1, 1),
+            new Vector2Int(0, 1)
+        };
+
+        public static int HexDistance(Vector2Int a, Vector2Int b)
+        {
+            int dq = a.x - b.x;
+            int dr = a.y - b.y;
+            return (Mathf.Abs(dq) + Mathf.Abs(dq + dr) + Mathf.Abs(dr)) / 2;
+        }
+
+        /// <summary>Returns every axial hex coordinate occupied by a unit footprint anchored at (q, r) with facing 0..5.</summary>
+        public static List<Vector2Int> GetFootprintHexes(Vector2Int anchor, UnitFootprint footprint, int facing = 0)
+        {
+            int f = ((facing % 6) + 6) % 6;
+            var list = new List<Vector2Int>(7) { anchor };
+            switch (footprint)
+            {
+                case UnitFootprint.DualHex2:
+                    list.Add(anchor + AxialDirections[f]);
+                    break;
+                case UnitFootprint.TriangleHex3:
+                    list.Add(anchor + AxialDirections[f]);
+                    list.Add(anchor + AxialDirections[(f + 1) % 6]);
+                    break;
+                case UnitFootprint.RingHex7:
+                    for (int i = 0; i < 6; i++)
+                        list.Add(anchor + AxialDirections[i]);
+                    break;
+            }
+            return list;
+        }
+
+        public static float DomainAltitudeOffset(UnitDomainLayer layer)
+        {
+            switch (layer)
+            {
+                case UnitDomainLayer.Air:   return 2.85f;
+                case UnitDomainLayer.Space: return 5.80f;
+                default:                    return 0f;
+            }
         }
 
         public static int FloorDiv(int a, int b)
@@ -266,29 +343,50 @@ namespace FactionCommand.World
                 biome = (temp < 0.52f || preset == WorldBiomePreset.FrozenPeaks) ? HexBiome.SnowPeak : HexBiome.Highland;
             }
 
-            // Forests (Heroscape pine hex tiles) & tactical boulders
+            // Slot 2 Terrain Props: Forests, Boulders, and Ruined Buildings
             float propRoll = Hash01(seed, q, r, 709u);
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
             bool hasForest = false;
             bool hasBoulder = false;
+            bool hasBuilding = false;
+            HexTerrainProp terrainProp = HexTerrainProp.None;
 
             if (biome == HexBiome.Grass && elevation >= 1 && elevation <= 3)
             {
-                if (moisture > 0.46f && forestNoise > 0.52f && propRoll < 0.44f && distOrigin > 2.2f)
+                if (moisture > 0.46f && forestNoise > 0.52f && propRoll < 0.40f && distOrigin > 2.2f)
                 {
                     hasForest = true;
                     biome = HexBiome.Forest;
+                    terrainProp = HexTerrainProp.PineForest;
                 }
             }
 
-            if (!hasForest && biome != HexBiome.Water && propRoll > 0.90f && distOrigin > 2.5f)
+            if (terrainProp == HexTerrainProp.None && biome != HexBiome.Water && distOrigin > 2.0f)
             {
-                hasBoulder = true;
+                if (propRoll > 0.935f && elevation >= 1 && elevation <= 3)
+                {
+                    hasBuilding = true;
+                    terrainProp = HexTerrainProp.RuinedBuilding;
+                }
+                else if (propRoll > 0.85f)
+                {
+                    hasBoulder = true;
+                    terrainProp = HexTerrainProp.Boulder;
+                }
+            }
+
+            // Guarantee a showcase ruined bunker cover hex right near the origin so players can test Take Cover / Prone immediately!
+            if (q == -1 && r == 0 && biome != HexBiome.Water)
+            {
+                hasForest = false;
+                hasBoulder = false;
+                hasBuilding = true;
+                terrainProp = HexTerrainProp.RuinedBuilding;
             }
 
             // Periodic strategic objective hexes scattered cleanly across the infinite world (~1 per chunk)
             bool hasObjective = false;
-            if (biome != HexBiome.Water && !hasForest && !hasBoulder)
+            if (biome != HexBiome.Water && terrainProp == HexTerrainProp.None)
             {
                 int cq = FloorDiv(q, ChunkSize);
                 int cr = FloorDiv(r, ChunkSize);
@@ -304,8 +402,10 @@ namespace FactionCommand.World
                 R = r,
                 Elevation = elevation,
                 Biome = biome,
+                TerrainProp = terrainProp,
                 HasForest = hasForest,
                 HasBoulder = hasBoulder,
+                HasBuilding = hasBuilding,
                 HasObjective = hasObjective,
                 TreeVariant = (int)(HashHex(seed, q, r, 331u) % 3u)
             };
