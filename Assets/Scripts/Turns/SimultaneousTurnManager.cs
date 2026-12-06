@@ -350,7 +350,9 @@ namespace FactionCommand.Turns
             _myOrders.RemoveAll(o => o.unitId == u.UnitId && (o.kind == TurnOrderKind.Move || o.kind == TurnOrderKind.ShiftLayer));
             var order = new TurnOrder { orderId = NextOrderId(), playerId = LocalPlayerId, unitId = u.UnitId, kind = TurnOrderKind.Move };
             foreach (Vector2Int h in path) order.path.Add(TurnUnitAdapter.ToKey(h));
-            return AddOrder(order, $"{u.DisplayName}: MOVE {path.Count} HEX{(path.Count == 1 ? "" : "ES")} to ({path[path.Count - 1].x}, {path[path.Count - 1].y})");
+            int carry = PredictJetStreamCarry(u, order.path).Count;
+            string ride = carry > 0 ? $"  ·  JET STREAM +{carry}" : "";
+            return AddOrder(order, $"{u.DisplayName}: MOVE {path.Count} HEX{(path.Count == 1 ? "" : "ES")} to ({path[path.Count - 1].x}, {path[path.Count - 1].y}){ride}");
         }
 
         public bool QueueLayerShift(TacticalUnitController u, int direction)
@@ -412,6 +414,21 @@ namespace FactionCommand.Turns
             };
             string tgt = aimedEnemy != null ? $" at {aimedEnemy.DisplayName}" : " (manual aim)";
             return AddOrder(order, $"{shooter.DisplayName}: {w.label}{tgt}  ·  aim {w.windupSeconds:0.0}s");
+        }
+
+        /// <summary>
+        /// Extra hexes a jet stream would carry this aircraft after the planned path, judged on the map as it is now
+        /// (the host decides for real at resolution, when other units may be in the way).
+        /// </summary>
+        private List<HexKey> PredictJetStreamCarry(TacticalUnitController u, List<HexKey> path)
+        {
+            if (_world == null || u == null || u.Profile == null || u.Profile.domainLayer != UnitDomainLayer.Air) return new List<HexKey>();
+            BattleEnvironment env = TurnUnitAdapter.CurrentEnvironment();
+            var byId = new Dictionary<int, TacticalUnitController> { [u.UnitId] = u };
+            var positioner = new WorldHexPositioner(_world.ActiveSeed, _world.ActivePreset, byId);
+            SimUnit snap = TurnUnitAdapter.Snapshot(u, LocalPlayerId);
+            return JetStreamRules.CarryPath(env.jetStream, snap, snap.hex, path, positioner,
+                hx => { TacticalUnitController occ = _world.Occupancy.GetOccupant(hx.q, hx.r, UnitDomainLayer.Air); return occ == null || occ == u; });
         }
 
         public static Vector3 MuzzleWorld(TacticalUnitController u)
@@ -803,6 +820,7 @@ namespace FactionCommand.Turns
                     foreach (HexKey h in ev.path) path.Add(TurnUnitAdapter.ToHex(h));
                     Vector2Int dest = path[path.Count - 1];
                     _world.Occupancy.RegisterUnit(u, dest, u.Facing);
+                    if (!string.IsNullOrEmpty(ev.text)) Feedback(ev.text); // e.g. riding a jet stream
                     if (u.Profile.domainLayer == UnitDomainLayer.Subterranean
                         && _world.Occupancy.FindMole3DPath(u, dest, _world.ActiveSeed, _world.ActivePreset, out List<(Vector2Int hex, int layer)> molePath, out _))
                         u.MoveAlongMole3DPath(molePath, _world.ActiveSeed, _world.ActivePreset);
@@ -938,7 +956,8 @@ namespace FactionCommand.Turns
             _aimPreview.gameObject.SetActive(true);
             _aimPreview.positionCount = r.trajectory.Count;
             for (int i = 0; i < r.trajectory.Count; i++) _aimPreview.SetPosition(i, TurnUnitAdapter.ToUnity(r.trajectory[i]));
-            AimPreviewText = $"{w.label}: {r.distanceTravelled:0}m · DROP {r.dropMetres:0.0}m · WIND DRIFT {(r.driftMetres >= 0 ? "R" : "L")} {Mathf.Abs(r.driftMetres):0.0}m · {r.flightSeconds:0.00}s FLIGHT";
+            string jet = r.launchMultiplier > 1.001f ? $" · JET STREAM +{(r.launchMultiplier - 1f) * 100f:0}% SPEED" : "";
+            AimPreviewText = $"{w.label}: {r.distanceTravelled:0}m · DROP {r.dropMetres:0.0}m · DRIFT {(r.driftMetres >= 0 ? "R" : "L")} {Mathf.Abs(r.driftMetres):0.0}m · {r.flightSeconds:0.00}s FLIGHT{jet}";
         }
 
         /// <summary>Drop / drift readout for the 3rd-person reticle while planning.</summary>
@@ -968,6 +987,22 @@ namespace FactionCommand.Turns
                         lr.SetPosition(i + 1, HexMath.HexToWorld(o.path[i].q, o.path[i].r, y));
                     }
                     _orderGhosts[o.orderId] = lr;
+
+                    // Aircraft riding a jet stream: show the extra carry in the stream's colour.
+                    List<HexKey> carry = PredictJetStreamCarry(u, o.path);
+                    if (carry.Count > 0)
+                    {
+                        LineRenderer cl = CreateLine($"CarryGhost_{o.orderId}", _matAimPreview, 0.07f);
+                        cl.positionCount = carry.Count + 1;
+                        cl.SetPosition(0, lr.GetPosition(lr.positionCount - 1));
+                        for (int i = 0; i < carry.Count; i++)
+                        {
+                            HexTileData tile = HexMath.SampleTile(_world.ActiveSeed, _world.ActivePreset, carry[i].q, carry[i].r);
+                            float y = HexMath.GetDomainWorldY(u.Profile.domainLayer, tile.TopY) + 0.25f;
+                            cl.SetPosition(i + 1, HexMath.HexToWorld(carry[i].q, carry[i].r, y));
+                        }
+                        _orderGhosts[-500000 - o.orderId] = cl;
+                    }
                 }
                 else if (o.IsAttack)
                 {

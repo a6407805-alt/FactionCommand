@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using FactionCommand.Core;
+using FactionCommand.Turns;
 
 namespace FactionCommand.World
 {
@@ -62,6 +63,43 @@ namespace FactionCommand.World
 
         public Vector2Int WindAxialStep => QuantizeWindToAxialDir(TargetWindAngleDeg);
 
+        /// <summary>
+        /// Jet streams: lanes of fast air flowing along the wind's hex direction, repeating across the map. Bullets fired
+        /// down a lane leave faster and aircraft moving with one are carried extra hexes (see Turns/Core/JetStreams.cs).
+        /// Rebuilt from the seed each Battle Round, so every machine gets the same lanes.
+        /// </summary>
+        public JetStreamField JetStream { get; private set; } = new JetStreamField();
+
+        /// <summary>GUESS: lanes are about 2 hexes wide and 9 hexes apart; air speed 6..18 m/s with wind strength.</summary>
+        private int _jetRound = 1;
+
+        private void RebuildJetStreams(int battleRound)
+        {
+            _jetRound = battleRound;
+            Vector2Int step = WindAxialStep;
+            Vector3 dir = HexMath.HexToWorld(step.x, step.y, 0f).normalized;
+            float hexSpacing = HexMath.HexToWorld(1, 0, 0f).magnitude;
+            float period = hexSpacing * 9f;
+            // Lanes drift sideways by one hex every round, from a seeded start.
+            float phase = HexMath.Hash01(_seed, 41, 43, 1201u) * period + battleRound * hexSpacing;
+            JetStream = new JetStreamField
+            {
+                enabled = true,
+                dirX = dir.x,
+                dirZ = dir.z,
+                period = period,
+                phase = phase,
+                halfWidth = hexSpacing * 1.0f,
+                speed = Mathf.Lerp(6f, 18f, WindStrength),
+                strength01 = WindStrength
+            };
+            _jetVisualDirty = true;
+        }
+
+        public string JetStreamLabel => JetStream != null && JetStream.enabled
+            ? $"JET STREAMS: {CompassLabel()} {JetStream.speed:0} M/S{(JetStream.CarryHexes >= 2 ? " (STRONG: AIRCRAFT +2)" : "")}"
+            : "JET STREAMS: CALM";
+
         public static Vector2Int QuantizeWindToAxialDir(float angleDeg)
         {
             Vector3 w = new Vector3(Mathf.Sin(angleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(angleDeg * Mathf.Deg2Rad));
@@ -121,8 +159,15 @@ namespace FactionCommand.World
             public HexCloudType CloudType;
         }
         private readonly List<TileCloudVisual> _cloudPool = new List<TileCloudVisual>(64);
-        private readonly List<Transform> _windArrows = new List<Transform>(24);
-        private readonly List<Vector2> _windArrowOffsets = new List<Vector2>(24);
+        // Jet-stream lane visuals: two thin edge lines per lane plus fixed chevrons pointing downstream. They don't move;
+        // they only re-centre on the camera when it pans and redraw when the streams change at a new round.
+        private readonly List<LineRenderer> _jetLines = new List<LineRenderer>(64);
+        private Material _matJetEdge;
+        private bool _jetVisualDirty = true;
+        private Vector3 _jetVisualFocus = new Vector3(float.MaxValue, 0f, float.MaxValue);
+        private const int JetLanesShown = 5;
+        private const float JetLaneHalfLength = 70f;
+        private const float JetChevronSpacing = 9f;
 
         private void Awake()
         {
@@ -141,7 +186,7 @@ namespace FactionCommand.World
 
             _cloudsRoot = new GameObject("PerTileHexClouds").transform;
             _cloudsRoot.SetParent(transform, false);
-            _windCurrentsRoot = new GameObject("AirWindCurrents").transform;
+            _windCurrentsRoot = new GameObject("JetStreamLanes").transform;
             _windCurrentsRoot.SetParent(transform, false);
             _smogRoot = new GameObject("BuildingSmogPlumes").transform;
             _smogRoot.SetParent(transform, false);
@@ -157,6 +202,7 @@ namespace FactionCommand.World
             _matCloudSand       = FactionCommandPalette.CreateUrpLit("CloudSandMat",       FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
             _matCloudSnow       = FactionCommandPalette.CreateUrpLit("CloudSnowMat",       FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
             _matWindArrow       = FactionCommandPalette.CreateUrpLit("WindCurrentMat",     FactionCommandPalette.WindCurrent,       0.08f, 0.50f, FactionCommandPalette.WindCurrent * 2.2f);
+            _matJetEdge         = FactionCommandPalette.CreateUrpLit("JetStreamEdgeMat",   FactionCommandPalette.WindCurrent,       0.05f, 0.40f, FactionCommandPalette.WindCurrent * 1.1f);
 
             // Load real Blender-sculpted 3D cumulus & storm cloud FBXs!
             _meshCloudFair  = LoadBlenderCloudMesh("HexMeshes/HexCloud_Fair",  out Quaternion rotA);
@@ -228,39 +274,6 @@ namespace FactionCommand.World
                 });
             }
 
-            // Build 20 sleek 3D Wind Current Streamer Chevrons at Air Unit altitude (visibly flowing along WindVector in Air View!)
-            for (int i = 0; i < 20; i++)
-            {
-                var arrow = new GameObject($"WindCurrent_{i}").transform;
-                arrow.SetParent(_windCurrentsRoot, false);
-
-                GameObject shaft = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Destroy(shaft.GetComponent<Collider>());
-                shaft.transform.SetParent(arrow, false);
-                shaft.transform.localPosition = Vector3.zero;
-                shaft.transform.localScale = new Vector3(0.08f, 0.04f, 2.2f);
-                shaft.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
-
-                GameObject wingL = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Destroy(wingL.GetComponent<Collider>());
-                wingL.transform.SetParent(arrow, false);
-                wingL.transform.localPosition = new Vector3(-0.22f, 0f, 0.85f);
-                wingL.transform.localRotation = Quaternion.Euler(0f, -35f, 0f);
-                wingL.transform.localScale = new Vector3(0.08f, 0.04f, 0.65f);
-                wingL.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
-
-                GameObject wingR = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                Destroy(wingR.GetComponent<Collider>());
-                wingR.transform.SetParent(arrow, false);
-                wingR.transform.localPosition = new Vector3(0.22f, 0f, 0.85f);
-                wingR.transform.localRotation = Quaternion.Euler(0f, 35f, 0f);
-                wingR.transform.localScale = new Vector3(0.08f, 0.04f, 0.65f);
-                wingR.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
-
-                _windArrows.Add(arrow);
-                _windArrowOffsets.Add(new Vector2((float)(rng.NextDouble() * 32.0 - 16.0), (float)(rng.NextDouble() * 32.0 - 16.0)));
-            }
-
             _cloudsRoot.gameObject.SetActive(false);
             _windCurrentsRoot.gameObject.SetActive(false);
         }
@@ -280,6 +293,7 @@ namespace FactionCommand.World
             WindAngleDeg = (HexMath.HashHex(seed, 17, 29, 1u) % 360u);
             TargetWindAngleDeg = WindAngleDeg;
             WindStrength = 0.48f + HexMath.Hash01(seed, 19, 31, 2u) * 0.36f;
+            RebuildJetStreams(1);
 
             switch (preset)
             {
@@ -304,9 +318,10 @@ namespace FactionCommand.World
             bool showClouds = layer != BattlefieldCameraLayer.Underground;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(showClouds);
 
-            // 3D Wind Current Arrows shine vividly in AIR View (and lightly off in Ground/Underground/Orbital)
+            // Jet-stream lanes: at flight altitude in Air view, traced over the ground in Ground / 3rd-person view.
             if (_windCurrentsRoot != null)
-                _windCurrentsRoot.gameObject.SetActive(layer == BattlefieldCameraLayer.Air);
+                _windCurrentsRoot.gameObject.SetActive(layer == BattlefieldCameraLayer.Air || layer == BattlefieldCameraLayer.Ground || layer == BattlefieldCameraLayer.ThirdPerson);
+            _jetVisualDirty = true;
 
             if (_smogRoot != null)
                 _smogRoot.gameObject.SetActive(layer != BattlefieldCameraLayer.Underground);
@@ -409,6 +424,7 @@ namespace FactionCommand.World
             int tileStep = WindStrength > 0.78f ? 2 : 1;
             _cloudHexShift += WindAxialStep * tileStep;
             _hasCloudCenter = false;
+            RebuildJetStreams(battleRound);
 
             if (battleRound % 2 == 0)
             {
@@ -438,6 +454,9 @@ namespace FactionCommand.World
             if (!_active) return;
             CurrentWeather = weather;
             WindStrength = Mathf.Max(WindStrength, Mathf.Clamp01(minWindStrength));
+            JetStream.speed = Mathf.Lerp(6f, 18f, WindStrength);
+            JetStream.strength01 = WindStrength;
+            _jetVisualDirty = true;
             ApplyWeatherVisuals();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
@@ -462,6 +481,7 @@ namespace FactionCommand.World
         {
             CurrentWeather = (WeatherType)(((int)CurrentWeather + 1) % 5);
             TargetWindAngleDeg = (TargetWindAngleDeg + 35f) % 360f;
+            RebuildJetStreams(_jetRound);
             ApplyWeatherVisuals();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
@@ -710,25 +730,97 @@ namespace FactionCommand.World
                 }
             }
 
-            // 3. Animate glowing 3D Wind Current Chevrons flowing across the AIR Layer along WindVector!
+            // 3. Jet-stream lanes: static, redrawn only when the camera pans a few metres or the streams change.
             if (_windCurrentsRoot != null && _windCurrentsRoot.gameObject.activeSelf)
             {
-                Quaternion windRot = Quaternion.LookRotation(windDir, Vector3.up);
-                float arrowSpeed = 3.5f + WindStrength * 7.5f;
-                for (int i = 0; i < _windArrows.Count; i++)
-                {
-                    Vector2 off = _windArrowOffsets[i];
-                    off.x += windDir.x * arrowSpeed * dt;
-                    off.y += windDir.z * arrowSpeed * dt;
-                    if (off.x > 16f) off.x -= 32f; else if (off.x < -16f) off.x += 32f;
-                    if (off.y > 16f) off.y -= 32f; else if (off.y < -16f) off.y += 32f;
-                    _windArrowOffsets[i] = off;
+                Vector3 f = _focus; f.y = 0f;
+                Vector3 last = _jetVisualFocus; last.y = 0f;
+                if (_jetVisualDirty || (f - last).sqrMagnitude > 36f)
+                    RedrawJetStreams();
+            }
+        }
 
-                    float alt = HexMath.AirLayerAltitude + 0.35f + Mathf.Sin(Time.time * 1.8f + i) * 0.25f;
-                    _windArrows[i].position = new Vector3(_focus.x + off.x, alt, _focus.z + off.y);
-                    _windArrows[i].rotation = windRot;
+        private LineRenderer JetLine(int index, float width)
+        {
+            while (_jetLines.Count <= index)
+            {
+                var go = new GameObject($"JetStreamLine_{_jetLines.Count}");
+                go.transform.SetParent(_windCurrentsRoot, false);
+                LineRenderer lr = go.AddComponent<LineRenderer>();
+                lr.useWorldSpace = true;
+                lr.numCapVertices = 1;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lr.receiveShadows = false;
+                _jetLines.Add(lr);
+            }
+            LineRenderer l = _jetLines[index];
+            l.gameObject.SetActive(true);
+            l.widthMultiplier = width;
+            return l;
+        }
+
+        private void RedrawJetStreams()
+        {
+            _jetVisualDirty = false;
+            _jetVisualFocus = _focus;
+            int used = 0;
+            JetStreamField js = JetStream;
+            if (js != null && js.enabled && js.period > 0.1f)
+            {
+                bool air = _cameraLayer == BattlefieldCameraLayer.Air;
+                Vector3 dir = new Vector3(js.dirX, 0f, js.dirZ).normalized;
+                Vector3 across = new Vector3(-dir.z, 0f, dir.x);
+                Vector3 focus = new Vector3(_focus.x, 0f, _focus.z);
+                float along0 = Vector3.Dot(focus, dir);
+                float acrossFocus = Vector3.Dot(focus, across);
+                int k0 = Mathf.FloorToInt((acrossFocus - js.phase) / js.period);
+                float edgeWidth = air ? 0.07f : 0.045f;
+                const int samples = 36;
+
+                for (int lane = -JetLanesShown / 2; lane <= JetLanesShown / 2; lane++)
+                {
+                    float centre = js.phase + (k0 + lane) * js.period;
+                    // Two edge lines bounding the lane.
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        LineRenderer lr = JetLine(used++, edgeWidth);
+                        lr.sharedMaterial = _matJetEdge;
+                        lr.positionCount = samples;
+                        for (int i = 0; i < samples; i++)
+                        {
+                            float a = along0 - JetLaneHalfLength + 2f * JetLaneHalfLength * i / (samples - 1);
+                            Vector3 p = dir * a + across * (centre + side * js.halfWidth);
+                            p.y = JetHeight(p, air);
+                            lr.SetPosition(i, p);
+                        }
+                    }
+                    // Fixed chevrons down the middle, pointing downstream.
+                    float startA = Mathf.Ceil((along0 - JetLaneHalfLength) / JetChevronSpacing) * JetChevronSpacing;
+                    float wing = Mathf.Min(js.halfWidth * 0.55f, 1.1f);
+                    for (float a = startA; a <= along0 + JetLaneHalfLength; a += JetChevronSpacing)
+                    {
+                        LineRenderer ch = JetLine(used++, edgeWidth * 1.6f);
+                        ch.sharedMaterial = _matWindArrow;
+                        Vector3 tip = dir * a + across * centre;
+                        Vector3 l = tip - dir * wing + across * wing;
+                        Vector3 r = tip - dir * wing - across * wing;
+                        tip.y = JetHeight(tip, air); l.y = JetHeight(l, air); r.y = JetHeight(r, air);
+                        ch.positionCount = 3;
+                        ch.SetPosition(0, l);
+                        ch.SetPosition(1, tip);
+                        ch.SetPosition(2, r);
+                    }
                 }
             }
+            for (int i = used; i < _jetLines.Count; i++) _jetLines[i].gameObject.SetActive(false);
+        }
+
+        /// <summary>Flight altitude in Air view; just above the terrain in Ground / 3rd-person view.</summary>
+        private float JetHeight(Vector3 p, bool air)
+        {
+            if (air) return HexMath.AirLayerAltitude + 0.3f;
+            Vector2Int hex = HexMath.WorldToHex(p);
+            return HexMath.SampleTile(_seed, _preset, hex.x, hex.y).TopY + 0.14f;
         }
 
         private static Mesh LoadBlenderCloudMesh(string resourcePath, out Quaternion rot)
@@ -758,7 +850,7 @@ namespace FactionCommand.World
         {
             string sName = HexMath.ActiveSeason.ToString().ToUpperInvariant();
             string wName = CurrentWeather == WeatherType.Clear ? "CLEAR SKIES" : $"{CurrentWeather.ToString().ToUpperInvariant()} TILES";
-            return $"SEASON: {sName}  ·  SKY: {wName}  ·  WIND: {CompassLabel()} {Mathf.RoundToInt(TargetWindAngleDeg):000}° ({WindKnots} KT)";
+            return $"SEASON: {sName}  ·  SKY: {wName}  ·  {JetStreamLabel}";
         }
     }
 }

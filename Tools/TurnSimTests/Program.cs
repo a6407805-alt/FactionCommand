@@ -38,6 +38,9 @@ internal static class Program
         Run("A ridge blocks a ground unit's line of sight but not an air unit's", VisionRidge);
         Run("Sonar hears burrowed units; eyes don't", VisionSonar);
         Run("Target nobody can see: TargetHidden conflict; a teammate's spotting lets the shot go", VisionInResolver);
+        Run("Jet streams repeat across the map as lanes", JetLanes);
+        Run("Bullets fired down a jet stream fly faster; not against it", JetBullets);
+        Run("Aircraft moving with a jet stream get carried an extra hex", JetAircraft);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -253,6 +256,59 @@ internal static class Program
         picks[1].hex = new HexKey(15, 0); // too close to locked player 3 only
         repick = StartLocationRules.FindRepicks(picks, 8);
         Check(repick.Count == 1 && repick[0] == 2, "only the new pick next to a locked one re-picks");
+    }
+
+    private static JetStreamField EastStream(float strength = 0.6f)
+        => new JetStreamField { enabled = true, dirX = 1f, dirZ = 0f, period = 20f, phase = 0f, halfWidth = 3f, speed = 15f, strength01 = strength };
+
+    private static void JetLanes()
+    {
+        var f = EastStream();
+        Check(f.Contains(0f, 0f) && f.Contains(50f, 2f), "lane through z=0 everywhere along x");
+        Check(!f.Contains(0f, 10f), "between lanes is still air");
+        Check(f.Contains(-7f, 20.5f) && f.Contains(3f, -39f), "lanes repeat every period");
+        Check(f.WindAt(new SimVec3(0, 5, 0)).x > 14f && f.WindAt(new SimVec3(0, 5, 10)).SqrLength == 0f, "wind only inside lanes");
+    }
+
+    private static void JetBullets()
+    {
+        var env = new BattleEnvironment { jetStream = EastStream() };
+        var w = Rifle();
+        var o = new SimVec3(0, 5, 0);
+        BallisticResult with = BallisticsSolver.Fly(o, new SimVec3(1, 0, 0) * w.muzzleSpeed, w, env, null, -1, null, null);
+        BallisticResult against = BallisticsSolver.Fly(o, new SimVec3(-1, 0, 0) * w.muzzleSpeed, w, env, null, -1, null, null);
+        BallisticResult outside = BallisticsSolver.Fly(new SimVec3(0, 5, 10), new SimVec3(1, 0, 0) * w.muzzleSpeed, w, env, null, -1, null, null);
+        float hWith, hOut;
+        BallisticsSolver.HeightAtHorizontalDistance(o, new SimVec3(1, 0, 0) * w.muzzleSpeed, w, env, 80f, out hWith);
+        BallisticsSolver.HeightAtHorizontalDistance(new SimVec3(0, 5, 10), new SimVec3(1, 0, 0) * w.muzzleSpeed, w, env, 80f, out hOut);
+        Console.WriteLine($"      launch boost with stream x{with.launchMultiplier:0.00}, against x{against.launchMultiplier:0.00}; drop at 80 m with stream {5 - hWith:0.00} m vs still air {5 - hOut:0.00} m");
+        Check(with.launchMultiplier > 1.15f, "downstream round leaves faster");
+        Check(Math.Abs(against.launchMultiplier - 1f) < 1e-4f, "no boost against the stream");
+        Check(Math.Abs(outside.launchMultiplier - 1f) < 1e-4f, "no boost outside a lane");
+        Check(5 - hWith < 5 - hOut, "faster round drops less over the same distance");
+    }
+
+    private static void JetAircraft()
+    {
+        var env = new BattleEnvironment { jetStream = new JetStreamField { enabled = true, dirX = 1f, dirZ = 0f, period = 40f, halfWidth = 3f, speed = 15f, strength01 = 0.5f } };
+        SimUnit jet = Unit(1, 0, 0, 0, Rifle(), layer: SimLayer.Air, name: "Gunship");
+        SimUnit tank = Unit(2, 0, 0, 3, Rifle(), name: "Tank");
+        SimUnit enemy = Unit(10, 1, 20, 10, Rifle());
+        var mJet = new TurnOrder { orderId = _oid++, unitId = 1, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(1, 0), new HexKey(2, 0) } };
+        var mAcross = new TurnOrder { orderId = _oid++, unitId = 2, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(1, 3), new HexKey(2, 3) } };
+        var r = new SimultaneousTurnResolver(new[] { jet, tank, enemy }, new[] { Plan(1, mJet, mAcross) }, env, Ground, Pos, 1);
+        Check(r.Run() == ResolveStatus.Complete, "completes");
+        Console.WriteLine($"      gunship planned (2,0), ended {r.GetUnit(1).hex}; ground tank ended {r.GetUnit(2).hex}");
+        Check(r.GetUnit(1).hex == new HexKey(3, 0), "gunship carried one hex downstream");
+        Check(r.GetUnit(2).hex == new HexKey(2, 3), "ground units aren't carried");
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.Moved && e.unitId == 1 && e.amount == 1), "move event reports the carry");
+
+        // Flying against the stream: no carry.
+        SimUnit jet2 = Unit(3, 0, 5, 0, Rifle(), layer: SimLayer.Air);
+        var back = new TurnOrder { orderId = _oid++, unitId = 3, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(4, 0) } };
+        var r2 = new SimultaneousTurnResolver(new[] { jet2, enemy }, new[] { Plan(1, back) }, env, Ground, Pos, 1);
+        r2.Run();
+        Check(r2.GetUnit(3).hex == new HexKey(4, 0), "no carry flying upstream");
     }
 
     private static void Dump(SimultaneousTurnResolver r)

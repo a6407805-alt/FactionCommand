@@ -261,14 +261,23 @@ namespace FactionCommand.Turns
                     $"{u.name} can't reach {dest}: {h.name} is already there.", movementRedo: true, eligible: new List<int> { u.unitId });
             }
 
+            // Aircraft moving with a jet stream are carried extra hexes along it (each must be free).
+            var fullPath = new List<HexKey>(o.path);
+            List<HexKey> carried = JetStreamRules.CarryPath(_env.jetStream, u, u.hex, o.path, _positioner,
+                hx => !(_claims.TryGetValue((plane, hx), out int other) && other != u.unitId && GetUnit(other) is SimUnit ou && ou.alive));
+            fullPath.AddRange(carried);
+            dest = fullPath[fullPath.Count - 1];
+
             _claims.Remove((plane, u.hex));
             u.hex = dest;
             _claims[(plane, dest)] = u.unitId;
             if (_positioner != null) u.position = _positioner.PositionFor(u, dest, u.layer);
             u.movedThisTurn = true;
             var ev = Add(ResolutionEventKind.Moved, u, o);
-            ev.path = new List<HexKey>(o.path);
+            ev.path = fullPath;
             ev.hex = dest;
+            ev.amount = carried.Count;
+            if (carried.Count > 0) ev.text = $"{u.name} rides the jet stream +{carried.Count} hex{(carried.Count == 1 ? "" : "es")}.";
             return true;
         }
 
@@ -349,7 +358,8 @@ namespace FactionCommand.Turns
             ev.targetUnitId = flight.hitUnit ? flight.hitUnitId : -1;
             ev.intValue = (int)o.kind;
             ev.splashRadius = s.weapon.splashRadius;
-            ev.text = $"{u.name} fires {s.weapon.label} (drop {flight.dropMetres:0.0} m, drift {FormatSigned(flight.driftMetres)} m)";
+            string boost = flight.launchMultiplier > 1.001f ? $", jet stream +{(flight.launchMultiplier - 1f) * 100f:0}% speed" : "";
+            ev.text = $"{u.name} fires {s.weapon.label}{boost} (drop {flight.dropMetres:0.0} m, drift {FormatSigned(flight.driftMetres)} m)";
 
             Enqueue(new Scheduled { isImpact = true, time = s.time + flight.flightSeconds, order = o, shooter = u,
                                     weapon = s.weapon, flight = flight, tiebreak = s.tiebreak });
