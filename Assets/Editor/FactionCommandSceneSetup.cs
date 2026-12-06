@@ -37,7 +37,7 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.7";
+            PlayerSettings.bundleVersion = "0.1.8";
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultIsNativeResolution = false;
@@ -67,6 +67,12 @@ namespace FactionCommand.EditorTools
 
             var disGo = new GameObject("NaturalDisasterSystem");
             disGo.AddComponent<NaturalDisasterSystem>();
+
+            var orbGo = new GameObject("OrbitalLayerSystem");
+            orbGo.AddComponent<OrbitalLayerSystem>();
+
+            var xrayGo = new GameObject("UndergroundXRaySystem");
+            xrayGo.AddComponent<UndergroundXRaySystem>();
 
             var menuGo = new GameObject("MainMenuController");
             menuGo.AddComponent<MainMenuController>();

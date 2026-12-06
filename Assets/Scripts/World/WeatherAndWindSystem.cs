@@ -23,10 +23,19 @@ namespace FactionCommand.World
         AshCloud = 4
     }
 
+    public enum HexCloudType
+    {
+        None = 0,
+        FairCloud = 1,
+        RainCloud = 2,
+        SnowCloud = 3,
+        SandCloud = 4,
+        SmogCloud = 5
+    }
+
     /// <summary>
-    /// Dynamic tabletop Weather, incremental Turn-Based Wind Direction, Building/Volcano Smog Plumes,
-    /// and LOCALIZED Drifting 3D Storm Clouds that rain/snow ONLY on the hex tiles directly underneath each cloud!
-    /// Uses real 3D meshes with baked URP Lit materials (zero pink particles in standalone builds).
+    /// Per-Tile Atmospheric Cloud Deck (at Air Unit altitude Y = 10.6m), Localized Rain/Snow dropping ONLY onto
+    /// the exact ground hex below each rain-cloud tile, Building/Volcano Smog Plumes, and 3D Wind Current Streamers!
     /// </summary>
     public class WeatherAndWindSystem : MonoBehaviour
     {
@@ -36,24 +45,9 @@ namespace FactionCommand.World
         public WeatherType CurrentWeather { get; private set; } = WeatherType.Clear;
         public float WindAngleDeg { get; private set; } = 35f;
         public float TargetWindAngleDeg { get; private set; } = 35f;
-        public float WindStrength { get; private set; } = 0.55f; // 0.25..1.0
+        public float WindStrength { get; private set; } = 0.55f;
         public Vector3 WindVector => new Vector3(Mathf.Sin(WindAngleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(WindAngleDeg * Mathf.Deg2Rad));
         public int WindKnots => Mathf.RoundToInt(Mathf.Lerp(8f, 98f, WindStrength));
-
-        public int VisionPenalty
-        {
-            get
-            {
-                switch (CurrentWeather)
-                {
-                    case WeatherType.Rainstorm: return 1;
-                    case WeatherType.SmogHaze:  return 1;
-                    case WeatherType.Sandstorm: return 2;
-                    case WeatherType.Blizzard:  return 2;
-                    default:                    return 0;
-                }
-            }
-        }
 
         public event Action OnWeatherOrWindChanged;
 
@@ -61,9 +55,13 @@ namespace FactionCommand.World
         private long _seed;
         private WorldBiomePreset _preset;
         private Vector3 _focus;
+        private Vector2 _windDriftAccum;
+        private BattlefieldCameraLayer _cameraLayer = BattlefieldCameraLayer.Ground;
 
         private Transform _cloudsRoot;
+        private Transform _windCurrentsRoot;
         private Transform _smogRoot;
+
         private Material _matSmog;
         private Material _matRain;
         private Material _matSand;
@@ -72,6 +70,7 @@ namespace FactionCommand.World
         private Material _matCloudClear;
         private Material _matCloudSand;
         private Material _matCloudSnow;
+        private Material _matWindArrow;
 
         private sealed class SmogPuff
         {
@@ -85,28 +84,21 @@ namespace FactionCommand.World
         }
         private readonly Dictionary<Vector2Int, List<SmogPuff>> _chunkSmog = new Dictionary<Vector2Int, List<SmogPuff>>();
 
-        private sealed class CloudDrop
+        private sealed class TileCloudVisual
         {
-            public Transform Tf;
-            public MeshRenderer Mr;
-            public Vector2 LocalOffsetXZ;
-            public float YOffset;
-            public float FallSpeed;
+            public GameObject Root;
+            public MeshRenderer MainPuff;
+            public MeshRenderer SidePuff;
+            public Transform[] Drops;
+            public MeshRenderer[] DropMrs;
+            public float[] DropY;
+            public Vector2Int BoundHex;
+            public HexCloudType CloudType;
         }
-
-        private sealed class StormCloudCell
-        {
-            public Transform Root;
-            public MeshRenderer[] CanopyRenderers;
-            public Vector2 OffsetXZ; // Relative to _focus, wraps smoothly across ±24m as clouds sail downwind!
-            public float Altitude;
-            public float Radius;
-            public bool IsPrecipitating;
-            public List<CloudDrop> Drops;
-        }
-
-        private readonly List<StormCloudCell> _clouds = new List<StormCloudCell>(6);
-        private const float CloudArenaHalf = 22f;
+        private readonly List<TileCloudVisual> _cloudPool = new List<TileCloudVisual>(64);
+        private readonly List<Transform> _windArrows = new List<Transform>(24);
+        private readonly List<Vector2> _windArrowOffsets = new List<Vector2>(24);
+        private float _cloudRefreshTimer;
 
         private void Awake()
         {
@@ -123,104 +115,114 @@ namespace FactionCommand.World
             if (Instance == null) Instance = this;
             if (_cloudsRoot != null) return;
 
-            _cloudsRoot = new GameObject("LocalizedStormClouds").transform;
+            _cloudsRoot = new GameObject("PerTileHexClouds").transform;
             _cloudsRoot.SetParent(transform, false);
+            _windCurrentsRoot = new GameObject("AirWindCurrents").transform;
+            _windCurrentsRoot.SetParent(transform, false);
             _smogRoot = new GameObject("BuildingSmogPlumes").transform;
             _smogRoot.SetParent(transform, false);
 
-            _matSmog       = FactionCommandPalette.CreateUrpLit("SmogPuffMat",   FactionCommandPalette.SmogCloud,       0.02f, 0.08f);
-            _matRain       = FactionCommandPalette.CreateUrpLit("WeatherRainMat",FactionCommandPalette.WeatherRain,     0.10f, 0.65f, FactionCommandPalette.WeatherRain * 0.85f);
-            _matSand       = FactionCommandPalette.CreateUrpLit("WeatherSandMat",FactionCommandPalette.WeatherSand,     0.05f, 0.15f);
-            _matSnow       = FactionCommandPalette.CreateUrpLit("WeatherSnowMat",FactionCommandPalette.WeatherSnow,     0.05f, 0.45f, FactionCommandPalette.WeatherSnow * 0.50f);
-            _matCloudRain  = FactionCommandPalette.CreateUrpLit("CloudRainMat",  FactionCommandPalette.PanelRaised,     0.04f, 0.22f, FactionCommandPalette.HaloBlue * 0.14f);
-            _matCloudClear = FactionCommandPalette.CreateUrpLit("CloudClearMat", FactionCommandPalette.IvoryLight,      0.02f, 0.22f);
-            _matCloudSand  = FactionCommandPalette.CreateUrpLit("CloudSandMat",  FactionCommandPalette.HexSandWall,     0.04f, 0.14f);
+            _matSmog       = FactionCommandPalette.CreateUrpLit("SmogPuffMat",   FactionCommandPalette.SmogCloud,         0.02f, 0.08f);
+            _matRain       = FactionCommandPalette.CreateUrpLit("WeatherRainMat",FactionCommandPalette.WeatherRain,       0.10f, 0.65f, FactionCommandPalette.WeatherRain * 0.90f);
+            _matSand       = FactionCommandPalette.CreateUrpLit("WeatherSandMat",FactionCommandPalette.WeatherSand,       0.05f, 0.15f);
+            _matSnow       = FactionCommandPalette.CreateUrpLit("WeatherSnowMat",FactionCommandPalette.WeatherSnow,       0.05f, 0.45f, FactionCommandPalette.WeatherSnow * 0.50f);
+            _matCloudRain  = FactionCommandPalette.CreateUrpLit("CloudRainMat",  FactionCommandPalette.PanelRaised,       0.04f, 0.22f, FactionCommandPalette.HaloBlue * 0.18f);
+            _matCloudClear = FactionCommandPalette.CreateUrpLit("CloudClearMat", FactionCommandPalette.IvoryLight,        0.02f, 0.24f);
+            _matCloudSand  = FactionCommandPalette.CreateUrpLit("CloudSandMat",  FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
             _matCloudSnow  = FactionCommandPalette.CreateUrpLit("CloudSnowMat",  FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
+            _matWindArrow  = FactionCommandPalette.CreateUrpLit("WindCurrentMat",FactionCommandPalette.WindCurrent,       0.08f, 0.50f, FactionCommandPalette.WindCurrent * 2.2f);
 
-            // Spawn 6 distinct drifting 3D storm clouds — visibly raining over specific tiles while neighbors stay dry!
-            Vector2[] initialOffsets =
+            // Pool 56 per-tile hex cloud objects (each occupies exactly 1 hex at Air Unit altitude Y = 10.6m!)
+            var rng = new System.Random(4409);
+            for (int i = 0; i < 56; i++)
             {
-                new Vector2( 4.2f,  1.8f),  // Right over the eastern flank (visibly raining on those hexes!)
-                new Vector2(-5.4f, -1.6f),  // Over the western ravine edge
-                new Vector2( 0.8f,  7.5f),  // Over the northern mountain ridge
-                new Vector2(11.5f, -6.5f),  // Far southeast
-                new Vector2(-12.5f, 5.5f),  // Far northwest
-                new Vector2( 7.5f, 11.5f)   // Far northeast
-            };
+                var root = new GameObject($"HexCloudTile_{i}");
+                root.transform.SetParent(_cloudsRoot, false);
 
-            var rng = new System.Random(8842);
-            for (int c = 0; c < initialOffsets.Length; c++)
-            {
-                var cell = new StormCloudCell
-                {
-                    OffsetXZ = initialOffsets[c],
-                    Altitude = 9.4f + (c % 3) * 0.95f,
-                    Radius = 3.2f + (c % 2) * 0.9f,
-                    Drops = new List<CloudDrop>(14)
-                };
+                GameObject pMain = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(pMain.GetComponent<Collider>());
+                pMain.transform.SetParent(root.transform, false);
+                pMain.transform.localPosition = new Vector3(0f, 0.18f, 0f);
+                pMain.transform.localScale = new Vector3(1.55f, 0.72f, 1.50f);
+                MeshRenderer mrMain = pMain.GetComponent<MeshRenderer>();
+                mrMain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mrMain.receiveShadows = false;
 
-                var cRoot = new GameObject($"StormCloud_{c}").transform;
-                cRoot.SetParent(_cloudsRoot, false);
-                cell.Root = cRoot;
+                GameObject pSide = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(pSide.GetComponent<Collider>());
+                pSide.transform.SetParent(root.transform, false);
+                pSide.transform.localPosition = new Vector3(0.45f, -0.04f, -0.25f);
+                pSide.transform.localScale = new Vector3(1.10f, 0.54f, 1.05f);
+                MeshRenderer mrSide = pSide.GetComponent<MeshRenderer>();
+                mrSide.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mrSide.receiveShadows = false;
 
-                // Fluffy 5-sphere multi-puff cumulus cloud canopy
-                Vector3[] puffOffsets =
+                // 3 localized rain/snow streaks dropping strictly INSIDE this 1 hex tile!
+                var drops = new Transform[3];
+                var dropMrs = new MeshRenderer[3];
+                var dropY = new float[3];
+                Vector2[] dropXZ = { new Vector2(-0.32f, 0.24f), new Vector2(0.30f, -0.20f), new Vector2(0.02f, -0.35f) };
+                for (int d = 0; d < 3; d++)
                 {
-                    new Vector3( 0.0f, 0.35f,  0.0f),
-                    new Vector3(-1.35f, 0.05f,  0.35f),
-                    new Vector3( 1.40f, 0.10f, -0.25f),
-                    new Vector3( 0.25f, 0.00f,  1.20f),
-                    new Vector3(-0.35f, -0.05f, -1.15f)
-                };
-                Vector3[] puffScales =
-                {
-                    new Vector3(3.1f, 1.35f, 2.7f),
-                    new Vector3(2.4f, 1.05f, 2.2f),
-                    new Vector3(2.5f, 1.10f, 2.3f),
-                    new Vector3(2.1f, 0.95f, 2.0f),
-                    new Vector3(2.2f, 0.95f, 2.1f)
-                };
-                cell.CanopyRenderers = new MeshRenderer[puffOffsets.Length];
-                for (int p = 0; p < puffOffsets.Length; p++)
-                {
-                    GameObject puff = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    puff.name = $"CloudPuff_{p}";
-                    Destroy(puff.GetComponent<Collider>());
-                    puff.transform.SetParent(cRoot, false);
-                    puff.transform.localPosition = puffOffsets[p];
-                    puff.transform.localScale = puffScales[p];
-                    MeshRenderer mr = puff.GetComponent<MeshRenderer>();
-                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                    cell.CanopyRenderers[p] = mr;
+                    GameObject dg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Destroy(dg.GetComponent<Collider>());
+                    dg.transform.SetParent(root.transform, false);
+                    dg.transform.localPosition = new Vector3(dropXZ[d].x, -2f - d * 2.8f, dropXZ[d].y);
+                    MeshRenderer dmr = dg.GetComponent<MeshRenderer>();
+                    dmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    dmr.receiveShadows = false;
+                    drops[d] = dg.transform;
+                    dropMrs[d] = dmr;
+                    dropY[d] = -(float)(rng.NextDouble() * 8.5 + 0.6);
                 }
 
-                // 14 localized raindrops / snowflakes falling strictly INSIDE this cloud's footprint!
-                for (int d = 0; d < 14; d++)
+                root.SetActive(false);
+                _cloudPool.Add(new TileCloudVisual
                 {
-                    GameObject dropGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    dropGo.name = $"CloudDrop_{c}_{d}";
-                    Destroy(dropGo.GetComponent<Collider>());
-                    dropGo.transform.SetParent(cRoot, false);
-                    MeshRenderer mr = dropGo.GetComponent<MeshRenderer>();
-                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-
-                    float ang = (float)(rng.NextDouble() * Mathf.PI * 2.0);
-                    float rad = Mathf.Sqrt((float)rng.NextDouble()) * (cell.Radius * 0.82f);
-                    cell.Drops.Add(new CloudDrop
-                    {
-                        Tf = dropGo.transform,
-                        Mr = mr,
-                        LocalOffsetXZ = new Vector2(Mathf.Cos(ang) * rad, Mathf.Sin(ang) * rad),
-                        YOffset = -(float)(rng.NextDouble() * 11.5),
-                        FallSpeed = 7.5f + (float)(rng.NextDouble() * 4.5)
-                    });
-                }
-
-                _clouds.Add(cell);
+                    Root = root,
+                    MainPuff = mrMain,
+                    SidePuff = mrSide,
+                    Drops = drops,
+                    DropMrs = dropMrs,
+                    DropY = dropY
+                });
             }
+
+            // Build 20 sleek 3D Wind Current Streamer Chevrons at Air Unit altitude (visibly flowing along WindVector in Air View!)
+            for (int i = 0; i < 20; i++)
+            {
+                var arrow = new GameObject($"WindCurrent_{i}").transform;
+                arrow.SetParent(_windCurrentsRoot, false);
+
+                GameObject shaft = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(shaft.GetComponent<Collider>());
+                shaft.transform.SetParent(arrow, false);
+                shaft.transform.localPosition = Vector3.zero;
+                shaft.transform.localScale = new Vector3(0.08f, 0.04f, 2.2f);
+                shaft.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
+
+                GameObject wingL = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(wingL.GetComponent<Collider>());
+                wingL.transform.SetParent(arrow, false);
+                wingL.transform.localPosition = new Vector3(-0.22f, 0f, 0.85f);
+                wingL.transform.localRotation = Quaternion.Euler(0f, -35f, 0f);
+                wingL.transform.localScale = new Vector3(0.08f, 0.04f, 0.65f);
+                wingL.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
+
+                GameObject wingR = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(wingR.GetComponent<Collider>());
+                wingR.transform.SetParent(arrow, false);
+                wingR.transform.localPosition = new Vector3(0.22f, 0f, 0.85f);
+                wingR.transform.localRotation = Quaternion.Euler(0f, 35f, 0f);
+                wingR.transform.localScale = new Vector3(0.08f, 0.04f, 0.65f);
+                wingR.GetComponent<Renderer>().sharedMaterial = _matWindArrow;
+
+                _windArrows.Add(arrow);
+                _windArrowOffsets.Add(new Vector2((float)(rng.NextDouble() * 32.0 - 16.0), (float)(rng.NextDouble() * 32.0 - 16.0)));
+            }
+
             _cloudsRoot.gameObject.SetActive(false);
+            _windCurrentsRoot.gameObject.SetActive(false);
         }
 
         public void InitializeForWorld(long seed, WorldBiomePreset preset)
@@ -232,6 +234,7 @@ namespace FactionCommand.World
             _preset = preset;
             _active = true;
             _focus = Vector3.zero;
+            _windDriftAccum = Vector2.zero;
 
             WindAngleDeg = (HexMath.HashHex(seed, 17, 29, 1u) % 360u);
             TargetWindAngleDeg = WindAngleDeg;
@@ -245,54 +248,86 @@ namespace FactionCommand.World
                 default:                            CurrentWeather = WeatherType.Rainstorm; break;
             }
 
-            _cloudsRoot.gameObject.SetActive(true);
             _smogRoot.gameObject.SetActive(true);
+            SetCameraLayer(_cameraLayer);
             ApplyWeatherVisuals();
+            RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
+        }
+
+        public void SetCameraLayer(BattlefieldCameraLayer layer)
+        {
+            _cameraLayer = layer;
+            if (!_active) return;
+
+            bool showClouds = layer != BattlefieldCameraLayer.Underground;
+            if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(showClouds);
+
+            // 3D Wind Current Arrows shine vividly in AIR View (and lightly off in Ground/Underground/Orbital)
+            if (_windCurrentsRoot != null)
+                _windCurrentsRoot.gameObject.SetActive(layer == BattlefieldCameraLayer.Air);
+
+            if (_smogRoot != null)
+                _smogRoot.gameObject.SetActive(layer != BattlefieldCameraLayer.Underground);
+
+            RefreshPerTileClouds();
         }
 
         public void Deactivate()
         {
             _active = false;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(false);
+            if (_windCurrentsRoot != null) _windCurrentsRoot.gameObject.SetActive(false);
             if (_smogRoot != null) _smogRoot.gameObject.SetActive(false);
         }
 
         public void SetFocus(Vector3 worldFocus) => _focus = worldFocus;
         public void ReapplyVisuals() => ApplyWeatherVisuals();
 
-        /// <summary>Queries the LOCAL weather directly overhead hex (q, r) — some tiles rain under clouds while others are dry!</summary>
-        public LocalTileWeather GetLocalTileWeather(int q, int r)
+        /// <summary>Deterministic per-tile cloud evaluation shifted smoothly downwind by _windDriftAccum.</summary>
+        public HexCloudType GetHexCloudType(int q, int r)
         {
-            if (!_active || CurrentWeather == WeatherType.Clear) return LocalTileWeather.Dry;
+            if (!_active) return HexCloudType.None;
             Vector3 wp = HexMath.HexToWorld(q, r, 0f);
-            for (int i = 0; i < _clouds.Count; i++)
+            float sx = (wp.x - _windDriftAccum.x) * 0.085f;
+            float sz = (wp.z - _windDriftAccum.y) * 0.085f;
+
+            // Smooth clustered cloud patches (3–6 hexes wide) separated by clear dry skies!
+            float n1 = Mathf.PerlinNoise(sx + 17.3f + (_seed & 0xFF) * 0.13f, sz + 29.1f + ((_seed >> 8) & 0xFF) * 0.17f);
+            float n2 = Mathf.PerlinNoise(sx * 2.1f + 5.4f, sz * 2.1f - 8.2f);
+            float density = n1 * 0.72f + n2 * 0.28f;
+
+            if (CurrentWeather == WeatherType.Clear)
+                return density > 0.67f ? HexCloudType.FairCloud : HexCloudType.None;
+
+            if (density < 0.53f) return HexCloudType.None;
+            if (density < 0.60f) return HexCloudType.FairCloud;
+
+            switch (CurrentWeather)
             {
-                StormCloudCell cell = _clouds[i];
-                if (!cell.IsPrecipitating) continue;
-                float cx = _focus.x + cell.OffsetXZ.x;
-                float cz = _focus.z + cell.OffsetXZ.y;
-                float dx = wp.x - cx;
-                float dz = wp.z - cz;
-                if (dx * dx + dz * dz <= cell.Radius * cell.Radius)
-                {
-                    switch (CurrentWeather)
-                    {
-                        case WeatherType.Rainstorm: return LocalTileWeather.Raining;
-                        case WeatherType.Blizzard:  return LocalTileWeather.Snowing;
-                        case WeatherType.Sandstorm: return LocalTileWeather.SandSquall;
-                        case WeatherType.SmogHaze:  return LocalTileWeather.AshCloud;
-                    }
-                }
+                case WeatherType.Rainstorm: return HexCloudType.RainCloud;
+                case WeatherType.Blizzard:  return HexCloudType.SnowCloud;
+                case WeatherType.Sandstorm: return HexCloudType.SandCloud;
+                case WeatherType.SmogHaze:  return HexCloudType.SmogCloud;
+                default:                    return HexCloudType.FairCloud;
             }
-            return LocalTileWeather.Dry;
         }
 
-        /// <summary>Returns the Fog-of-War vision penalty ONLY if this hex is currently under a localized storm cloud!</summary>
+        public LocalTileWeather GetLocalTileWeather(int q, int r)
+        {
+            switch (GetHexCloudType(q, r))
+            {
+                case HexCloudType.RainCloud: return LocalTileWeather.Raining;
+                case HexCloudType.SnowCloud: return LocalTileWeather.Snowing;
+                case HexCloudType.SandCloud: return LocalTileWeather.SandSquall;
+                case HexCloudType.SmogCloud: return LocalTileWeather.AshCloud;
+                default:                     return LocalTileWeather.Dry;
+            }
+        }
+
         public int GetLocalVisionPenalty(int q, int r)
         {
-            LocalTileWeather local = GetLocalTileWeather(q, r);
-            switch (local)
+            switch (GetLocalTileWeather(q, r))
             {
                 case LocalTileWeather.Raining:
                 case LocalTileWeather.AshCloud:   return 1;
@@ -304,13 +339,15 @@ namespace FactionCommand.World
 
         public string LocalWeatherLabel(int q, int r)
         {
-            switch (GetLocalTileWeather(q, r))
+            HexCloudType ct = GetHexCloudType(q, r);
+            switch (ct)
             {
-                case LocalTileWeather.Raining:    return "RAINING UNDER STORM CLOUD (-1 VIS)";
-                case LocalTileWeather.Snowing:    return "SNOW SQUALL CLOUD (-2 VIS)";
-                case LocalTileWeather.SandSquall: return "SAND SQUALL CELL (-2 VIS)";
-                case LocalTileWeather.AshCloud:   return "VOLCANIC ASH CLOUD (-1 VIS)";
-                default:                          return "CLEAR & DRY (BETWEEN CLOUDS)";
+                case HexCloudType.RainCloud: return "RAIN CLOUD TILE (RAINING · -1 VIS · AIR OBSCURED)";
+                case HexCloudType.SnowCloud: return "SNOW CLOUD TILE (SNOWING · -2 VIS · AIR OBSCURED)";
+                case HexCloudType.SandCloud: return "SAND SQUALL TILE (DUST · -2 VIS)";
+                case HexCloudType.SmogCloud: return "SMOG CLOUD TILE (SMOG · -1 VIS · AIR COVER)";
+                case HexCloudType.FairCloud: return "FAIR CLOUD OVERHEAD (DRY · AIR COVER)";
+                default:                     return "CLEAR & DRY TILE (OPEN SKY)";
             }
         }
 
@@ -323,6 +360,9 @@ namespace FactionCommand.World
             float dirSign = ((h >> 8) & 1u) == 0 ? 1f : -1f;
             TargetWindAngleDeg = (TargetWindAngleDeg + stepDeg * dirSign + 360f) % 360f;
             WindStrength = Mathf.Clamp(WindStrength + (HexMath.Hash01(_seed, battleRound, 83, 913u) - 0.5f) * 0.35f, 0.25f, 1.0f);
+
+            // Shift per-tile clouds downwind by 1–2 hexes every turn!
+            _windDriftAccum += new Vector2(WindVector.x, WindVector.z) * (1.8f + WindStrength * 2.2f);
 
             if (battleRound % 2 == 0)
             {
@@ -343,6 +383,7 @@ namespace FactionCommand.World
             }
 
             ApplyWeatherVisuals();
+            RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
 
@@ -352,6 +393,7 @@ namespace FactionCommand.World
             CurrentWeather = weather;
             WindStrength = Mathf.Max(WindStrength, Mathf.Clamp01(minWindStrength));
             ApplyWeatherVisuals();
+            RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
 
@@ -360,22 +402,13 @@ namespace FactionCommand.World
             if (!_active) return;
             switch (season)
             {
-                case WorldSeason.Winter:
-                    CurrentWeather = WeatherType.Blizzard;
-                    WindStrength = Mathf.Max(WindStrength, 0.65f);
-                    break;
-                case WorldSeason.Fall:
-                    CurrentWeather = WeatherType.Rainstorm;
-                    WindStrength = Mathf.Max(WindStrength, 0.70f);
-                    break;
-                case WorldSeason.Summer:
-                    CurrentWeather = WeatherType.Clear;
-                    break;
-                default:
-                    CurrentWeather = WeatherType.Rainstorm;
-                    break;
+                case WorldSeason.Winter: CurrentWeather = WeatherType.Blizzard;  WindStrength = Mathf.Max(WindStrength, 0.65f); break;
+                case WorldSeason.Fall:   CurrentWeather = WeatherType.Rainstorm; WindStrength = Mathf.Max(WindStrength, 0.70f); break;
+                case WorldSeason.Summer: CurrentWeather = WeatherType.Clear;     break;
+                default:                 CurrentWeather = WeatherType.Rainstorm; break;
             }
             ApplyWeatherVisuals();
+            RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
 
@@ -384,6 +417,7 @@ namespace FactionCommand.World
             CurrentWeather = (WeatherType)(((int)CurrentWeather + 1) % 5);
             TargetWindAngleDeg = (TargetWindAngleDeg + 35f) % 360f;
             ApplyWeatherVisuals();
+            RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
 
@@ -416,8 +450,8 @@ namespace FactionCommand.World
                         Origin = origin,
                         OriginHex = hex,
                         Phase = p / 7f,
-                        Speed = 0.28f + (p % 2) * 0.04f,
-                        MaxRise = 2.4f + (b % 2) * 0.55f
+                        Speed = 0.24f + (p % 2) * 0.04f,
+                        MaxRise = 4.6f + (b % 2) * 1.4f // Rises high toward Air layer!
                     });
                 }
             }
@@ -442,77 +476,102 @@ namespace FactionCommand.World
             _chunkSmog.Clear();
         }
 
+        private void RefreshPerTileClouds()
+        {
+            if (!_active || _cloudPool.Count == 0) return;
+
+            Vector2Int centerHex = HexMath.WorldToHex(_focus);
+            int used = 0;
+            // Air View shows full atmospheric cloud tiles; Ground View shows slightly tighter/cleaner high deck so ground stays readable!
+            float cloudScale = _cameraLayer == BattlefieldCameraLayer.Air ? 1.05f
+                             : (_cameraLayer == BattlefieldCameraLayer.Orbital ? 0.92f : 0.78f);
+
+            const int scanR = 7;
+            for (int dq = -scanR; dq <= scanR && used < _cloudPool.Count; dq++)
+            {
+                int rMin = Mathf.Max(-scanR, -dq - scanR);
+                int rMax = Mathf.Min(scanR, -dq + scanR);
+                for (int dr = rMin; dr <= rMax && used < _cloudPool.Count; dr++)
+                {
+                    int q = centerHex.x + dq;
+                    int r = centerHex.y + dr;
+                    HexCloudType ct = GetHexCloudType(q, r);
+                    if (ct == HexCloudType.None) continue;
+
+                    TileCloudVisual vis = _cloudPool[used++];
+                    vis.BoundHex = new Vector2Int(q, r);
+                    vis.CloudType = ct;
+                    vis.Root.SetActive(true);
+
+                    Vector3 wp = HexMath.HexToWorld(q, r, HexMath.AirLayerAltitude);
+                    vis.Root.transform.position = wp;
+                    vis.Root.transform.localScale = Vector3.one * cloudScale;
+
+                    Material cMat = _matCloudClear;
+                    Material dMat = _matRain;
+                    Vector3 dScale = new Vector3(0.04f, 0.85f, 0.04f);
+                    bool precip = ct != HexCloudType.FairCloud;
+
+                    switch (ct)
+                    {
+                        case HexCloudType.RainCloud: cMat = _matCloudRain; dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f); break;
+                        case HexCloudType.SnowCloud: cMat = _matCloudSnow; dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f); break;
+                        case HexCloudType.SandCloud: cMat = _matCloudSand; dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f); break;
+                        case HexCloudType.SmogCloud: cMat = _matSmog;      dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f); break;
+                    }
+
+                    // In Ground view, hide solid cloud puffs directly overhead so ground squads stay 100% unobstructed
+                    // while localized rain/snow drops STILL visibly pour onto the exact wet ground hexes!
+                    // In Air & Orbital views, show the full 3D per-tile cloud canopies!
+                    bool showCanopy = _cameraLayer != BattlefieldCameraLayer.Ground;
+                    vis.MainPuff.enabled = showCanopy;
+                    vis.SidePuff.enabled = showCanopy;
+                    vis.MainPuff.sharedMaterial = cMat;
+                    vis.SidePuff.sharedMaterial = cMat;
+                    for (int d = 0; d < vis.Drops.Length; d++)
+                    {
+                        vis.Drops[d].gameObject.SetActive(precip);
+                        vis.DropMrs[d].sharedMaterial = dMat;
+                        vis.Drops[d].localScale = dScale;
+                    }
+                }
+            }
+
+            for (int i = used; i < _cloudPool.Count; i++)
+                _cloudPool[i].Root.SetActive(false);
+        }
+
         private void ApplyWeatherVisuals()
         {
             if (!_active) return;
 
-            Material cloudMat = _matCloudClear;
-            Material dropMat = _matRain;
-            Vector3 dropScale = new Vector3(0.036f, 0.85f, 0.036f);
             Color fogCol = FactionCommandPalette.AmbientSky;
-            float fogDens = 0.006f;
-
-            switch (CurrentWeather)
+            float fogDens = 0.0055f;
+            if (_cameraLayer == BattlefieldCameraLayer.Orbital)
             {
-                case WeatherType.Clear:
-                    cloudMat = _matCloudClear;
-                    fogCol = FactionCommandPalette.AmbientSky;
-                    fogDens = 0.0055f;
-                    break;
-                case WeatherType.Rainstorm:
-                    cloudMat = _matCloudRain;
-                    dropMat = _matRain;
-                    dropScale = new Vector3(0.038f, 0.88f, 0.038f);
-                    fogCol = FactionCommandPalette.AmbientSky;
-                    fogDens = 0.0085f;
-                    break;
-                case WeatherType.Sandstorm:
-                    cloudMat = _matCloudSand;
-                    dropMat = _matSand;
-                    dropScale = new Vector3(0.06f, 0.05f, 0.65f);
-                    fogCol = FactionCommandPalette.HexSandWall;
-                    fogDens = 0.013f;
-                    break;
-                case WeatherType.Blizzard:
-                    cloudMat = _matCloudSnow;
-                    dropMat = _matSnow;
-                    dropScale = new Vector3(0.13f, 0.13f, 0.13f);
-                    fogCol = FactionCommandPalette.AmbientSky;
-                    fogDens = 0.012f;
-                    break;
-                case WeatherType.SmogHaze:
-                    cloudMat = _matSmog;
-                    dropMat = _matSmog;
-                    dropScale = new Vector3(0.08f, 0.05f, 0.36f);
-                    fogCol = FactionCommandPalette.SmogCloud;
-                    fogDens = 0.012f;
-                    break;
+                fogCol = FactionCommandPalette.CosmicAbyss;
+                fogDens = 0.0022f;
+            }
+            else if (_cameraLayer == BattlefieldCameraLayer.Underground)
+            {
+                fogCol = FactionCommandPalette.VoidInk;
+                fogDens = 0.0090f;
+            }
+            else
+            {
+                switch (CurrentWeather)
+                {
+                    case WeatherType.Rainstorm: fogCol = FactionCommandPalette.AmbientSky;  fogDens = 0.0075f; break;
+                    case WeatherType.Sandstorm: fogCol = FactionCommandPalette.HexSandWall; fogDens = 0.0110f; break;
+                    case WeatherType.Blizzard:  fogCol = FactionCommandPalette.AmbientSky;  fogDens = 0.0105f; break;
+                    case WeatherType.SmogHaze:  fogCol = FactionCommandPalette.SmogCloud;   fogDens = 0.0105f; break;
+                }
             }
 
             RenderSettings.fogColor = fogCol;
             RenderSettings.fogDensity = fogDens;
             Camera cam = Camera.main;
             if (cam != null) cam.backgroundColor = fogCol;
-
-            for (int c = 0; c < _clouds.Count; c++)
-            {
-                StormCloudCell cell = _clouds[c];
-                // In Clear weather only 3 fair-weather clouds drift with NO rain; in storm weather 4 clouds rain locally while 2 stay dry!
-                bool showCloud = CurrentWeather != WeatherType.Clear || c < 3;
-                cell.IsPrecipitating = CurrentWeather != WeatherType.Clear && (c < 4);
-                cell.Root.gameObject.SetActive(showCloud);
-
-                Material activeCanopyMat = cell.IsPrecipitating ? cloudMat : _matCloudClear;
-                for (int p = 0; p < cell.CanopyRenderers.Length; p++)
-                    cell.CanopyRenderers[p].sharedMaterial = activeCanopyMat;
-
-                for (int d = 0; d < cell.Drops.Count; d++)
-                {
-                    cell.Drops[d].Tf.gameObject.SetActive(cell.IsPrecipitating);
-                    cell.Drops[d].Mr.sharedMaterial = dropMat;
-                    cell.Drops[d].Tf.localScale = dropScale;
-                }
-            }
         }
 
         private void Update()
@@ -522,71 +581,85 @@ namespace FactionCommand.World
             float dt = Time.deltaTime;
             WindAngleDeg = Mathf.LerpAngle(WindAngleDeg, TargetWindAngleDeg, 1f - Mathf.Exp(-2.5f * dt));
             Vector3 windDir = WindVector;
-            float smogBoost = CurrentWeather == WeatherType.SmogHaze ? 1.25f : 1.0f;
-            HexFogOfWarSystem fogSys = HexFogOfWarSystem.Instance;
 
-            // 1. Animate industrial building & volcano smog plumes curving downwind (hidden inside Unexplored Fog!)
-            foreach (KeyValuePair<Vector2Int, List<SmogPuff>> kvp in _chunkSmog)
+            // Gentle continuous downwind drift of per-tile cloud patches!
+            _windDriftAccum += new Vector2(windDir.x, windDir.z) * ((0.22f + WindStrength * 0.45f) * dt);
+            _cloudRefreshTimer += dt;
+            if (_cloudRefreshTimer >= 0.45f)
             {
-                List<SmogPuff> list = kvp.Value;
-                for (int i = 0; i < list.Count; i++)
+                _cloudRefreshTimer = 0f;
+                RefreshPerTileClouds();
+            }
+
+            // 1. Animate industrial building & volcano smog plumes rising toward Air altitude & bending downwind
+            if (_smogRoot != null && _smogRoot.gameObject.activeSelf)
+            {
+                float smogBoost = CurrentWeather == WeatherType.SmogHaze ? 1.25f : 1.0f;
+                HexFogOfWarSystem fogSys = HexFogOfWarSystem.Instance;
+                foreach (KeyValuePair<Vector2Int, List<SmogPuff>> kvp in _chunkSmog)
                 {
-                    SmogPuff sp = list[i];
-                    if (sp.Tf == null) continue;
-                    bool visible = fogSys == null || fogSys.GetVisibility(sp.OriginHex.x, sp.OriginHex.y) != HexVisibilityState.Unexplored;
-                    if (sp.Mr != null && sp.Mr.enabled != visible) sp.Mr.enabled = visible;
-                    if (!visible) continue;
+                    List<SmogPuff> list = kvp.Value;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        SmogPuff sp = list[i];
+                        if (sp.Tf == null) continue;
+                        bool visible = fogSys == null || fogSys.GetVisibility(sp.OriginHex.x, sp.OriginHex.y) != HexVisibilityState.Unexplored;
+                        if (sp.Mr != null && sp.Mr.enabled != visible) sp.Mr.enabled = visible;
+                        if (!visible) continue;
 
-                    sp.Phase = (sp.Phase + dt * sp.Speed) % 1f;
-                    float t = sp.Phase;
-                    float rise = t * sp.MaxRise * smogBoost;
-                    float drift = Mathf.Pow(t, 1.35f) * (1.2f + WindStrength * 2.8f);
-                    float swirl = Mathf.Sin(Time.time * 2.2f + i) * 0.11f * t;
-                    Vector3 side = new Vector3(-windDir.z, 0f, windDir.x);
+                        sp.Phase = (sp.Phase + dt * sp.Speed) % 1f;
+                        float t = sp.Phase;
+                        float rise = t * sp.MaxRise * smogBoost;
+                        float drift = Mathf.Pow(t, 1.35f) * (1.2f + WindStrength * 3.0f);
+                        float swirl = Mathf.Sin(Time.time * 2.2f + i) * 0.12f * t;
+                        Vector3 side = new Vector3(-windDir.z, 0f, windDir.x);
 
-                    sp.Tf.position = sp.Origin + Vector3.up * rise + windDir * drift + side * swirl;
-                    float radius = Mathf.Sin(t * Mathf.PI) * (0.16f + t * 0.28f) * smogBoost;
-                    sp.Tf.localScale = new Vector3(radius * 1.15f, radius * 0.85f, radius * 1.15f);
+                        sp.Tf.position = sp.Origin + Vector3.up * rise + windDir * drift + side * swirl;
+                        float radius = Mathf.Sin(t * Mathf.PI) * (0.16f + t * 0.30f) * smogBoost;
+                        sp.Tf.localScale = new Vector3(radius * 1.15f, radius * 0.85f, radius * 1.15f);
+                    }
                 }
             }
 
-            // 2. Sail localized 3D Storm Clouds across the map along WindVector, raining ONLY directly beneath each cloud!
-            float cloudDriftSpeed = 0.65f + WindStrength * 1.65f;
-            Quaternion dropTilt = Quaternion.LookRotation(windDir, Vector3.up) * Quaternion.Euler(18f * WindStrength, 0f, 0f);
-
-            for (int c = 0; c < _clouds.Count; c++)
+            // 2. Animate localized rain/snow dropping strictly under each raining hex cloud tile!
+            if (_cloudsRoot != null && _cloudsRoot.gameObject.activeSelf)
             {
-                StormCloudCell cell = _clouds[c];
-                if (!cell.Root.gameObject.activeSelf) continue;
-
-                cell.OffsetXZ.x += windDir.x * cloudDriftSpeed * dt;
-                cell.OffsetXZ.y += windDir.z * cloudDriftSpeed * dt;
-
-                if (cell.OffsetXZ.x > CloudArenaHalf) cell.OffsetXZ.x -= CloudArenaHalf * 2f;
-                else if (cell.OffsetXZ.x < -CloudArenaHalf) cell.OffsetXZ.x += CloudArenaHalf * 2f;
-                if (cell.OffsetXZ.y > CloudArenaHalf) cell.OffsetXZ.y -= CloudArenaHalf * 2f;
-                else if (cell.OffsetXZ.y < -CloudArenaHalf) cell.OffsetXZ.y += CloudArenaHalf * 2f;
-
-                float bob = Mathf.Sin(Time.time * 0.7f + c * 1.4f) * 0.25f;
-                cell.Root.position = new Vector3(_focus.x + cell.OffsetXZ.x, cell.Altitude + bob, _focus.z + cell.OffsetXZ.y);
-
-                if (!cell.IsPrecipitating) continue;
-
-                float fallMult = CurrentWeather == WeatherType.Rainstorm ? 1.85f
-                               : (CurrentWeather == WeatherType.SmogHaze ? 0.35f : 0.75f);
-                for (int d = 0; d < cell.Drops.Count; d++)
+                Quaternion dropTilt = Quaternion.LookRotation(windDir, Vector3.up) * Quaternion.Euler(16f * WindStrength, 0f, 0f);
+                float fallSpeed = CurrentWeather == WeatherType.Rainstorm ? 11.5f
+                                : (CurrentWeather == WeatherType.SmogHaze ? 3.0f : 5.2f);
+                for (int i = 0; i < _cloudPool.Count; i++)
                 {
-                    CloudDrop drop = cell.Drops[d];
-                    drop.YOffset -= drop.FallSpeed * fallMult * dt;
-                    if (drop.YOffset < -cell.Altitude) drop.YOffset = -0.55f;
+                    TileCloudVisual vis = _cloudPool[i];
+                    if (!vis.Root.activeSelf || vis.CloudType == HexCloudType.FairCloud) continue;
+                    for (int d = 0; d < vis.Drops.Length; d++)
+                    {
+                        vis.DropY[d] -= fallSpeed * dt;
+                        if (vis.DropY[d] < -9.5f) vis.DropY[d] = -0.45f;
+                        Vector3 lp = vis.Drops[d].localPosition;
+                        lp.y = vis.DropY[d];
+                        vis.Drops[d].localPosition = lp;
+                        vis.Drops[d].rotation = dropTilt;
+                    }
+                }
+            }
 
-                    float fallFrac = Mathf.Abs(drop.YOffset) / cell.Altitude;
-                    float windLean = fallFrac * (1.2f + WindStrength * 2.2f);
-                    drop.Tf.localPosition = new Vector3(
-                        drop.LocalOffsetXZ.x + windDir.x * windLean,
-                        drop.YOffset,
-                        drop.LocalOffsetXZ.y + windDir.z * windLean);
-                    drop.Tf.rotation = dropTilt;
+            // 3. Animate glowing 3D Wind Current Chevrons flowing across the AIR Layer along WindVector!
+            if (_windCurrentsRoot != null && _windCurrentsRoot.gameObject.activeSelf)
+            {
+                Quaternion windRot = Quaternion.LookRotation(windDir, Vector3.up);
+                float arrowSpeed = 3.5f + WindStrength * 7.5f;
+                for (int i = 0; i < _windArrows.Count; i++)
+                {
+                    Vector2 off = _windArrowOffsets[i];
+                    off.x += windDir.x * arrowSpeed * dt;
+                    off.y += windDir.z * arrowSpeed * dt;
+                    if (off.x > 16f) off.x -= 32f; else if (off.x < -16f) off.x += 32f;
+                    if (off.y > 16f) off.y -= 32f; else if (off.y < -16f) off.y += 32f;
+                    _windArrowOffsets[i] = off;
+
+                    float alt = HexMath.AirLayerAltitude + 0.35f + Mathf.Sin(Time.time * 1.8f + i) * 0.25f;
+                    _windArrows[i].position = new Vector3(_focus.x + off.x, alt, _focus.z + off.y);
+                    _windArrows[i].rotation = windRot;
                 }
             }
         }
@@ -601,7 +674,7 @@ namespace FactionCommand.World
         public string HudSummary()
         {
             string sName = HexMath.ActiveSeason.ToString().ToUpperInvariant();
-            string wName = CurrentWeather == WeatherType.Clear ? "CLEAR SKIES" : $"{CurrentWeather.ToString().ToUpperInvariant()} CLOUDS";
+            string wName = CurrentWeather == WeatherType.Clear ? "CLEAR SKIES" : $"{CurrentWeather.ToString().ToUpperInvariant()} TILES";
             return $"SEASON: {sName}  ·  SKY: {wName}  ·  WIND: {CompassLabel()} {Mathf.RoundToInt(TargetWindAngleDeg):000}° ({WindKnots} KT)";
         }
     }

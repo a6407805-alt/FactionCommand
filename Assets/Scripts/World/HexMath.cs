@@ -31,6 +31,22 @@ namespace FactionCommand.World
         Winter = 3
     }
 
+    public enum BattlefieldCameraLayer
+    {
+        Underground = 0,
+        Ground = 1,
+        Air = 2,
+        Orbital = 3
+    }
+
+    public enum OrbitalObstacleType
+    {
+        None = 0,
+        SpaceJunk = 1,
+        Satellite = 2,
+        Asteroid = 3
+    }
+
     public enum HexTerrainProp
     {
         None = 0,
@@ -136,6 +152,9 @@ namespace FactionCommand.World
         public const float HexRadius = 1.0f;
         public const float StepHeight = 0.62f; // Bold dramatic verticality (Lv 18 mountain = 11.2m tall, Lv -8 ravine = -5.0m deep!)
         public const int ChunkSize = 10; // 10x10 hexes per streamed chunk
+        public const float AirLayerAltitude = 10.6f;        // Exact altitude of Air units, Per-Tile Clouds, and Wind Currents!
+        public const float OrbitalLayerAltitude = 28.0f;    // High Orbital layer WAY above Air & Mountains!
+        public const float UndergroundTileDepthUnit = 1.65f;// One tile worth of depth underground (-1 TILE = -1.65m sub-surface)
 
         private static readonly float Sqrt3 = Mathf.Sqrt(3f);
 
@@ -276,11 +295,61 @@ namespace FactionCommand.World
         {
             switch (layer)
             {
-                case UnitDomainLayer.Air:          return 3.40f;
-                case UnitDomainLayer.Space:        return 7.20f;
+                case UnitDomainLayer.Air:          return AirLayerAltitude;
+                case UnitDomainLayer.Space:        return OrbitalLayerAltitude;
                 case UnitDomainLayer.Naval:        return 0.04f;
                 case UnitDomainLayer.Subterranean: return 0.0f;
                 default:                           return 0f;
+            }
+        }
+
+        /// <summary>Computes exact world Y coordinate for any unit on its vertical stratum.</summary>
+        public static float GetDomainWorldY(UnitDomainLayer layer, float groundTopY, int burrowDepthTiles = 1)
+        {
+            switch (layer)
+            {
+                case UnitDomainLayer.Air:
+                    // Air units fly right at Cloud & Wind Current altitude (lifting over ultra-tall summits)
+                    return Mathf.Max(groundTopY + 2.2f, AirLayerAltitude);
+                case UnitDomainLayer.Space:
+                    // Space / Orbital units cruise WAY higher in Low Orbit above all clouds & mountains!
+                    return OrbitalLayerAltitude;
+                case UnitDomainLayer.Naval:
+                    return 0.18f;
+                case UnitDomainLayer.Subterranean:
+                    return groundTopY;
+                default:
+                    return groundTopY;
+            }
+        }
+
+        /// <summary>Deterministic infinite Orbital Layer obstacles (Satellites, Space Junk Debris, Asteroids) per hex.</summary>
+        public static OrbitalObstacleType SampleOrbitalObstacle(long seed, int q, int r)
+        {
+            // Keep Cruiser spawn footprint (-2,0), (-1,0), (-2,1) clear in orbit
+            if ((q == -2 && r == 0) || (q == -1 && r == 0) || (q == -2 && r == 1))
+                return OrbitalObstacleType.None;
+
+            // Guaranteed showcase Satellites, Space Junk, and Asteroids near origin so Orbital View shines immediately!
+            if ((q == 1 && r == 1) || (q == -4 && r == 2)) return OrbitalObstacleType.Satellite;
+            if ((q == 1 && r == -1) || (q == -3 && r == -2) || (q == 0 && r == 2)) return OrbitalObstacleType.SpaceJunk;
+            if ((q == 3 && r == 0) || (q == -5 && r == 0)) return OrbitalObstacleType.Asteroid;
+
+            float roll = Hash01(seed, q, r, 1337u);
+            if (roll > 0.945f) return OrbitalObstacleType.Satellite;
+            if (roll > 0.875f) return OrbitalObstacleType.SpaceJunk;
+            if (roll > 0.835f) return OrbitalObstacleType.Asteroid;
+            return OrbitalObstacleType.None;
+        }
+
+        public static string OrbitalObstacleLabel(OrbitalObstacleType obs)
+        {
+            switch (obs)
+            {
+                case OrbitalObstacleType.Satellite: return "RELAY SATELLITE (IMPASSABLE ORBITAL OBSTACLE)";
+                case OrbitalObstacleType.SpaceJunk: return "SPACE JUNK DEBRIS (ORBITAL COVER · SLOWS CRUISERS)";
+                case OrbitalObstacleType.Asteroid:  return "ORBITAL ASTEROID (IMPASSABLE OBSTACLE)";
+                default:                            return "OPEN LOW ORBIT";
             }
         }
 

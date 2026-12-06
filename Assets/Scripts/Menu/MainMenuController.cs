@@ -143,6 +143,8 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _btnUnitProne;
         private UnityEngine.UI.Button _btnUnitStand;
         private UnityEngine.UI.Button _btnFogToggle;
+        private UnityEngine.UI.Button[] _layerViewButtons = new UnityEngine.UI.Button[4];
+        private TextMeshProUGUI _layerTelemetryText;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -197,6 +199,20 @@ namespace FactionCommand.Menu
                     _screenshotPath = args[i + 1];
                     _screenshotTimer = 1.8f;
                     EnterTabletopStaging("SKIRMISH — INFINITE HEX FRONTIER", "VANGUARD COALITION  vs  OBSIDIAN DIRECTORATE  ·  1000 PTS", "REACH-2552", WorldBiomePreset.Balanced);
+                    // Optional --layer <underground|ground|air|orbital> for multi-stratum screenshot verification!
+                    for (int j = 0; j < args.Length - 1; j++)
+                    {
+                        if (string.Equals(args[j], "--layer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string lv = args[j + 1].ToLowerInvariant();
+                            BattlefieldCameraLayer cl = lv == "underground" ? BattlefieldCameraLayer.Underground
+                                : (lv == "air" ? BattlefieldCameraLayer.Air
+                                : (lv == "orbital" ? BattlefieldCameraLayer.Orbital : BattlefieldCameraLayer.Ground));
+                            _hexWorld?.SetCameraLayer(cl);
+                            _backdrop?.SetBattleCameraLayer(cl, instant: true);
+                            UpdateLayerViewButtons(cl);
+                        }
+                    }
                     break;
                 }
             }
@@ -238,8 +254,18 @@ namespace FactionCommand.Menu
             }
 
             Keyboard kb = Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame)
-                HandleEscapeKey();
+            if (kb != null)
+            {
+                if (kb.escapeKey.wasPressedThisFrame)
+                    HandleEscapeKey();
+                else if (ActiveScreen == MenuScreen.TabletopStaging && !IsPaused)
+                {
+                    if (kb.digit1Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground);
+                    else if (kb.digit2Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground);
+                    else if (kb.digit3Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Air);
+                    else if (kb.digit4Key.wasPressedThisFrame) SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital);
+                }
+            }
         }
 
         private System.Collections.IEnumerator CaptureScreenshotAndQuit(string outputPath)
@@ -1084,6 +1110,37 @@ namespace FactionCommand.Menu
             UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
             pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
 
+            // Left-side 4-Stratum Camera View Switcher ([4] ORBITAL / [3] AIR / [2] GROUND / [1] UNDERGROUND X-RAY)
+            UnityEngine.UI.Image layerPanel = MenuUiKit.CreatePanel("LayerSwitcherPanel", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
+            layerPanel.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+            layerPanel.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+            layerPanel.rectTransform.pivot = new Vector2(0f, 0.5f);
+            layerPanel.rectTransform.anchoredPosition = new Vector2(20f, 36f);
+            layerPanel.rectTransform.sizeDelta = new Vector2(240f, 294f);
+
+            UnityEngine.UI.VerticalLayoutGroup lVlg = layerPanel.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            lVlg.padding = new RectOffset(12, 12, 10, 10);
+            lVlg.spacing = 6f;
+            lVlg.childControlWidth = true;
+            lVlg.childControlHeight = true;
+            lVlg.childForceExpandHeight = false;
+
+            TextMeshProUGUI lHdr = MenuUiKit.CreateText("LayerHdr", layerPanel.transform, "CAMERA VIEW  [1 - 4]", 13f, FactionCommandPalette.BrassBright, FontStyles.Bold, TextAlignmentOptions.Center);
+            lHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
+
+            _layerViewButtons[(int)BattlefieldCameraLayer.Orbital] = MenuUiKit.CreateButton("BtnLayerOrbital", layerPanel.transform, "[4] ORBITAL (28m)",
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Orbital), primary: false, height: 38f, fontSize: 12f);
+            _layerViewButtons[(int)BattlefieldCameraLayer.Air] = MenuUiKit.CreateButton("BtnLayerAir", layerPanel.transform, "[3] AIR / CLOUDS (11m)",
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Air), primary: false, height: 38f, fontSize: 12f);
+            _layerViewButtons[(int)BattlefieldCameraLayer.Ground] = MenuUiKit.CreateButton("BtnLayerGround", layerPanel.transform, "[2] GROUND SURFACE",
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Ground), primary: false, height: 38f, fontSize: 12f);
+            _layerViewButtons[(int)BattlefieldCameraLayer.Underground] = MenuUiKit.CreateButton("BtnLayerUnderground", layerPanel.transform, "[1] UNDERGROUND X-RAY",
+                () => SwitchBattleCameraLayer(BattlefieldCameraLayer.Underground), primary: false, height: 38f, fontSize: 12f);
+
+            _layerTelemetryText = MenuUiKit.CreateText("LayerTelemetry", layerPanel.transform,
+                "SURFACE TERRAIN\nTrees, rocks, ramps & cover", 11f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _layerTelemetryText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 56f;
+
             // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
             hexCard.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -1172,12 +1229,77 @@ namespace FactionCommand.Menu
             string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : tile.CoverLabel;
             WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
             string skyLine = wSys != null ? wSys.LocalWeatherLabel(tile.Q, tile.R) : "CLEAR & DRY";
+
+            BattlefieldCameraLayer camLayer = _hexWorld != null ? _hexWorld.ActiveCameraLayer : BattlefieldCameraLayer.Ground;
+            string stratumLine;
+            if (camLayer == BattlefieldCameraLayer.Orbital)
+            {
+                OrbitalObstacleType obs = HexMath.SampleOrbitalObstacle(_hexWorld.ActiveSeed, tile.Q, tile.R);
+                stratumLine = $"ORBITAL (28m): {HexMath.OrbitalObstacleLabel(obs)}";
+            }
+            else if (camLayer == BattlefieldCameraLayer.Underground)
+            {
+                string subStatus = tile.IsLavaHazard ? "SUBSURFACE MAGMA POCKET (IMPASSABLE)"
+                                 : (tile.Biome == HexBiome.DeepOcean ? "OCEAN TRENCH FLOOR (IMPASSABLE)"
+                                 : (tile.HasTunnelMound ? "CARVED TUNNEL CONDUIT (-1 TILE DEPTH)" : "DIGGABLE SUBSTRATE (-1 TILE DEPTH)"));
+                stratumLine = $"X-RAY (-1 TILE / -1.7m): {subStatus}";
+            }
+            else
+            {
+                stratumLine = $"LOCAL AIR/SKY: {skyLine}";
+            }
+
             _hexInspectorText.text =
                 $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. STATUS: {overlayLine}\n" +
-                $"5. LOCAL SKY: {skyLine}";
+                $"5. {stratumLine}";
+        }
+
+        private void SwitchBattleCameraLayer(BattlefieldCameraLayer layer)
+        {
+            _hexWorld?.SetCameraLayer(layer);
+            UpdateLayerViewButtons(layer);
+        }
+
+        private void UpdateLayerViewButtons(BattlefieldCameraLayer active)
+        {
+            for (int i = 0; i < _layerViewButtons.Length; i++)
+            {
+                if (_layerViewButtons[i] == null) continue;
+                bool isActive = (i == (int)active);
+                Color bg = isActive ? FactionCommandPalette.BrassGold : FactionCommandPalette.UiCardFill;
+                UnityEngine.UI.Image img = _layerViewButtons[i].GetComponent<UnityEngine.UI.Image>();
+                if (img != null) img.color = bg;
+                var cb = _layerViewButtons[i].colors;
+                cb.normalColor = bg;
+                cb.selectedColor = bg;
+                cb.highlightedColor = isActive ? FactionCommandPalette.BrassBright : FactionCommandPalette.UiCardHover;
+                _layerViewButtons[i].colors = cb;
+                TextMeshProUGUI txt = _layerViewButtons[i].GetComponentInChildren<TextMeshProUGUI>();
+                if (txt != null)
+                    txt.color = isActive ? FactionCommandPalette.VoidInk : FactionCommandPalette.IvoryLight;
+            }
+            if (_layerTelemetryText != null)
+            {
+                switch (active)
+                {
+                    case BattlefieldCameraLayer.Underground:
+                        string depthStr = UndergroundXRaySystem.Instance != null ? UndergroundXRaySystem.Instance.DepthReadout() : "DEPTH: -1 TILE (-1.7m)";
+                        _layerTelemetryText.text = $"UNDERGROUND X-RAY\n{depthStr}\nTunnels & magma revealed";
+                        break;
+                    case BattlefieldCameraLayer.Air:
+                        _layerTelemetryText.text = $"AIR CLOUD DECK (10.6m)\nPer-tile clouds, rain,\nsmog & wind currents";
+                        break;
+                    case BattlefieldCameraLayer.Orbital:
+                        _layerTelemetryText.text = $"LOW ORBIT (28.0m)\nSpace cruisers, satellites,\nspace junk & asteroids";
+                        break;
+                    default:
+                        _layerTelemetryText.text = "GROUND SURFACE VIEW\nInfantry, tanks, walkers,\ntrees, rocks & ramps";
+                        break;
+                }
+            }
         }
 
         private void UpdateUnitCommandCard(TacticalUnitController unit, string feedback)
@@ -1304,6 +1426,7 @@ namespace FactionCommand.Menu
             _hexWorld?.LoadWorld(_worldSeedText, preset);
             if (_stageTitleText != null) _stageTitleText.text = title;
             if (_stageMatchupText != null) _stageMatchupText.text = $"{matchup}   ·   SEED: {_worldSeedText}";
+            UpdateLayerViewButtons(BattlefieldCameraLayer.Ground);
             UpdatePhaseDisplay();
             ShowScreen(MenuScreen.TabletopStaging);
         }

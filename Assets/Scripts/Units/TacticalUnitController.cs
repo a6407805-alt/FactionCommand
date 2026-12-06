@@ -37,6 +37,8 @@ namespace FactionCommand.Units
         public bool IsSelected { get; private set; }
         public int MaxWounds { get; private set; } = 10;
         public int CurrentWounds { get; private set; } = 10;
+        public int BurrowDepthTiles { get; private set; } = 1; // 1 = -1 TILE (-1.65m sub-surface)
+        public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"DEPTH: -{BurrowDepthTiles} TILE (-{BurrowDepthTiles * HexMath.UndergroundTileDepthUnit:0.0}m)" : "SURFACE (0m)";
 
         public string CurrentActionLabel
         {
@@ -50,7 +52,7 @@ namespace FactionCommand.Units
                     case UnitStance.ProneInCover:  return "PRONE";
                     case UnitStance.Braced:        return "HULL DOWN";
                     case UnitStance.HoverOverwatch:return "OVERWATCH";
-                    case UnitStance.Burrowed:      return "BURROWED (DIGGING)";
+                    case UnitStance.Burrowed:      return $"BURROWED (-{BurrowDepthTiles} TILE)";
                     case UnitStance.Surfaced:      return "SURFACED BREACH";
                     case UnitStance.NavalBroadside:return "BROADSIDE READY";
                     default:                       return "READY";
@@ -109,8 +111,10 @@ namespace FactionCommand.Units
             BuildSelectionRing(teamId == 0 ? FactionCommandPalette.BrassBright : FactionCommandPalette.SignalCrimson);
 
             // Air & Space units get a vertical holographic beacon line down to the ground hex they overlap!
-            if (profile.domainLayer == UnitDomainLayer.Air || profile.domainLayer == UnitDomainLayer.Space)
-                BuildDomainProjector(glowMat, HexMath.DomainAltitudeOffset(profile.domainLayer));
+            if (profile.domainLayer == UnitDomainLayer.Air)
+                BuildDomainProjector(glowMat, 8.8f);
+            else if (profile.domainLayer == UnitDomainLayer.Space)
+                BuildDomainProjector(glowMat, 16.5f);
 
             // Underground units default to BURROWED digging stance with surface borehole + seismic sonar ring!
             if (profile.domainLayer == UnitDomainLayer.Subterranean)
@@ -439,7 +443,10 @@ namespace FactionCommand.Units
             else if (Profile.domainLayer == UnitDomainLayer.Subterranean)
             {
                 bool burrowed = (Stance == UnitStance.Burrowed);
-                targetY = burrowed ? (-0.42f + Mathf.Sin(_animTime * 14f) * 0.04f) : 0.05f;
+                bool xrayView = UndergroundXRaySystem.Instance != null && UndergroundXRaySystem.Instance.IsXRayActive;
+                // In Underground X-Ray View, elevate the burrowing rig's holographic silhouette cleanly above the darkened surface cutout so it pops with crystal clarity!
+                targetY = xrayView ? (burrowed ? 0.32f : 0.45f)
+                        : (burrowed ? (-0.42f + Mathf.Sin(_animTime * 14f) * 0.04f) : 0.05f);
                 if (_drillHead != null)
                     _drillHead.Rotate(Vector3.up, (IsMoving || burrowed ? 520f : 120f) * Time.deltaTime, Space.Self);
                 if (_burrowSurfaceMarker != null)
@@ -477,7 +484,7 @@ namespace FactionCommand.Units
         private Vector3 ComputeWorldPosition(Vector2Int hex, long seed, WorldBiomePreset preset)
         {
             HexTileData tile = HexMath.SampleTile(seed, preset, hex.x, hex.y);
-            float y = tile.TopY + HexMath.DomainAltitudeOffset(Profile.domainLayer);
+            float y = HexMath.GetDomainWorldY(Profile.domainLayer, tile.TopY, BurrowDepthTiles);
             return HexMath.HexToWorld(hex.x, hex.y, y);
         }
 

@@ -39,10 +39,10 @@ namespace FactionCommand.World
             if (profile == null) return "GROUND";
             switch (profile.domainLayer)
             {
-                case UnitDomainLayer.Air:          return "AIR (ALL TERRAIN)";
-                case UnitDomainLayer.Space:        return "ORBITAL (ALL TERRAIN)";
+                case UnitDomainLayer.Air:          return "AIR (CLOUDS & WIND LAYER)";
+                case UnitDomainLayer.Space:        return "ORBITAL (AVOIDS SATELLITES/ASTEROIDS)";
                 case UnitDomainLayer.Naval:        return "NAVAL (WATER/OCEAN ONLY)";
-                case UnitDomainLayer.Subterranean: return "TUNNEL (BENEATH LAND/CLIFFS)";
+                case UnitDomainLayer.Subterranean: return "UNDERGROUND (-1 TILE DEPTH · TUNNELS)";
                 default:
                     return profile.unitClass == UnitClass.Tank
                         ? "MAX SLOPE ±1 LV (NO FOREST/LAVA)"
@@ -69,11 +69,12 @@ namespace FactionCommand.World
                 return true;
             }
 
-            // Air & Space units soar straight over mountains, ravines, lava, and water!
-            if (unit.Profile.domainLayer == UnitDomainLayer.Air || unit.Profile.domainLayer == UnitDomainLayer.Space)
+            // Air units fly straight over ground terrain (weaving through clouds/wind);
+            // Space units now A* pathfind around Orbital Satellites & Asteroids!
+            if (unit.Profile.domainLayer == UnitDomainLayer.Air)
             {
                 path = new List<Vector2Int> { dest };
-                reason = "DIRECT FLIGHT PATH";
+                reason = "AIR FLIGHT PATH (CLOUD ALTITUDE)";
                 return true;
             }
 
@@ -145,6 +146,11 @@ namespace FactionCommand.World
                     {
                         if (nbTile.IsImpassableForUnderground) continue;
                     }
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Space)
+                    {
+                        OrbitalObstacleType obs = HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y);
+                        if (obs == OrbitalObstacleType.Satellite || obs == OrbitalObstacleType.Asteroid) continue;
+                    }
 
                     // Avoid stepping through another unit on the same domain layer (except allowing destination check already passed)
                     if (nb != dest && _cells.TryGetValue((nb.x, nb.y, unit.Profile.domainLayer), out TacticalUnitController blocker) && blocker != null && blocker != unit)
@@ -152,6 +158,8 @@ namespace FactionCommand.World
 
                     float stepCost = nbTile.IsRampPass ? 0.85f
                                    : (nbTile.Biome == HexBiome.Swamp || nbTile.Biome == HexBiome.SandDune ? 1.35f : 1.0f);
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Space && HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y) == OrbitalObstacleType.SpaceJunk)
+                        stepCost = 1.55f;
                     float tentativeG = gScore[cur] + stepCost;
 
                     if (!gScore.TryGetValue(nb, out float prevG) || tentativeG < prevG)
@@ -201,6 +209,17 @@ namespace FactionCommand.World
                 {
                     reason = $"BLOCKED: UNDERGROUND RIG CANNOT TUNNEL THROUGH {tile.Biome.ToString().ToUpperInvariant()} AT ({c.x},{c.y})";
                     return false;
+                }
+
+                // Space / Orbital units must navigate around Satellites & Asteroids!
+                if (layer == UnitDomainLayer.Space)
+                {
+                    OrbitalObstacleType obs = HexMath.SampleOrbitalObstacle(seed, c.x, c.y);
+                    if (obs == OrbitalObstacleType.Satellite || obs == OrbitalObstacleType.Asteroid)
+                    {
+                        reason = $"BLOCKED: ORBITAL {obs.ToString().ToUpperInvariant()} AT ({c.x},{c.y}) — PLOT COURSE AROUND OBSTACLE";
+                        return false;
+                    }
                 }
 
                 // Heavy Ground vehicles cannot enter dense forest hexes

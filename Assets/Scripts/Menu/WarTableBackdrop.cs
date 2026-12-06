@@ -34,12 +34,53 @@ namespace FactionCommand.Menu
         private float _targetOrbitBase = 18f;
         private float _targetPitch = 12f;
         private float _targetDistance = 22f;
-        private float _battleTargetDistance = 25f;
+        private float _battleTargetDistance = 29f;
+        private float _battleTargetFocusY = 1.4f;
+        private float _battleTargetPitch = 35f;
+        private float _layerSwoopTimer;
         private float _shakeIntensity;
         private Vector3 _targetFocus = new Vector3(0f, 3.2f, 2f);
         private float _idleDriftSpeed = 1.6f;
 
         public void AddCameraShake(float intensity) => _shakeIntensity = Mathf.Max(_shakeIntensity, intensity);
+
+        public void SetBattleCameraLayer(BattlefieldCameraLayer layer, bool instant = false)
+        {
+            switch (layer)
+            {
+                case BattlefieldCameraLayer.Underground:
+                    _battleTargetFocusY = 0.6f;
+                    _battleTargetPitch = 40f;
+                    _battleTargetDistance = 23f;
+                    break;
+                case BattlefieldCameraLayer.Air:
+                    _battleTargetFocusY = HexMath.AirLayerAltitude;
+                    _battleTargetPitch = 28f;
+                    _battleTargetDistance = 25f;
+                    break;
+                case BattlefieldCameraLayer.Orbital:
+                    _battleTargetFocusY = HexMath.OrbitalLayerAltitude;
+                    _battleTargetPitch = 32f;
+                    _battleTargetDistance = 27f;
+                    break;
+                default: // Ground
+                    _battleTargetFocusY = 1.4f;
+                    _battleTargetPitch = 35f;
+                    _battleTargetDistance = 29f;
+                    break;
+            }
+            if (instant)
+            {
+                _focus.y = _battleTargetFocusY;
+                _pitch = _battleTargetPitch;
+                _distance = _battleTargetDistance;
+                _layerSwoopTimer = 0f;
+            }
+            else
+            {
+                _layerSwoopTimer = 0.65f;
+            }
+        }
 
         private void Awake()
         {
@@ -118,10 +159,8 @@ namespace FactionCommand.Menu
                     break;
                 case MenuScreen.TabletopStaging:
                     _orbitAngle = 24f;
-                    _pitch = 35f;
-                    _distance = 29f;
-                    _battleTargetDistance = 29f;
                     _focus = new Vector3(0f, 1.4f, 0f);
+                    SetBattleCameraLayer(InfiniteHexWorld.Instance != null ? InfiniteHexWorld.Instance.ActiveCameraLayer : BattlefieldCameraLayer.Ground, instant: true);
                     InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
                     break;
             }
@@ -218,7 +257,13 @@ namespace FactionCommand.Menu
                 }
             }
 
-            _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-15f * dt));
+            _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-14f * dt));
+            _focus.y = Mathf.Lerp(_focus.y, _battleTargetFocusY, 1f - Mathf.Exp(-8.5f * dt));
+            if (_layerSwoopTimer > 0f)
+            {
+                _layerSwoopTimer = Mathf.Max(0f, _layerSwoopTimer - dt);
+                _pitch = Mathf.Lerp(_pitch, _battleTargetPitch, 1f - Mathf.Exp(-8.5f * dt));
+            }
 
             // Infinite world: never clamp X/Z — notify InfiniteHexWorld & WeatherAndWindSystem continuously!
             InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);

@@ -32,10 +32,12 @@ namespace FactionCommand.World
         public readonly HexOccupancyGrid Occupancy = new HexOccupancyGrid();
         public readonly List<TacticalUnitController> Units = new List<TacticalUnitController>();
         public TacticalUnitController SelectedUnit { get; private set; }
-        public string LastActionFeedback { get; private set; } = "Click a unit to select, click a hex to move, or use the Unit Command buttons.";
+        public string LastActionFeedback { get; private set; } = "Click a unit to select, click a hex to move, or press 1-4 to switch camera layers.";
+        public BattlefieldCameraLayer ActiveCameraLayer { get; private set; } = BattlefieldCameraLayer.Ground;
 
         public event Action<HexTileData> OnHoveredTileChanged;
         public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
+        public event Action<BattlefieldCameraLayer> OnCameraLayerChanged;
 
         private const int StreamRadiusChunks = 3;
         private const int MaxChunksPerFrame = 3;
@@ -47,6 +49,8 @@ namespace FactionCommand.World
         private WeatherAndWindSystem _weather;
         private HexFogOfWarSystem _fog;
         private NaturalDisasterSystem _disasters;
+        private OrbitalLayerSystem _orbital;
+        private UndergroundXRaySystem _xray;
         private bool _fogDirty;
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
@@ -109,6 +113,12 @@ namespace FactionCommand.World
             _disasters = FindFirstObjectByType<NaturalDisasterSystem>();
             if (_disasters == null) _disasters = new GameObject("NaturalDisasterSystem").AddComponent<NaturalDisasterSystem>();
 
+            _orbital = FindFirstObjectByType<OrbitalLayerSystem>();
+            if (_orbital == null) _orbital = new GameObject("OrbitalLayerSystem").AddComponent<OrbitalLayerSystem>();
+
+            _xray = FindFirstObjectByType<UndergroundXRaySystem>();
+            if (_xray == null) _xray = new GameObject("UndergroundXRaySystem").AddComponent<UndergroundXRaySystem>();
+
             BuildHoverCursor();
         }
 
@@ -135,9 +145,12 @@ namespace FactionCommand.World
             _weather?.InitializeForWorld(ActiveSeed, ActivePreset);
             _fog?.ResetForNewWorld();
             _disasters?.ResetForWorld();
+            _orbital?.InitializeForWorld(ActiveSeed);
+            _xray?.InitializeForWorld(ActiveSeed, ActivePreset);
 
             UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 1);
             SpawnCombinedArmsShowcase();
+            SetCameraLayer(BattlefieldCameraLayer.Ground);
             RefreshFogOfWar();
         }
 
@@ -149,18 +162,81 @@ namespace FactionCommand.World
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
             _weather?.Deactivate();
             _fog?.HideFog();
+            _orbital?.Deactivate();
+            _xray?.SetXRayActive(false);
         }
 
         public void SetStreamingFocus(Vector3 worldFocus)
         {
             _streamFocus = worldFocus;
             _weather?.SetFocus(worldFocus);
+            _orbital?.SetFocus(worldFocus);
+            _xray?.SetFocus(worldFocus);
         }
 
         public bool IsFogEnabled => _fog == null || _fog.FogEnabled;
         public WeatherAndWindSystem Weather => _weather;
         public HexFogOfWarSystem Fog => _fog;
         public NaturalDisasterSystem Disasters => _disasters;
+        public OrbitalLayerSystem Orbital => _orbital;
+        public UndergroundXRaySystem XRay => _xray;
+
+        public void SetCameraLayer(BattlefieldCameraLayer layer)
+        {
+            ActiveCameraLayer = layer;
+            bool xrayMode = (layer == BattlefieldCameraLayer.Underground);
+
+            _weather?.SetCameraLayer(layer);
+            _weather?.ReapplyVisuals();
+            _orbital?.SetCameraLayer(layer);
+            _xray?.SetXRayActive(xrayMode);
+
+            // In Underground X-Ray View, dim surface terrain into dark cutaway blueprint slate so tunnels, depth rings & burrowing rigs pop!
+            if (xrayMode) ApplyXRayDimSurfaceMaterials();
+            else RestoreSurfaceMaterialsForSeason(HexMath.ActiveSeason);
+
+            // Notify WarTableBackdrop to glide smoothly to the stratum's altitude
+            var backdrop = FindFirstObjectByType<FactionCommand.Menu.WarTableBackdrop>();
+            backdrop?.SetBattleCameraLayer(layer);
+
+            OnCameraLayerChanged?.Invoke(layer);
+            if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
+        }
+
+        private void ApplyXRayDimSurfaceMaterials()
+        {
+            if (_chunkMaterials == null) return;
+            Color dim = FactionCommandPalette.XRaySurfaceDim;
+            for (int i = 0; i < _chunkMaterials.Length; i++)
+            {
+                if (i == HexChunkBuilder.MatLavaGlow || i == HexChunkBuilder.MatTunnelEarth || i == HexChunkBuilder.MatObjective)
+                    continue;
+                SetMatTint(_chunkMaterials[i], dim);
+            }
+        }
+
+        private void RestoreSurfaceMaterialsForSeason(WorldSeason season)
+        {
+            if (_chunkMaterials == null || _chunkMaterials.Length < HexChunkBuilder.SubmeshCount) return;
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatWater],       FactionCommandPalette.IvoryLight);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandTop],     FactionCommandPalette.IvoryLight);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandWall],    FactionCommandPalette.HexSandTop);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatEarthWall],   FactionCommandPalette.IvoryLight);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRockTop],     FactionCommandPalette.IvoryLight);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRockWall],    FactionCommandPalette.HexRockTop);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSnowTop],     FactionCommandPalette.HexSnowTop);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatTreeTrunk],   FactionCommandPalette.HexTreeTrunk);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatForestBase],  FactionCommandPalette.HexForestBase);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRavineFloor], FactionCommandPalette.HexRavineFloor);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRavineWall],  FactionCommandPalette.HexRavineWall);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatDuneTop],     FactionCommandPalette.HexDuneGold);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatDeepOcean],   FactionCommandPalette.HexDeepOcean);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSwampTop],    FactionCommandPalette.HexSwampTop);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatBadlandsTop], FactionCommandPalette.HexBadlandsTop);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatVolcanoRock], FactionCommandPalette.HexVolcanoRock);
+            SetMatTint(_chunkMaterials[HexChunkBuilder.MatFrozenIce],   FactionCommandPalette.HexFrozenIce);
+            ApplySeasonMaterials(season);
+        }
 
         public void CycleSeason()
         {
@@ -189,6 +265,7 @@ namespace FactionCommand.World
             var cc = new Vector2Int(HexMath.FloorDiv(hex.x, HexMath.ChunkSize), HexMath.FloorDiv(hex.y, HexMath.ChunkSize));
             if (_chunks.ContainsKey(cc))
                 RebuildChunkInPlace(cc);
+            _xray?.MarkDirty();
         }
 
         public void RebuildChunksAndUnits(HashSet<Vector2Int> affectedChunks)
@@ -716,7 +793,19 @@ namespace FactionCommand.World
 
             Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
             Vector3 hitPoint;
-            if (Physics.Raycast(ray, out RaycastHit hit, 260f))
+            if (ActiveCameraLayer == BattlefieldCameraLayer.Orbital)
+            {
+                Plane orbitPlane = new Plane(Vector3.up, Vector3.up * HexMath.OrbitalLayerAltitude);
+                if (!orbitPlane.Raycast(ray, out float enter)) return;
+                hitPoint = ray.GetPoint(enter);
+            }
+            else if (ActiveCameraLayer == BattlefieldCameraLayer.Air)
+            {
+                Plane airPlane = new Plane(Vector3.up, Vector3.up * HexMath.AirLayerAltitude);
+                if (!airPlane.Raycast(ray, out float enter)) return;
+                hitPoint = ray.GetPoint(enter);
+            }
+            else if (Physics.Raycast(ray, out RaycastHit hit, 260f))
             {
                 hitPoint = hit.point;
             }
@@ -733,13 +822,14 @@ namespace FactionCommand.World
                 _lastHoveredHex = hex;
                 HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
                 HasHoveredTile = true;
-                if (_hoverRing != null)
-                    _hoverRing.position = HexMath.HexToWorld(hex.x, hex.y, HoveredTile.TopY + 0.05f);
                 OnHoveredTileChanged?.Invoke(HoveredTile);
             }
 
-            if (_hoverRing != null)
+            if (_hoverRing != null && HasHoveredTile)
             {
+                float ringY = ActiveCameraLayer == BattlefieldCameraLayer.Orbital ? HexMath.OrbitalLayerAltitude - 0.35f
+                            : (ActiveCameraLayer == BattlefieldCameraLayer.Air ? HexMath.AirLayerAltitude - 0.25f : HoveredTile.TopY + 0.08f);
+                _hoverRing.position = HexMath.HexToWorld(HoveredTile.Q, HoveredTile.R, ringY);
                 float s = 1f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f);
                 _hoverRing.localScale = new Vector3(s, 1f, s);
             }

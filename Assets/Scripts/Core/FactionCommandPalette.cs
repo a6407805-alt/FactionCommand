@@ -91,6 +91,13 @@ namespace FactionCommand.Core
         public static readonly Color WeatherRain    = Hex("#7FB6E6");
         public static readonly Color WeatherSand    = Hex("#D9A862");
         public static readonly Color WeatherSnow    = Hex("#E6F2FF");
+        public static readonly Color WindCurrent    = Hex("#5BE8E0");
+        public static readonly Color XRayGridAmber  = Hex("#F0A83C");
+        public static readonly Color XRaySurfaceDim = Hex("#141A24");
+        public static readonly Color OrbitalGrid    = Hex("#36A8E8");
+        public static readonly Color SatSolarBlue   = Hex("#1D5FA8");
+        public static readonly Color SpaceJunkMetal = Hex("#6E7682");
+        public static readonly Color AsteroidRock   = Hex("#49444D");
 
         // Translucent Halo: Reach UI glass roles
         public static readonly Color ReachRailBg    = WithAlpha(VoidInk, 0.82f);
