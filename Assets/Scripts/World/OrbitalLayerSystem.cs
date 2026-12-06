@@ -31,6 +31,9 @@ namespace FactionCommand.World
         private Material _matSatSolar;
         private Material _matSatBeacon;
         private Material _matJunk;
+        private Material _matJunkDark;
+        private Material _matDebrisWarn;
+        private Material _matPlayerGold;
         private Material _matAsteroid;
 
         private readonly Dictionary<Vector2Int, Transform> _spawnedObstacles = new Dictionary<Vector2Int, Transform>();
@@ -72,8 +75,11 @@ namespace FactionCommand.World
             _matSatMetal  = FactionCommandPalette.CreateUrpLit("SatMetalMat",      FactionCommandPalette.IvoryLight,     0.75f, 0.65f);
             _matSatSolar  = FactionCommandPalette.CreateUrpLit("SatSolarMat",      FactionCommandPalette.SatSolarBlue,   0.45f, 0.80f, FactionCommandPalette.HaloBlue * 0.45f);
             _matSatBeacon = FactionCommandPalette.CreateUrpLit("SatBeaconMat",     FactionCommandPalette.TacticalTeal,   0.1f, 0.5f, FactionCommandPalette.TacticalTeal * 2.8f);
-            _matJunk      = FactionCommandPalette.CreateUrpLit("SpaceJunkMat",     FactionCommandPalette.SpaceJunkMetal, 0.68f, 0.35f);
-            _matAsteroid  = FactionCommandPalette.CreateUrpLit("AsteroidRockMat",  FactionCommandPalette.AsteroidRock,   0.12f, 0.18f);
+            _matJunk       = FactionCommandPalette.CreateUrpLit("SpaceJunkMat",     FactionCommandPalette.SpaceJunkMetal, 0.68f, 0.35f);
+            _matJunkDark   = FactionCommandPalette.CreateUrpLit("SpaceJunkDark",    FactionCommandPalette.CommandSteel,   0.72f, 0.28f);
+            _matDebrisWarn = FactionCommandPalette.CreateUrpLit("DebrisWarnMat",    FactionCommandPalette.BrassBright,    0.20f, 0.50f, FactionCommandPalette.BrassGold * 1.4f);
+            _matPlayerGold = FactionCommandPalette.CreateUrpLit("PlayerSatGold",    FactionCommandPalette.BrassGold,      0.78f, 0.65f, FactionCommandPalette.BrassGold * 0.45f);
+            _matAsteroid   = FactionCommandPalette.CreateUrpLit("AsteroidRockMat",  FactionCommandPalette.AsteroidRock,   0.12f, 0.18f);
 
             _gridObj = new GameObject("OrbitalHexGrid");
             _gridObj.transform.SetParent(_root, false);
@@ -193,41 +199,84 @@ namespace FactionCommand.World
             _gridMesh.RecalculateBounds();
         }
 
+        public void ForceRebuildHex(Vector2Int hex)
+        {
+            if (_spawnedObstacles.TryGetValue(hex, out Transform old) && old != null)
+                Destroy(old.gameObject);
+            _spawnedObstacles.Remove(hex);
+            if (_active) RefreshAroundFocus(force: true);
+        }
+
         private Transform BuildObstacle(OrbitalObstacleType type, Vector2Int hex, Vector3 worldPos)
         {
             var root = new GameObject($"Orbital_{type}_{hex.x}_{hex.y}").transform;
             root.SetParent(_obstaclesRoot, false);
             root.position = worldPos;
-            root.rotation = Quaternion.Euler(0f, (HexMath.HashHex(_seed, hex.x, hex.y, 71u) % 360u), 0f);
+            uint h = HexMath.HashHex(_seed, hex.x, hex.y, 71u);
+            root.rotation = Quaternion.Euler(0f, h % 360u, 0f);
 
             switch (type)
             {
+                case OrbitalObstacleType.PlayerSatellite:
+                    // Gleaming Player-Deployed Recon Satellite (BrassGold bus + glowing teal solar array + recon beacon!)
+                    Part(PrimitiveType.Cylinder, "PlayerSatBus", Vector3.zero, new Vector3(0.62f, 0.48f, 0.62f), _matPlayerGold, root);
+                    Part(PrimitiveType.Cube, "PlayerSolarL", new Vector3(-1.20f, 0f, 0f), new Vector3(1.62f, 0.05f, 0.62f), _matSatSolar, root);
+                    Part(PrimitiveType.Cube, "PlayerSolarR", new Vector3( 1.20f, 0f, 0f), new Vector3(1.62f, 0.05f, 0.62f), _matSatSolar, root);
+                    Part(PrimitiveType.Cylinder, "ReconDish", new Vector3(0f, 0.48f, 0.10f), new Vector3(0.52f, 0.09f, 0.52f), _matSatMetal, root).transform.localRotation = Quaternion.Euler(26f, 0f, 0f);
+                    Part(PrimitiveType.Sphere, "ReconBeacon", new Vector3(0f, 0.72f, 0f), Vector3.one * 0.24f, _matSatBeacon, root);
+                    break;
+
                 case OrbitalObstacleType.Satellite:
-                    // Communications / Defense Relay Satellite with twin blue solar-panel wings + glowing dish!
-                    Part(PrimitiveType.Cylinder, "SatBus", Vector3.zero, new Vector3(0.55f, 0.42f, 0.55f), _matSatMetal, root);
-                    Part(PrimitiveType.Cube, "SolarWingL", new Vector3(-1.15f, 0f, 0f), new Vector3(1.55f, 0.05f, 0.58f), _matSatSolar, root);
-                    Part(PrimitiveType.Cube, "SolarWingR", new Vector3( 1.15f, 0f, 0f), new Vector3(1.55f, 0.05f, 0.58f), _matSatSolar, root);
-                    Part(PrimitiveType.Cylinder, "CommsDish", new Vector3(0f, 0.44f, 0.10f), new Vector3(0.46f, 0.08f, 0.46f), _matSatMetal, root).transform.localRotation = Quaternion.Euler(28f, 0f, 0f);
-                    Part(PrimitiveType.Sphere, "Beacon", new Vector3(0f, 0.62f, 0f), Vector3.one * 0.18f, _matSatBeacon, root);
+                    // Rare Ancient Relay Satellite
+                    Part(PrimitiveType.Cylinder, "SatBus", Vector3.zero, new Vector3(0.52f, 0.40f, 0.52f), _matSatMetal, root);
+                    Part(PrimitiveType.Cube, "SolarWingL", new Vector3(-1.05f, 0f, 0f), new Vector3(1.40f, 0.05f, 0.52f), _matSatSolar, root);
+                    Part(PrimitiveType.Cube, "SolarWingR", new Vector3( 1.05f, 0f, 0f), new Vector3(1.40f, 0.05f, 0.52f), _matSatSolar, root);
+                    Part(PrimitiveType.Sphere, "Beacon", new Vector3(0f, 0.58f, 0f), Vector3.one * 0.16f, _matDebrisWarn, root);
+                    break;
+
+                case OrbitalObstacleType.DerelictHulk:
+                    // Massive snapped warship wreckage hulk floating dark in orbit — impassable large obstacle!
+                    GameObject spine = Part(PrimitiveType.Cube, "HulkSpine", new Vector3(0f, 0f, 0f), new Vector3(1.05f, 0.52f, 1.85f), _matJunkDark, root);
+                    spine.transform.localRotation = Quaternion.Euler(14f, 0f, -22f);
+                    GameObject ribA = Part(PrimitiveType.Cube, "HulkRibA", new Vector3(-0.48f, 0.26f, 0.42f), new Vector3(0.55f, 0.22f, 0.72f), _matJunk, root);
+                    ribA.transform.localRotation = Quaternion.Euler(-20f, 18f, 32f);
+                    GameObject ribB = Part(PrimitiveType.Cube, "HulkRibB", new Vector3(0.52f, -0.18f, -0.55f), new Vector3(0.68f, 0.16f, 0.65f), _matJunk, root);
+                    ribB.transform.localRotation = Quaternion.Euler(28f, -35f, -15f);
+                    Part(PrimitiveType.Cylinder, "DeadEngine", new Vector3(0.10f, -0.08f, -0.95f), new Vector3(0.45f, 0.30f, 0.45f), _matDebrisWarn, root).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    break;
+
+                case OrbitalObstacleType.DebrisCloud:
+                    // Dense swirling shrapnel & fractured hull micro-debris field to avoid!
+                    for (int s = 0; s < 7; s++)
+                    {
+                        float ang = (s / 7f) * Mathf.PI * 2f + (h % 10u) * 0.3f;
+                        float rad = 0.25f + (s % 3) * 0.28f;
+                        float yOff = ((s % 3) - 1) * 0.28f;
+                        Vector3 pos = new Vector3(Mathf.Cos(ang) * rad, yOff, Mathf.Sin(ang) * rad);
+                        Vector3 scl = (s % 2 == 0) ? new Vector3(0.46f, 0.08f, 0.32f) : new Vector3(0.24f, 0.20f, 0.26f);
+                        GameObject shard = Part(s % 3 == 0 ? PrimitiveType.Sphere : PrimitiveType.Cube, $"Debris_{s}", pos, scl,
+                            s == 0 ? _matDebrisWarn : (s % 2 == 0 ? _matJunk : _matJunkDark), root);
+                        shard.transform.localRotation = Quaternion.Euler(s * 37f, s * 53f, s * 29f);
+                    }
                     break;
 
                 case OrbitalObstacleType.SpaceJunk:
-                    // Tumbling derelict warship wreckage plates, bent girder truss & glowing broken drive core!
-                    GameObject plateA = Part(PrimitiveType.Cube, "HullPlateA", new Vector3(-0.32f, 0.12f, 0.20f), new Vector3(0.92f, 0.10f, 0.58f), _matJunk, root);
+                    // Tumbling derelict plates, sheared truss beams, broken fuel canisters
+                    GameObject plateA = Part(PrimitiveType.Cube, "HullPlateA", new Vector3(-0.34f, 0.14f, 0.22f), new Vector3(0.95f, 0.09f, 0.56f), _matJunk, root);
                     plateA.transform.localRotation = Quaternion.Euler(24f, 35f, -18f);
-                    GameObject plateB = Part(PrimitiveType.Cube, "HullPlateB", new Vector3(0.38f, -0.14f, -0.25f), new Vector3(0.75f, 0.12f, 0.45f), _matSatMetal, root);
+                    GameObject plateB = Part(PrimitiveType.Cube, "HullPlateB", new Vector3(0.40f, -0.15f, -0.24f), new Vector3(0.72f, 0.11f, 0.42f), _matJunkDark, root);
                     plateB.transform.localRotation = Quaternion.Euler(-32f, -20f, 40f);
-                    GameObject girder = Part(PrimitiveType.Cube, "TrussBeam", new Vector3(0.05f, 0.24f, -0.10f), new Vector3(0.12f, 0.12f, 1.35f), _matJunk, root);
+                    GameObject girder = Part(PrimitiveType.Cube, "TrussBeam", new Vector3(0.05f, 0.24f, -0.10f), new Vector3(0.11f, 0.11f, 1.45f), _matSatMetal, root);
                     girder.transform.localRotation = Quaternion.Euler(15f, 55f, 28f);
-                    Part(PrimitiveType.Sphere, "SparkCore", new Vector3(-0.12f, -0.05f, 0.12f), Vector3.one * 0.22f, _matSatBeacon, root);
+                    Part(PrimitiveType.Cylinder, "FuelPod", new Vector3(-0.18f, -0.12f, 0.18f), new Vector3(0.22f, 0.36f, 0.22f), _matDebrisWarn, root).transform.localRotation = Quaternion.Euler(45f, 12f, 60f);
                     break;
 
                 case OrbitalObstacleType.Asteroid:
                     // Jagged iron-rock orbital asteroid cluster
-                    GameObject rockA = Part(PrimitiveType.Sphere, "RockMain", Vector3.zero, new Vector3(1.15f, 0.88f, 1.05f), _matAsteroid, root);
+                    GameObject rockA = Part(PrimitiveType.Sphere, "RockMain", Vector3.zero, new Vector3(1.18f, 0.90f, 1.08f), _matAsteroid, root);
                     rockA.transform.localRotation = Quaternion.Euler(18f, 42f, 12f);
-                    Part(PrimitiveType.Cube, "RockCrag", new Vector3(0.38f, 0.22f, 0.26f), new Vector3(0.58f, 0.48f, 0.52f), _matAsteroid, root).transform.localRotation = Quaternion.Euler(35f, 15f, 44f);
-                    Part(PrimitiveType.Sphere, "RockMoon", new Vector3(-0.55f, -0.18f, -0.35f), new Vector3(0.42f, 0.36f, 0.42f), _matJunk, root);
+                    Part(PrimitiveType.Cube, "RockCrag", new Vector3(0.38f, 0.22f, 0.26f), new Vector3(0.60f, 0.48f, 0.54f), _matAsteroid, root).transform.localRotation = Quaternion.Euler(35f, 15f, 44f);
+                    Part(PrimitiveType.Sphere, "RockMoon", new Vector3(-0.56f, -0.18f, -0.36f), new Vector3(0.44f, 0.36f, 0.44f), _matJunkDark, root);
                     break;
             }
             return root;

@@ -40,7 +40,7 @@ namespace FactionCommand.World
             switch (profile.domainLayer)
             {
                 case UnitDomainLayer.Air:          return "AIR (CLOUDS & WIND LAYER)";
-                case UnitDomainLayer.Space:        return "ORBITAL (AVOIDS SATELLITES/ASTEROIDS)";
+                case UnitDomainLayer.Space:        return "ORBITAL (AVOIDS DEBRIS, HULKS & ASTEROIDS)";
                 case UnitDomainLayer.Naval:        return "NAVAL (WATER/OCEAN ONLY)";
                 case UnitDomainLayer.Subterranean: return "MOLE TUNNEL (MAX ±1 LAYER / HEX STEP)";
                 default:
@@ -149,7 +149,7 @@ namespace FactionCommand.World
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Space)
                     {
                         OrbitalObstacleType obs = HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y);
-                        if (obs == OrbitalObstacleType.Satellite || obs == OrbitalObstacleType.Asteroid) continue;
+                        if (HexMath.IsOrbitalObstacleImpassable(obs)) continue;
                     }
 
                     // Avoid stepping through another unit on the same domain layer (except allowing destination check already passed)
@@ -159,7 +159,7 @@ namespace FactionCommand.World
                     float stepCost = nbTile.IsRampPass ? 0.85f
                                    : (nbTile.Biome == HexBiome.Swamp || nbTile.Biome == HexBiome.SandDune ? 1.35f : 1.0f);
                     if (unit.Profile.domainLayer == UnitDomainLayer.Space && HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y) == OrbitalObstacleType.SpaceJunk)
-                        stepCost = 1.55f;
+                        stepCost = 1.75f;
                     float tentativeG = gScore[cur] + stepCost;
 
                     if (!gScore.TryGetValue(nb, out float prevG) || tentativeG < prevG)
@@ -288,13 +288,13 @@ namespace FactionCommand.World
                     return false;
                 }
 
-                // Space / Orbital units must navigate around Satellites & Asteroids!
+                // Space / Orbital units must navigate around Asteroids, Derelict Hulks, Debris Clouds & Satellites!
                 if (layer == UnitDomainLayer.Space)
                 {
                     OrbitalObstacleType obs = HexMath.SampleOrbitalObstacle(seed, c.x, c.y);
-                    if (obs == OrbitalObstacleType.Satellite || obs == OrbitalObstacleType.Asteroid)
+                    if (HexMath.IsOrbitalObstacleImpassable(obs))
                     {
-                        reason = $"BLOCKED: ORBITAL {obs.ToString().ToUpperInvariant()} AT ({c.x},{c.y}) — PLOT COURSE AROUND OBSTACLE";
+                        reason = $"BLOCKED: {HexMath.OrbitalObstacleLabel(obs)} AT ({c.x},{c.y}) — PLOT COURSE AROUND OBSTACLE";
                         return false;
                     }
                 }

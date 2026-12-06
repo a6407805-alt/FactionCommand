@@ -149,6 +149,7 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Image[] _otsReticleParts;
         private TextMeshProUGUI _otsReticleLabel;
         private UnityEngine.UI.Button _btnOtsGrenade;
+        private GameObject _orbitalDeployPanel;
         private int _battleTurn = 1;
         private int _commandPoints = 1;
         private TurnPhase _currentPhase = TurnPhase.Command;
@@ -1199,6 +1200,22 @@ namespace FactionCommand.Menu
 
             _otsReticleRoot.SetActive(false);
 
+            // Orbital Satellite Deployment Bar (visible ONLY in [4] ORBITAL view so players can spawn Recon Satellites!)
+            UnityEngine.UI.Image orbBar = MenuUiKit.CreatePanel("OrbitalDeployBar", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
+            orbBar.rectTransform.anchorMin = new Vector2(0.5f, 0f);
+            orbBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
+            orbBar.rectTransform.pivot = new Vector2(0.5f, 0f);
+            orbBar.rectTransform.anchoredPosition = new Vector2(0f, 94f);
+            orbBar.rectTransform.sizeDelta = new Vector2(360f, 52f);
+            UnityEngine.UI.HorizontalLayoutGroup orbHlg = orbBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            orbHlg.padding = new RectOffset(10, 10, 6, 6);
+            orbHlg.childControlWidth = true;
+            orbHlg.childControlHeight = true;
+            MenuUiKit.CreateButton("BtnDeploySat", orbBar.transform, "DEPLOY RECON SATELLITE (+5 VIS)",
+                () => _hexWorld?.DeployPlayerSatelliteAtFocusOrHover(), primary: true, height: 38f, fontSize: 12f);
+            _orbitalDeployPanel = orbBar.gameObject;
+            _orbitalDeployPanel.SetActive(false);
+
             // Bottom-left Live 4-Slot Hex Tile Inspector card
             UnityEngine.UI.Image hexCard = MenuUiKit.CreatePanel("HexInspectorCard", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1f);
             hexCard.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -1358,7 +1375,7 @@ namespace FactionCommand.Menu
                         _layerTelemetryText.text = $"AIR CLOUD DECK (10.6m)\nPer-tile clouds, rain,\nsmog & wind currents";
                         break;
                     case BattlefieldCameraLayer.Orbital:
-                        _layerTelemetryText.text = $"LOW ORBIT (28.0m)\nSpace cruisers, satellites,\nspace junk & asteroids";
+                        _layerTelemetryText.text = $"LOW ORBIT (28.0m)\nDense space junk, debris,\nhulks & rare satellites";
                         break;
                     case BattlefieldCameraLayer.ThirdPerson:
                         _layerTelemetryText.text = "INFANTRY 3RD PERSON\n[RMB/WASD] Aim · [LMB] Fire\n[G] Grenade Arc · [C] Cover";
@@ -1374,6 +1391,8 @@ namespace FactionCommand.Menu
                 _otsReticleRoot.SetActive(showOts);
                 if (showOts) UpdateOtsReticleHud();
             }
+            if (_orbitalDeployPanel != null)
+                _orbitalDeployPanel.SetActive(active == BattlefieldCameraLayer.Orbital);
         }
 
         private static UnityEngine.UI.Image CreateReticleTick(Transform parent, string name, Vector2 anchoredPos, Vector2 size)

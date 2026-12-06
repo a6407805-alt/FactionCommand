@@ -283,6 +283,47 @@ namespace FactionCommand.World
             _disasters?.TriggerNextDisaster(_streamFocus, this);
         }
 
+        /// <summary>Spawns a Player-Deployed Recon Satellite on the hovered open Orbital hex (or near the Sovereign Cruiser), granting +5 Fog-of-War vision!</summary>
+        public bool DeployPlayerSatelliteAtFocusOrHover()
+        {
+            Vector2Int target = HasHoveredTile
+                ? new Vector2Int(HoveredTile.Q, HoveredTile.R)
+                : HexMath.WorldToHex(_streamFocus);
+
+            // If target hex is already occupied by an obstacle or Space unit, pick the nearest clear adjacent hex
+            if (HexMath.SampleOrbitalObstacle(ActiveSeed, target.x, target.y) != OrbitalObstacleType.None ||
+                Occupancy.GetOccupant(target.x, target.y, UnitDomainLayer.Space) != null)
+            {
+                bool found = false;
+                for (int r = 1; r <= 4 && !found; r++)
+                {
+                    for (int d = 0; d < 6; d++)
+                    {
+                        Vector2Int cand = target + HexMath.AxialDirections[d] * r;
+                        if (HexMath.SampleOrbitalObstacle(ActiveSeed, cand.x, cand.y) == OrbitalObstacleType.None &&
+                            Occupancy.GetOccupant(cand.x, cand.y, UnitDomainLayer.Space) == null)
+                        {
+                            target = cand;
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found)
+                {
+                    NotifyFeedback("ORBITAL DEPLOY FAILED: No clear orbital hex nearby (blocked by Space Junk / Debris).");
+                    return false;
+                }
+            }
+
+            HexMath.PlayerDeployedSatellites.Add(target);
+            _orbital?.ForceRebuildHex(target);
+            RefreshFogOfWar();
+            NotifyFeedback($"PLAYER RECON SATELLITE DEPLOYED IN ORBIT AT ({target.x}, {target.y}) — +5 PERMANENT ORBITAL VISION!");
+            if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
+            return true;
+        }
+
         public void NotifyTunnelHexMutated(Vector2Int hex)
         {
             var cc = new Vector2Int(HexMath.FloorDiv(hex.x, HexMath.ChunkSize), HexMath.FloorDiv(hex.y, HexMath.ChunkSize));

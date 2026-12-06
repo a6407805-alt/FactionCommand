@@ -45,7 +45,10 @@ namespace FactionCommand.World
         None = 0,
         SpaceJunk = 1,
         Satellite = 2,
-        Asteroid = 3
+        Asteroid = 3,
+        DebrisCloud = 4,
+        DerelictHulk = 5,
+        PlayerSatellite = 6
     }
 
     public enum HexTerrainProp
@@ -162,11 +165,13 @@ namespace FactionCommand.World
         public static WorldSeason ActiveSeason { get; set; } = WorldSeason.Spring;
         public static readonly Dictionary<Vector2Int, HexTileMutation> Mutations = new Dictionary<Vector2Int, HexTileMutation>();
         public static readonly HashSet<(int q, int r, int layer)> CarvedTunnelLayers = new HashSet<(int, int, int)>();
+        public static readonly HashSet<Vector2Int> PlayerDeployedSatellites = new HashSet<Vector2Int>();
 
         public static void ClearMutations()
         {
             Mutations.Clear();
             CarvedTunnelLayers.Clear();
+            PlayerDeployedSatellites.Clear();
         }
 
         public static void StampTunnelLayer(Vector2Int hex, int layer)
@@ -335,33 +340,56 @@ namespace FactionCommand.World
             }
         }
 
-        /// <summary>Deterministic infinite Orbital Layer obstacles (Satellites, Space Junk Debris, Asteroids) per hex.</summary>
+        /// <summary>
+        /// Deterministic infinite Orbital Layer obstacles per hex:
+        /// Dense Space Junk, swirling Debris Clouds, jagged Asteroids, and massive Derelict Hulks to avoid;
+        /// Ambient Satellites are RARE (~0.6%) unless explicitly deployed by the player!
+        /// </summary>
         public static OrbitalObstacleType SampleOrbitalObstacle(long seed, int q, int r)
         {
+            var coord = new Vector2Int(q, r);
+            if (PlayerDeployedSatellites.Contains(coord))
+                return OrbitalObstacleType.PlayerSatellite;
+
             // Keep Cruiser spawn footprint (-2,0), (-1,0), (-2,1) clear in orbit
             if ((q == -2 && r == 0) || (q == -1 && r == 0) || (q == -2 && r == 1))
                 return OrbitalObstacleType.None;
 
-            // Guaranteed showcase Satellites, Space Junk, and Asteroids near origin so Orbital View shines immediately!
-            if ((q == 1 && r == 1) || (q == -4 && r == 2)) return OrbitalObstacleType.Satellite;
-            if ((q == 1 && r == -1) || (q == -3 && r == -2) || (q == 0 && r == 2)) return OrbitalObstacleType.SpaceJunk;
-            if ((q == 3 && r == 0) || (q == -5 && r == 0)) return OrbitalObstacleType.Asteroid;
+            // Guaranteed dramatic nearby Space Junk, Debris Clouds, Asteroids & Derelict Hulks (NO guaranteed ambient satellites!)
+            if ((q == 1 && r == 1) || (q == -3 && r == -1)) return OrbitalObstacleType.DerelictHulk;
+            if ((q == 1 && r == -1) || (q == -3 && r == -2) || (q == 0 && r == 2) || (q == -4 && r == 1)) return OrbitalObstacleType.SpaceJunk;
+            if ((q == 2 && r == 0) || (q == -4 && r == 2) || (q == -1 && r == -2)) return OrbitalObstacleType.DebrisCloud;
+            if ((q == 3 && r == 0) || (q == -5 && r == 0) || (q == 0 && r == 3)) return OrbitalObstacleType.Asteroid;
 
             float roll = Hash01(seed, q, r, 1337u);
-            if (roll > 0.945f) return OrbitalObstacleType.Satellite;
-            if (roll > 0.875f) return OrbitalObstacleType.SpaceJunk;
-            if (roll > 0.835f) return OrbitalObstacleType.Asteroid;
+            if (roll > 0.994f) return OrbitalObstacleType.Satellite;    // ~0.6% RARE ambient ancient relay satellite
+            if (roll > 0.945f) return OrbitalObstacleType.DerelictHulk; // ~4.9% massive broken warship hulk (avoid!)
+            if (roll > 0.855f) return OrbitalObstacleType.Asteroid;     // ~9.0% orbital asteroid (avoid!)
+            if (roll > 0.735f) return OrbitalObstacleType.DebrisCloud;  // ~12.0% dense shrapnel debris field (avoid!)
+            if (roll > 0.590f) return OrbitalObstacleType.SpaceJunk;    // ~14.5% space junk wreckage (hazardous cover!)
             return OrbitalObstacleType.None;
+        }
+
+        public static bool IsOrbitalObstacleImpassable(OrbitalObstacleType obs)
+        {
+            return obs == OrbitalObstacleType.Asteroid
+                || obs == OrbitalObstacleType.DerelictHulk
+                || obs == OrbitalObstacleType.DebrisCloud
+                || obs == OrbitalObstacleType.Satellite
+                || obs == OrbitalObstacleType.PlayerSatellite;
         }
 
         public static string OrbitalObstacleLabel(OrbitalObstacleType obs)
         {
             switch (obs)
             {
-                case OrbitalObstacleType.Satellite: return "RELAY SATELLITE (IMPASSABLE ORBITAL OBSTACLE)";
-                case OrbitalObstacleType.SpaceJunk: return "SPACE JUNK DEBRIS (ORBITAL COVER · SLOWS CRUISERS)";
-                case OrbitalObstacleType.Asteroid:  return "ORBITAL ASTEROID (IMPASSABLE OBSTACLE)";
-                default:                            return "OPEN LOW ORBIT";
+                case OrbitalObstacleType.PlayerSatellite: return "PLAYER RECON SATELLITE (+5 ORBITAL VISION)";
+                case OrbitalObstacleType.Satellite:       return "RARE ANCIENT RELAY SATELLITE (OBSTACLE)";
+                case OrbitalObstacleType.DerelictHulk:    return "DERELICT WARSHIP HULK (IMPASSABLE WRECKAGE)";
+                case OrbitalObstacleType.DebrisCloud:     return "SHRAPNEL DEBRIS CLOUD (IMPASSABLE HAZARD)";
+                case OrbitalObstacleType.SpaceJunk:       return "SPACE JUNK WRECKAGE (ORBITAL COVER · SLOWS CRUISERS)";
+                case OrbitalObstacleType.Asteroid:        return "ORBITAL ASTEROID (IMPASSABLE OBSTACLE)";
+                default:                                  return "OPEN LOW ORBIT";
             }
         }
 

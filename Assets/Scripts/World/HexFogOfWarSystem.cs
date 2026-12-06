@@ -151,6 +151,23 @@ namespace FactionCommand.World
                 }
             }
 
+            // 1b. Player-deployed Orbital Recon Satellites grant permanent +5 Fog-of-War vision around their hex!
+            foreach (Vector2Int satHex in HexMath.PlayerDeployedSatellites)
+            {
+                const int satVis = 5;
+                for (int dq = -satVis; dq <= satVis; dq++)
+                {
+                    int rMin = Mathf.Max(-satVis, -dq - satVis);
+                    int rMax = Mathf.Min(satVis, -dq + satVis);
+                    for (int dr = rMin; dr <= rMax; dr++)
+                    {
+                        var h = new Vector2Int(satHex.x + dq, satHex.y + dr);
+                        _visible.Add(h);
+                        _explored.Add(h);
+                    }
+                }
+            }
+
             if (!FogEnabled || activeChunks == null)
             {
                 _fogMeshObj.SetActive(false);
