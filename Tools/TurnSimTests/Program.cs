@@ -33,6 +33,11 @@ internal static class Program
         Run("Ground units can't hit orbit", OrbitRule);
         Run("Still-air aim assist lands on target with no wind", AimAssist);
         Run("Start picks too close must re-pick", StartPicks);
+        Run("Vision radius: infantry 4, tank 1.5x, air 2x, orbit 5x, burrowed blind", VisionRadii);
+        Run("Higher ground sees further", VisionHeight);
+        Run("A ridge blocks a ground unit's line of sight but not an air unit's", VisionRidge);
+        Run("Sonar hears burrowed units; eyes don't", VisionSonar);
+        Run("Target nobody can see: TargetHidden conflict; a teammate's spotting lets the shot go", VisionInResolver);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -255,5 +260,81 @@ internal static class Program
         foreach (var e in r.Events)
             Console.WriteLine($"      t={e.time:0.00}s {e.kind,-14} unit {e.unitId,3} {e.text}");
         Console.WriteLine("      --");
+    }
+
+    // ------------------------------------------------------------------ vision (fog of war rework)
+    private static VisionUnit Eye(int id, int team, int q, int r, int unitClass = 0, int layer = SimLayer.Ground, bool burrowed = false)
+        => new VisionUnit { unitId = id, teamId = team, unitClass = unitClass, layer = layer, burrowed = burrowed, hex = new HexKey(q, r), alive = true };
+
+    private static void VisionRadii()
+    {
+        var map = new FlatVisionMap();
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 4, "infantry should see 4");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 1), map) == 6, "tank should see 6 (1.5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air should see 8 (2x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit should see 20 (5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0, layer: SimLayer.Space), map) == 20, "a lifter in orbit sees like orbit");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map) == 0, "burrowed should be blind");
+        Check(VisionRules.VisibleHexes(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map).Count == 0, "burrowed sees no hexes");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: false), map) == 4, "surfaced mole sees like infantry");
+        map.WeatherPenalty = 2;
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 2, "weather cuts infantry to 2");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit ignores weather");
+    }
+
+    private static void VisionHeight()
+    {
+        var map = new FlatVisionMap();
+        map.Elevation[new HexKey(0, 0)] = 6;
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0), map) == 7, "infantry on Lv 6 should see 4 + 3");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air gets no extra from the ground under it");
+    }
+
+    private static void VisionRidge()
+    {
+        var map = new FlatVisionMap();
+        map.Elevation[new HexKey(2, 0)] = 3; // ridge between viewer at (0,0) and target at (4,0)
+        var target = new HexKey(4, 0);
+        Check(!VisionRules.HasLineOfSight(new HexKey(0, 0), target, map), "ridge should block ground sight");
+        Check(!VisionRules.VisibleHexes(Eye(1, 0, 0, 0), map).Contains(target), "hex behind ridge should stay fogged");
+        Check(VisionRules.VisibleHexes(Eye(1, 0, 0, 0), map).Contains(new HexKey(2, 0)), "the ridge itself is visible");
+        Check(VisionRules.VisibleHexes(Eye(2, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map).Contains(target), "air looks over the ridge");
+        map.Elevation[new HexKey(0, 0)] = 5; // climb above the ridge
+        Check(VisionRules.HasLineOfSight(new HexKey(0, 0), target, map), "from higher ground the ridge no longer blocks");
+        var forest = new FlatVisionMap();
+        forest.Blocks[new HexKey(2, 0)] = 2;
+        Check(!VisionRules.HasLineOfSight(new HexKey(0, 0), target, forest), "a building blocks sight on flat ground");
+    }
+
+    private static void VisionSonar()
+    {
+        var map = new FlatVisionMap();
+        VisionUnit mole = Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true);
+        VisionUnit enemyMole = Eye(2, 1, 5, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true);
+        VisionUnit farMole = Eye(3, 1, 9, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true);
+        VisionUnit tank = Eye(4, 1, 2, 0, unitClass: 1);
+        VisionUnit scout = Eye(5, 0, 4, 0, unitClass: 0);
+        Check(VisionRules.UnitDetects(mole, enemyMole, map), "sonar should hear a burrowed unit 5 hexes away");
+        Check(!VisionRules.UnitDetects(mole, farMole, map), "sonar range is 6");
+        Check(!VisionRules.UnitDetects(mole, tank, map), "burrowed unit can't see surface units");
+        Check(!VisionRules.UnitDetects(scout, enemyMole, map), "eyes can't find a burrowed unit");
+    }
+
+    private static void VisionInResolver()
+    {
+        var env = new BattleEnvironment();
+        var map = new FlatVisionMap();
+        // Sniper at (0,0), target at (8,0): beyond the sniper's own 4-hex sight.
+        SimUnit sniper = Unit(1, 0, 0, 0, SniperRifle(), name: "Sniper");
+        SimUnit target = Unit(10, 1, 8, 0, Rifle(), name: "Target");
+        var r = new SimultaneousTurnResolver(new[] { sniper, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };
+        Check(r.Run() == ResolveStatus.AwaitingRedo, "unseen target should raise a conflict");
+        Check(r.PendingConflict.reason == ConflictReason.TargetHidden, "reason should be TargetHidden, got " + r.PendingConflict.reason);
+
+        // Same shot with a spotter standing next to the target: team vision lets it fire.
+        SimUnit spotter = Unit(2, 0, 6, 0, Rifle(), name: "Spotter");
+        var r2 = new SimultaneousTurnResolver(new[] { sniper, spotter, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };
+        Check(r2.Run() == ResolveStatus.Complete, "spotted target should resolve without conflict");
+        Check(r2.Events.Any(e => e.kind == ResolutionEventKind.Fired), "sniper should fire");
     }
 }

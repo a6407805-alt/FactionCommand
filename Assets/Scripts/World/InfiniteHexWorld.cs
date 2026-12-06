@@ -561,6 +561,8 @@ namespace FactionCommand.World
             Keyboard kb = Keyboard.current;
             if (kb != null && kb.tabKey.wasPressedThisFrame)
                 CycleSelectedPlayerUnit();
+            if (kb != null && kb.vKey.wasPressedThisFrame && ActiveCameraLayer != BattlefieldCameraLayer.ThirdPerson)
+                ToggleFogViewMode();
 
             // In Third-Person Over-the-Shoulder View, LMB fires rifle / throws grenade directly via InfantryThirdPersonAimSystem!
             if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
@@ -712,7 +714,26 @@ namespace FactionCommand.World
             for (int i = 0; i < Units.Count; i++)
                 if (Units[i] != null) Units[i].SetSelected(Units[i] == unit);
             SelectedUnit = unit;
+            // Each unit has its own fog of war: Unit view follows the selection.
+            if (_fog != null)
+            {
+                _fog.SetViewedUnit(unit);
+                RefreshFogOfWar();
+            }
             NotifyFeedback(message);
+        }
+
+        /// <summary>[V] / HUD VIEW: switch between the selected unit's own fog and the combined Commander fog.</summary>
+        public void ToggleFogViewMode()
+        {
+            if (_fog == null) return;
+            FogViewMode mode = _fog.ToggleViewMode();
+            _fog.SetViewedUnit(SelectedUnit);
+            RefreshFogOfWar();
+            NotifyFeedback(mode == FogViewMode.Commander
+                ? "COMMANDER VIEW — every unit's vision combined."
+                : (SelectedUnit != null ? $"UNIT VIEW — only what {SelectedUnit.DisplayName.ToUpperInvariant()} can see." : "UNIT VIEW — select a unit to see its own fog of war."));
+            if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
         }
 
         public void ExecuteSelectedUnitAction(string actionKey)

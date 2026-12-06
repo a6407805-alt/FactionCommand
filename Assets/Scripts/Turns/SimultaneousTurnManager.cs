@@ -378,6 +378,7 @@ namespace FactionCommand.Turns
             if (!CanOrder(shooter, out string why)) { Feedback(why); return false; }
             if (target == null) return false;
             if (!LayerCombatRules.CanAttack(shooter, target, out string reason)) { Feedback($"{shooter.DisplayName} CAN'T HIT {target.DisplayName}: {reason}"); return false; }
+            if (!TeamCanSee(shooter.TeamId, target)) { Feedback($"{target.DisplayName} ISN'T SPOTTED: no unit of yours can see it."); return false; }
             WeaponBallistics w = TurnUnitAdapter.PrimaryBallistics(shooter);
             Vector3 muzzle = MuzzleWorld(shooter);
             Vector3 aimAt = TurnUnitAdapter.BodyCentre(target);
@@ -558,6 +559,9 @@ namespace FactionCommand.Turns
             var positioner = new WorldHexPositioner(_world.ActiveSeed, _world.ActivePreset, byId);
             int seed = unchecked((int)(_world.ActiveSeed ^ (_world.ActiveSeed >> 32)) * 31 + TurnNumber);
             _resolver = new SimultaneousTurnResolver(units, _plans.Values, env, terrain, positioner, seed);
+            // Fog of war feeds the resolver: a shot whose target nobody on the shooter's team can see becomes a conflict.
+            // The host's map and weather decide (host-authoritative), so every PC gets the same result.
+            _resolver.Vision = new HexVisionMap(_world.ActiveSeed, _world.ActivePreset);
             _sentEventCount = 0;
             _resolvingTurn = TurnNumber;
             HostRunAndBroadcast();
@@ -614,9 +618,21 @@ namespace FactionCommand.Turns
 
         // ================================================================== Simple AI (offline opponent)
         /// <summary>GUESS v1 AI: every unit with a target in reach takes one aim-assisted shot at the nearest enemy it can hit.</summary>
+        /// <summary>Commander-view spotting with the same rules the resolver uses (VisionRules).</summary>
+        private bool TeamCanSee(int teamId, TacticalUnitController target, HexVisionMap map = null)
+        {
+            if (target == null) return false;
+            map = map ?? new HexVisionMap(_world.ActiveSeed, _world.ActivePreset);
+            var viewers = new List<VisionUnit>();
+            foreach (TacticalUnitController v in _world.Units)
+                if (v != null && v.TeamId == teamId) viewers.Add(HexVisionMap.From(v));
+            return VisionRules.TeamDetects(viewers, teamId, HexVisionMap.From(target), map);
+        }
+
         private PlayerTurnPlan BuildAiPlan(TurnPlayer ai)
         {
             var plan = new PlayerTurnPlan { playerId = ai.playerId, teamId = ai.teamId, turnNumber = TurnNumber };
+            var aiMap = new HexVisionMap(_world.ActiveSeed, _world.ActivePreset);
             int counter = 0;
             foreach (TacticalUnitController u in _world.Units)
             {
@@ -627,6 +643,7 @@ namespace FactionCommand.Turns
                 foreach (TacticalUnitController e in _world.Units)
                 {
                     if (e == null || e.TeamId == ai.teamId || !LayerCombatRules.CanAttack(u, e)) continue;
+                    if (!TeamCanSee(ai.teamId, e, aiMap)) continue; // the AI plays by the fog of war too
                     float d = Vector3.Distance(u.transform.position, e.transform.position);
                     if (d < bestD && d <= w.maxRange * 0.85f) { bestD = d; best = e; }
                 }

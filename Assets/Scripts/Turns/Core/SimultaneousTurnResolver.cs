@@ -47,6 +47,13 @@ namespace FactionCommand.Turns
         public float Now => _now;
         public BattleEnvironment Environment => _env;
 
+        /// <summary>
+        /// Map the vision rules read (terrain height, forest/building sight blocks, weather). When set, an aimed shot
+        /// whose target no unit on the shooter's team can see at the moment of firing becomes a TargetHidden conflict.
+        /// Null = no vision checks (old behaviour; tests that don't care about fog).
+        /// </summary>
+        public IVisionMap Vision { get; set; }
+
         private enum Stage { Movement, Attacks, Done }
 
         private sealed class Scheduled
@@ -160,6 +167,15 @@ namespace FactionCommand.Turns
                 case TurnOrderKind.ShiftLayer: return 1;
                 default: return 2;
             }
+        }
+
+        /// <summary>Commander-view spotting at this moment of the turn: can any living unit on the team see the target?</summary>
+        public bool TeamCanSee(int teamId, SimUnit target)
+        {
+            if (target == null) return false;
+            var viewers = new List<VisionUnit>(Units.Count);
+            foreach (SimUnit v in Units) if (v.alive && v.teamId == teamId) viewers.Add(VisionUnit.From(v));
+            return VisionRules.TeamDetects(viewers, teamId, VisionUnit.From(target), Vision);
         }
 
         public SimUnit GetUnit(int unitId) => _byId.TryGetValue(unitId, out SimUnit u) ? u : null;
@@ -314,6 +330,8 @@ namespace FactionCommand.Turns
                     return TargetConflict(s, ConflictReason.TargetDown, $"{u.name}'s target {(target != null ? target.name : "")} is already destroyed.");
                 if (target.hex != o.intendedTargetHex)
                     return TargetConflict(s, ConflictReason.TargetMoved, $"{u.name}'s target {target.name} moved to {target.hex} before the shot.");
+                if (Vision != null && !TeamCanSee(u.teamId, target))
+                    return TargetConflict(s, ConflictReason.TargetHidden, $"{u.name}'s target {target.name} is out of sight: no friendly unit can see it.");
             }
 
             SimVec3 origin = u.position + o.muzzleOffset;
