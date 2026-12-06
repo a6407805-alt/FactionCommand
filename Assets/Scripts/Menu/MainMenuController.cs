@@ -1120,58 +1120,65 @@ namespace FactionCommand.Menu
             botBar.rectTransform.anchorMax = new Vector2(0.5f, 0f);
             botBar.rectTransform.pivot = new Vector2(0.5f, 0f);
             botBar.rectTransform.anchoredPosition = new Vector2(0f, 16f);
-            botBar.rectTransform.sizeDelta = new Vector2(1540f, 64f);
+            botBar.rectTransform.sizeDelta = new Vector2(1564f, 64f);
 
             UnityEngine.UI.HorizontalLayoutGroup bHlg = botBar.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-            bHlg.padding = new RectOffset(14, 14, 8, 8);
-            bHlg.spacing = 8f;
+            bHlg.padding = new RectOffset(10, 10, 8, 8);
+            bHlg.spacing = 5f;
             bHlg.childControlWidth = true;
             bHlg.childControlHeight = true;
             bHlg.childForceExpandWidth = false;
 
-            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · SCROLL ZOOM · WASD PAN", 12f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            _stageTurnText = MenuUiKit.CreateText("TurnInfo", botBar.transform, "ROUND 1 · CP: 1 · SCROLL ZOOM · WASD PAN", 11.5f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
             _stageTurnText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+
+            void SizeBtn(UnityEngine.UI.Button b, float w)
+            {
+                var le = b.GetComponent<UnityEngine.UI.LayoutElement>();
+                le.minWidth = w;
+                le.preferredWidth = w;
+            }
 
             UnityEngine.UI.Button seasonBtn = MenuUiKit.CreateButton("SeasonBtn", botBar.transform, "SEASON", () =>
             {
                 _hexWorld?.CycleSeason();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
-            seasonBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 90f;
+            SizeBtn(seasonBtn, 86f);
 
             UnityEngine.UI.Button disasterBtn = MenuUiKit.CreateButton("DisasterBtn", botBar.transform, "DISASTER!", () =>
             {
                 _hexWorld?.TriggerNaturalDisaster();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
-            disasterBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 114f;
+            SizeBtn(disasterBtn, 102f);
 
             UnityEngine.UI.Button artilleryBtn = MenuUiKit.CreateButton("ArtilleryBtn", botBar.transform, "ARTILLERY", () =>
             {
                 _hexWorld?.CallArtilleryStrike();
             }, primary: false, height: 46f, fontSize: 11f);
-            artilleryBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 114f;
+            SizeBtn(artilleryBtn, 102f);
 
             _btnFogToggle = MenuUiKit.CreateButton("FogToggleBtn", botBar.transform, "FOG: ON", () =>
             {
                 _hexWorld?.ToggleFogOfWar();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
-            _btnFogToggle.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 96f;
+            SizeBtn(_btnFogToggle, 88f);
 
             _btnFogView = MenuUiKit.CreateButton("FogViewBtn", botBar.transform, "VIEW: UNIT", () =>
             {
                 _hexWorld?.ToggleFogViewMode();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
-            _btnFogView.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+            SizeBtn(_btnFogView, 106f);
 
             UnityEngine.UI.Button weatherBtn = MenuUiKit.CreateButton("WeatherBtn", botBar.transform, "WEATHER", () =>
             {
                 _hexWorld?.CycleWeather();
                 UpdateWeatherAndFogHud();
             }, primary: false, height: 46f, fontSize: 11f);
-            weatherBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 108f;
+            SizeBtn(weatherBtn, 96f);
 
             UnityEngine.UI.Button rerollBtn = MenuUiKit.CreateButton("RerollSeedBtn", botBar.transform, "NEW SEED", () =>
             {
@@ -1185,23 +1192,23 @@ namespace FactionCommand.Menu
                 _hexWorld?.LoadWorld(_worldSeedText, (WorldBiomePreset)_skirmishPresetIndex);
                 BeginTurnLoop(networked: false);
                 UpdatePhaseDisplay();
-            }, primary: false, height: 46f, fontSize: 13f);
-            rerollBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 112f;
+            }, primary: false, height: 46f, fontSize: 11f);
+            SizeBtn(rerollBtn, 98f);
 
             UnityEngine.UI.Button undoBtn = MenuUiKit.CreateButton("UndoOrderBtn", botBar.transform, "UNDO", () => _hexWorld?.Turns?.UndoLastOrder(),
-                primary: false, height: 46f, fontSize: 12f);
-            undoBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 76f;
+                primary: false, height: 46f, fontSize: 11f);
+            SizeBtn(undoBtn, 72f);
 
             // Simultaneous turns: plan, then READY (also refreshes 1-action turn economy on round advance!)
             _btnReady = MenuUiKit.CreateButton("ReadyBtn", botBar.transform, "READY / END TURN", () =>
             {
                 if (_hexWorld?.Turns != null && _hexWorld.Turns.IsMatchActive) _hexWorld.Turns.ToggleReady();
                 else EndFullBattleTurn();
-            }, primary: true, height: 46f, fontSize: 13f);
-            _btnReady.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 152f;
+            }, primary: true, height: 46f, fontSize: 12f);
+            SizeBtn(_btnReady, 148f);
 
-            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 13f);
-            pauseBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 118f;
+            UnityEngine.UI.Button pauseBtn = MenuUiKit.CreateButton("PauseBtn", botBar.transform, "MENU (ESC)", () => TogglePause(true), primary: false, height: 46f, fontSize: 11.5f);
+            SizeBtn(pauseBtn, 108f);
 
             // Left-side 5-View Camera Switcher ([4] ORBITAL / [3] AIR / [2] GROUND / [1] UNDERGROUND / [5] 3RD PERSON OTS)
             UnityEngine.UI.Image layerPanel = MenuUiKit.CreatePanel("LayerSwitcherPanel", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);

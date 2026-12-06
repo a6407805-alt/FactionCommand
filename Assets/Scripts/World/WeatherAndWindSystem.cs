@@ -494,12 +494,12 @@ namespace FactionCommand.World
             if (buildingOrigins == null || buildingOrigins.Count == 0) return;
 
             var list = new List<SmogPuff>();
-            int limit = Mathf.Min(buildingOrigins.Count, 5);
+            int limit = Mathf.Min(buildingOrigins.Count, 3);
             for (int b = 0; b < limit; b++)
             {
                 Vector3 origin = buildingOrigins[b];
                 Vector2Int hex = HexMath.WorldToHex(origin);
-                for (int p = 0; p < 7; p++)
+                for (int p = 0; p < 4; p++)
                 {
                     GameObject puff = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                     puff.name = $"Smog_{chunkCoord.x}_{chunkCoord.y}_{b}_{p}";
@@ -508,6 +508,7 @@ namespace FactionCommand.World
                     MeshRenderer mr = puff.GetComponent<MeshRenderer>();
                     mr.sharedMaterial = _matSmog;
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
 
                     list.Add(new SmogPuff
                     {
@@ -515,7 +516,7 @@ namespace FactionCommand.World
                         Mr = mr,
                         Origin = origin,
                         OriginHex = hex,
-                        Phase = p / 7f,
+                        Phase = p / 4f,
                         Speed = 0.24f + (p % 2) * 0.04f,
                         MaxRise = 4.6f + (b % 2) * 1.4f // Rises high toward Air layer!
                     });

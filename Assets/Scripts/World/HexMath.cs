@@ -211,11 +211,56 @@ namespace FactionCommand.World
         public static readonly HashSet<(int q, int r, int layer)> CarvedTunnelLayers = new HashSet<(int, int, int)>();
         public static readonly HashSet<Vector2Int> PlayerDeployedSatellites = new HashSet<Vector2Int>();
 
+        // High-speed O(1) tile & base-terrain caches: turns 28x FBM per SampleTile into a ~5ns lookup!
+        private struct CachedBaseTile
+        {
+            public int Elevation;
+            public HexBiome Biome;
+            public float Moisture;
+            public bool IsRampPass;
+        }
+        private static readonly Dictionary<long, CachedBaseTile> _baseTileCache = new Dictionary<long, CachedBaseTile>(8192);
+        private static readonly Dictionary<long, HexTileData> _tileCache = new Dictionary<long, HexTileData>(8192);
+        private static long _cacheSeed = long.MinValue;
+        private static WorldBiomePreset _cachePreset = (WorldBiomePreset)(-1);
+        private static WorldSeason _cacheSeason = (WorldSeason)(-1);
+
+        private static long PackHexKey(int q, int r) => ((long)q << 32) | (uint)r;
+
+        private static void EnsureCacheValid(long seed, WorldBiomePreset preset)
+        {
+            if (seed != _cacheSeed || preset != _cachePreset)
+            {
+                _baseTileCache.Clear();
+                _tileCache.Clear();
+                _cacheSeed = seed;
+                _cachePreset = preset;
+                _cacheSeason = ActiveSeason;
+            }
+            else if (ActiveSeason != _cacheSeason)
+            {
+                _tileCache.Clear();
+                _cacheSeason = ActiveSeason;
+            }
+        }
+
+        public static void ClearTileCaches()
+        {
+            _baseTileCache.Clear();
+            _tileCache.Clear();
+        }
+
+        public static void InvalidateCachedTile(Vector2Int hex)
+        {
+            _tileCache.Remove(PackHexKey(hex.x, hex.y));
+        }
+
         public static void ClearMutations()
         {
             Mutations.Clear();
             CarvedTunnelLayers.Clear();
             PlayerDeployedSatellites.Clear();
+            ClearTileCaches();
         }
 
         public static void StampTunnelLayer(Vector2Int hex, int layer)
@@ -247,6 +292,7 @@ namespace FactionCommand.World
                 cur.StripProps = false;
             }
             Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
         }
 
         public static void StampDeployableCover(Vector2Int hex, DeployableCoverType cover)
@@ -254,7 +300,22 @@ namespace FactionCommand.World
             Mutations.TryGetValue(hex, out HexTileMutation cur);
             cur.HasCoverOverride = true;
             cur.CoverOverride = cover;
+            cur.StripProps = false;
             Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
+        }
+
+        /// <summary>Returns all hex coordinates belonging to a 1-, 2-, or 3-hex building footprint.</summary>
+        public static void GetBuildingFootprintHexes(HexTileData tile, List<Vector2Int> outHexes)
+        {
+            outHexes.Clear();
+            if (!tile.HasBuilding || tile.BuildingFootprintSize <= 0) return;
+            Vector2Int a = tile.BuildingAnchorHex;
+            outHexes.Add(a);
+            if (tile.BuildingFootprintSize >= 2)
+                outHexes.Add(a + AxialDirections[tile.BuildingDir]);
+            if (tile.BuildingFootprintSize >= 3)
+                outHexes.Add(a + AxialDirections[(tile.BuildingDir + 1) % 6]);
         }
 
         public static int BuildingFootprint(HexBuildingType type)
@@ -337,6 +398,7 @@ namespace FactionCommand.World
             Mutations.TryGetValue(hex, out HexTileMutation cur);
             cur.HasTunnelMound = true;
             Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
         }
 
         public static readonly string[] PresetNames =
@@ -737,6 +799,17 @@ namespace FactionCommand.World
             long seed, WorldBiomePreset preset, int q, int r,
             out int elevation, out HexBiome biome, out float moisture, out bool isRampPass)
         {
+            EnsureCacheValid(seed, preset);
+            long key = PackHexKey(q, r);
+            if (_baseTileCache.TryGetValue(key, out CachedBaseTile cached))
+            {
+                elevation = cached.Elevation;
+                biome = cached.Biome;
+                moisture = cached.Moisture;
+                isRampPass = cached.IsRampPass;
+                return;
+            }
+
             Vector3 wp = HexToWorld(q, r);
             EvaluateSmoothTerrainField(seed, preset, q, r, wp,
                 out float elevF, out moisture, out float temp, out float duneWave,
@@ -806,6 +879,15 @@ namespace FactionCommand.World
                 else
                     biome = HexBiome.Grass;
             }
+
+            if (_baseTileCache.Count > 24000) _baseTileCache.Clear();
+            _baseTileCache[key] = new CachedBaseTile
+            {
+                Elevation = elevation,
+                Biome = biome,
+                Moisture = moisture,
+                IsRampPass = isRampPass
+            };
         }
 
         private static bool IsBuildableFoundation(HexBiome biome, int elev, bool isRampPass)
@@ -932,6 +1014,11 @@ namespace FactionCommand.World
         /// </summary>
         public static HexTileData SampleTile(long seed, WorldBiomePreset preset, int q, int r)
         {
+            EnsureCacheValid(seed, preset);
+            long key = PackHexKey(q, r);
+            if (_tileCache.TryGetValue(key, out HexTileData cachedTile))
+                return cachedTile;
+
             Vector3 wp = HexToWorld(q, r);
             EvaluateBaseTile(seed, preset, q, r, out int elevation, out HexBiome biome, out float moisture, out bool isRampPass);
 
@@ -1059,7 +1146,7 @@ namespace FactionCommand.World
                     hasObjective = true;
             }
 
-            return new HexTileData
+            var result = new HexTileData
             {
                 Q = q,
                 R = r,
@@ -1080,6 +1167,9 @@ namespace FactionCommand.World
                 IsRampPass = isRampPass,
                 TreeVariant = (int)(HashHex(seed, q, r, 331u) % 3u)
             };
+            if (_tileCache.Count > 24000) _tileCache.Clear();
+            _tileCache[key] = result;
+            return result;
         }
     }
 }

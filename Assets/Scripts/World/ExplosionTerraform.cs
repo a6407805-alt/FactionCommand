@@ -119,6 +119,11 @@ namespace FactionCommand.World
                 {
                     m.HasBiomeOverride = true;
                     m.BiomeOverride = HexBiome.Badlands; // rubble / cratered earth
+                    if (cur.HasBuilding)
+                    {
+                        m.HasCoverOverride = true;
+                        m.CoverOverride = DeployableCoverType.BrickPile;
+                    }
                 }
                 if (tier >= BlastTier.Shell && cur.Elevation > 1)
                 {

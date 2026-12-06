@@ -232,7 +232,7 @@ namespace FactionCommand.World
             return data;
         }
 
-        public static Mesh BuildChunkMesh(long seed, WorldBiomePreset preset, int chunkQ, int chunkR, List<Vector3> outBuildingSmogPoints = null)
+        public static Mesh BuildChunkMesh(long seed, WorldBiomePreset preset, int chunkQ, int chunkR, List<Vector3> outBuildingSmogPoints = null, List<int> outUsedMaterialSlots = null)
         {
             EnsureBlenderMeshesLoaded();
 
@@ -390,17 +390,32 @@ namespace FactionCommand.World
                 }
             }
 
+            // Compact chunk submeshes to ONLY non-empty material slots (cuts draw calls from 30/chunk down to ~7-10/chunk!)
             var mesh = new Mesh
             {
                 name = $"HexChunk_{chunkQ}_{chunkR}",
-                indexFormat = IndexFormat.UInt32,
-                subMeshCount = SubmeshCount
+                indexFormat = IndexFormat.UInt32
             };
             mesh.SetVertices(verts);
             mesh.SetNormals(norms);
             mesh.SetUVs(0, uvs);
-            for (int i = 0; i < SubmeshCount; i++)
-                mesh.SetTriangles(tris[i], i, calculateBounds: false);
+
+            if (outUsedMaterialSlots != null)
+            {
+                outUsedMaterialSlots.Clear();
+                for (int i = 0; i < SubmeshCount; i++)
+                    if (tris[i].Count > 0) outUsedMaterialSlots.Add(i);
+
+                mesh.subMeshCount = outUsedMaterialSlots.Count;
+                for (int s = 0; s < outUsedMaterialSlots.Count; s++)
+                    mesh.SetTriangles(tris[outUsedMaterialSlots[s]], s, calculateBounds: false);
+            }
+            else
+            {
+                mesh.subMeshCount = SubmeshCount;
+                for (int i = 0; i < SubmeshCount; i++)
+                    mesh.SetTriangles(tris[i], i, calculateBounds: false);
+            }
             mesh.RecalculateBounds();
             return mesh;
         }

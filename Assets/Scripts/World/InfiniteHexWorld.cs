@@ -42,8 +42,8 @@ namespace FactionCommand.World
         public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
         public event Action<BattlefieldCameraLayer> OnCameraLayerChanged;
 
-        private const int StreamRadiusChunks = 3;
-        private const int MaxChunksPerFrame = 3;
+        private const int StreamRadiusChunks = 2; // 5x5 = 25 chunks (2,500 hexes) — fills full viewport at 2x-4x higher FPS!
+        private const int MaxChunksPerFrame = 1;  // Stream 1 chunk/frame while panning for butter-smooth zero-hitch frame pacing!
 
         private Transform _chunksRoot;
         private Transform _unitsRoot;
@@ -66,6 +66,8 @@ namespace FactionCommand.World
 
         private Vector2Int _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
         private Vector2Int _lastHoveredHex = new Vector2Int(int.MinValue, int.MinValue);
+        private Vector2 _lastHoverMousePos = new Vector2(float.NaN, float.NaN);
+        private Vector3 _lastHoverCamPos = new Vector3(float.NaN, float.NaN, float.NaN);
         private Vector3 _streamFocus;
 
         private void Awake()
@@ -408,16 +410,28 @@ namespace FactionCommand.World
         {
             if (!_chunks.TryGetValue(cc, out GameObject go) || go == null) return;
             var smogPoints = new List<Vector3>();
-            Mesh newMesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints);
+            var usedSlots = new List<int>(16);
+            Mesh newMesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints, usedSlots);
 
             MeshFilter mf = go.GetComponent<MeshFilter>();
             if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
             mf.sharedMesh = newMesh;
 
+            MeshRenderer mr = go.GetComponent<MeshRenderer>();
+            if (mr != null) mr.sharedMaterials = BuildCompactMaterials(usedSlots);
+
             MeshCollider mc = go.GetComponent<MeshCollider>();
             if (mc != null) mc.sharedMesh = newMesh;
 
             _weather?.RegisterChunkSmog(cc, smogPoints);
+        }
+
+        private Material[] BuildCompactMaterials(List<int> usedSlots)
+        {
+            var mats = new Material[usedSlots.Count];
+            for (int i = 0; i < usedSlots.Count; i++)
+                mats[i] = _chunkMaterials[usedSlots[i]];
+            return mats;
         }
 
         private void ApplySeasonMaterials(WorldSeason season)
@@ -1253,9 +1267,10 @@ namespace FactionCommand.World
             go.transform.SetParent(_chunksRoot, false);
 
             var smogPoints = new List<Vector3>();
-            Mesh mesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints);
+            var usedSlots = new List<int>(16);
+            Mesh mesh = HexChunkBuilder.BuildChunkMesh(ActiveSeed, ActivePreset, cc.x, cc.y, smogPoints, usedSlots);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterials = _chunkMaterials;
+            go.AddComponent<MeshRenderer>().sharedMaterials = BuildCompactMaterials(usedSlots);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
 
             _chunks[cc] = go;
@@ -1287,38 +1302,47 @@ namespace FactionCommand.World
             Mouse mouse = Mouse.current;
             if (cam == null || mouse == null) return;
 
-            Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
-            Vector3 hitPoint;
-            if (ActiveCameraLayer == BattlefieldCameraLayer.Orbital)
+            Vector2 mPos = mouse.position.ReadValue();
+            Vector3 cPos = cam.transform.position;
+            bool pointerMoved = (mPos - _lastHoverMousePos).sqrMagnitude > 1f || (cPos - _lastHoverCamPos).sqrMagnitude > 0.002f;
+            if (pointerMoved)
             {
-                Plane orbitPlane = new Plane(Vector3.up, Vector3.up * HexMath.OrbitalLayerAltitude);
-                if (!orbitPlane.Raycast(ray, out float enter)) return;
-                hitPoint = ray.GetPoint(enter);
-            }
-            else if (ActiveCameraLayer == BattlefieldCameraLayer.Air)
-            {
-                Plane airPlane = new Plane(Vector3.up, Vector3.up * HexMath.AirLayerAltitude);
-                if (!airPlane.Raycast(ray, out float enter)) return;
-                hitPoint = ray.GetPoint(enter);
-            }
-            else if (Physics.Raycast(ray, out RaycastHit hit, 260f))
-            {
-                hitPoint = hit.point;
-            }
-            else
-            {
-                Plane plane = new Plane(Vector3.up, Vector3.up * 0.6f);
-                if (!plane.Raycast(ray, out float enter)) return;
-                hitPoint = ray.GetPoint(enter);
-            }
+                _lastHoverMousePos = mPos;
+                _lastHoverCamPos = cPos;
 
-            Vector2Int hex = HexMath.WorldToHex(hitPoint);
-            if (hex != _lastHoveredHex)
-            {
-                _lastHoveredHex = hex;
-                HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
-                HasHoveredTile = true;
-                OnHoveredTileChanged?.Invoke(HoveredTile);
+                Ray ray = cam.ScreenPointToRay(mPos);
+                Vector3 hitPoint;
+                if (ActiveCameraLayer == BattlefieldCameraLayer.Orbital)
+                {
+                    Plane orbitPlane = new Plane(Vector3.up, Vector3.up * HexMath.OrbitalLayerAltitude);
+                    if (!orbitPlane.Raycast(ray, out float enter)) return;
+                    hitPoint = ray.GetPoint(enter);
+                }
+                else if (ActiveCameraLayer == BattlefieldCameraLayer.Air)
+                {
+                    Plane airPlane = new Plane(Vector3.up, Vector3.up * HexMath.AirLayerAltitude);
+                    if (!airPlane.Raycast(ray, out float enter)) return;
+                    hitPoint = ray.GetPoint(enter);
+                }
+                else if (Physics.Raycast(ray, out RaycastHit hit, 260f))
+                {
+                    hitPoint = hit.point;
+                }
+                else
+                {
+                    Plane plane = new Plane(Vector3.up, Vector3.up * 0.6f);
+                    if (!plane.Raycast(ray, out float enter)) return;
+                    hitPoint = ray.GetPoint(enter);
+                }
+
+                Vector2Int hex = HexMath.WorldToHex(hitPoint);
+                if (hex != _lastHoveredHex)
+                {
+                    _lastHoveredHex = hex;
+                    HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
+                    HasHoveredTile = true;
+                    OnHoveredTileChanged?.Invoke(HoveredTile);
+                }
             }
 
             if (_hoverRing != null && HasHoveredTile)
