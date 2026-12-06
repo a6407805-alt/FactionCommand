@@ -113,9 +113,9 @@ namespace FactionCommand.World
             EnsureInitialized();
             _visible.Clear();
 
-            int weatherPenalty = WeatherAndWindSystem.Instance != null ? WeatherAndWindSystem.Instance.VisionPenalty : 0;
+            WeatherAndWindSystem weatherSys = WeatherAndWindSystem.Instance;
 
-            // 1. Compute active vision from every friendly unit (TeamId == 0)
+            // 1. Compute active vision from every friendly unit (TeamId == 0) using LOCAL cloud weather over each unit!
             if (units != null)
             {
                 for (int i = 0; i < units.Count; i++)
@@ -124,7 +124,8 @@ namespace FactionCommand.World
                     if (u == null || u.TeamId != 0) continue;
 
                     int baseVis = GetUnitVisionRadius(u, seed, preset);
-                    int radius = Mathf.Max(2, baseVis - weatherPenalty);
+                    int localPenalty = weatherSys != null ? weatherSys.GetLocalVisionPenalty(u.AnchorHex.x, u.AnchorHex.y) : 0;
+                    int radius = Mathf.Max(2, baseVis - localPenalty);
 
                     Vector2Int center = u.AnchorHex;
                     for (int dq = -radius; dq <= radius; dq++)

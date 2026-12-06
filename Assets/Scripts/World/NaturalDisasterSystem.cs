@@ -172,14 +172,14 @@ namespace FactionCommand.World
         // ------------------------------------------------------------------ 1. VOLCANIC ERUPTION
         private void ExecuteVolcanicEruption(Vector2Int center, Vector3 windDir, InfiniteHexWorld world, HashSet<Vector2Int> chunks)
         {
-            // Pick a dramatic nearby rim hex (preferring the showcase volcano at (3,3) if close!)
-            Vector2Int epic = HexMath.HexDistance(center, new Vector2Int(3, 3)) <= 8
-                ? new Vector2Int(3, 3)
-                : center + new Vector2Int(3, 2);
+            // Pick a dramatic nearby rim hex (preferring the showcase volcano at (5,4) if close!)
+            Vector2Int epic = HexMath.HexDistance(center, new Vector2Int(5, 4)) <= 10
+                ? new Vector2Int(5, 4)
+                : center + new Vector2Int(4, 3);
 
-            MutateHex(epic, new HexTileMutation { ElevationDelta = 4, HasBiomeOverride = true, BiomeOverride = HexBiome.Volcano, StripProps = true }, chunks);
+            MutateHex(epic, new HexTileMutation { ElevationDelta = 3, HasBiomeOverride = true, BiomeOverride = HexBiome.Volcano, StripProps = true }, chunks);
 
-            // Pour molten LavaFlow + scorched volcanic rock downwind!
+            // Pour molten LavaFlow + scorched volcanic rock downhill & downwind!
             Vector3 epicW = HexMath.HexToWorld(epic.x, epic.y, 0f);
             for (int step = 1; step <= 5; step++)
             {
@@ -187,21 +187,107 @@ namespace FactionCommand.World
                 Vector2Int fh = HexMath.WorldToHex(flowPos);
                 MutateHex(fh, new HexTileMutation
                 {
-                    ElevationDelta = step <= 2 ? 2 : 0,
+                    ElevationDelta = step <= 2 ? 1 : 0,
                     HasBiomeOverride = true,
-                    BiomeOverride = step <= 3 ? HexBiome.LavaFlow : HexBiome.Badlands,
+                    BiomeOverride = step <= 4 ? HexBiome.LavaFlow : HexBiome.Badlands,
                     StripProps = true
                 }, chunks);
 
-                // Side flanks of the volcanic cone
                 Vector2Int side = fh + HexMath.AxialDirections[step % 6];
-                MutateHex(side, new HexTileMutation { ElevationDelta = 1, HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, chunks);
+                MutateHex(side, new HexTileMutation { ElevationDelta = 0, HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, chunks);
             }
 
             WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.85f);
             ShakeCamera(0.75f);
-            Announce("VOLCANIC ERUPTION! Molten lava flows & ash plumes carving downwind!");
-            StartCoroutine(AnimateVolcanicPlume(HexMath.HexToWorld(epic.x, epic.y, 4.2f), windDir));
+            Announce("VOLCANIC ERUPTION! Molten lava flows spreading downhill & downwind — LETHAL HAZARD!");
+            StartCoroutine(AnimateVolcanicPlume(HexMath.HexToWorld(epic.x, epic.y, 7.5f), windDir));
+        }
+
+        /// <summary>
+        /// Called every Battle Round: active Volcano &amp; LavaFlow hexes actively spread molten lava downhill
+        /// (cooling into volcanic rock when hitting water!) and scorch any ground/underground unit caught in its path.
+        /// </summary>
+        public int SpreadActiveLava(Vector3 focusWorldPos, InfiniteHexWorld world)
+        {
+            if (world == null) return 0;
+            EnsureInitialized();
+
+            Vector2Int center = HexMath.WorldToHex(focusWorldPos);
+            var lavaSources = new List<HexTileData>();
+            const int scanRadius = 12;
+
+            for (int dq = -scanRadius; dq <= scanRadius; dq++)
+            {
+                for (int dr = -scanRadius; dr <= scanRadius; dr++)
+                {
+                    if (HexMath.HexDistance(Vector2Int.zero, new Vector2Int(dq, dr)) > scanRadius) continue;
+                    HexTileData t = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, center.x + dq, center.y + dr);
+                    if (t.Biome == HexBiome.Volcano || t.Biome == HexBiome.LavaFlow)
+                        lavaSources.Add(t);
+                }
+            }
+
+            if (lavaSources.Count == 0) return 0;
+
+            var newlyLava = new List<Vector2Int>();
+            var newlyCooledRock = new List<Vector2Int>();
+            var affectedChunks = new HashSet<Vector2Int>();
+            int maxNewSpread = 8; // Controlled tactical expansion per round
+
+            for (int i = 0; i < lavaSources.Count && (newlyLava.Count + newlyCooledRock.Count) < maxNewSpread; i++)
+            {
+                HexTileData src = lavaSources[i];
+                Vector2Int bestTarget = Vector2Int.zero;
+                int bestElev = int.MaxValue;
+                bool found = false;
+                bool hitsWater = false;
+
+                for (int d = 0; d < 6; d++)
+                {
+                    Vector2Int nbCoord = new Vector2Int(src.Q, src.R) + HexMath.AxialDirections[d];
+                    HexTileData nb = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, nbCoord.x, nbCoord.y);
+                    if (nb.Biome == HexBiome.Volcano || nb.Biome == HexBiome.LavaFlow) continue;
+                    // Lava flows downhill (or across level ground)
+                    if (nb.Elevation > src.Elevation) continue;
+                    if (nb.Elevation < bestElev)
+                    {
+                        bestElev = nb.Elevation;
+                        bestTarget = nbCoord;
+                        found = true;
+                        hitsWater = (nb.Biome == HexBiome.Water || nb.Biome == HexBiome.DeepOcean || nb.Biome == HexBiome.FrozenIce);
+                    }
+                }
+
+                if (!found) continue;
+                if (hitsWater)
+                {
+                    if (!newlyCooledRock.Contains(bestTarget)) newlyCooledRock.Add(bestTarget);
+                }
+                else
+                {
+                    if (!newlyLava.Contains(bestTarget)) newlyLava.Add(bestTarget);
+                }
+            }
+
+            for (int i = 0; i < newlyLava.Count; i++)
+            {
+                MutateHex(newlyLava[i], new HexTileMutation { HasBiomeOverride = true, BiomeOverride = HexBiome.LavaFlow, StripProps = true }, affectedChunks);
+            }
+            for (int i = 0; i < newlyCooledRock.Count; i++)
+            {
+                // Molten lava meeting water cools into new volcanic basalt land!
+                MutateHex(newlyCooledRock[i], new HexTileMutation { ElevationDelta = 1, HasBiomeOverride = true, BiomeOverride = HexBiome.Highland, StripProps = true }, affectedChunks);
+            }
+
+            if (affectedChunks.Count > 0)
+            {
+                world.RebuildChunksAndUnits(affectedChunks);
+                world.ResolveLavaHazardOnUnits();
+                if (newlyLava.Count > 0)
+                    Announce($"LAVA SPREADING! {newlyLava.Count} more hex(es) engulfed by molten magma — avoid LavaFlow!");
+            }
+
+            return newlyLava.Count;
         }
 
         // ------------------------------------------------------------------ 2. EARTHQUAKE

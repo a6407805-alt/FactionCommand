@@ -35,6 +35,8 @@ namespace FactionCommand.Units
         public bool IsMoving { get; private set; }
         public bool IsFiring { get; private set; }
         public bool IsSelected { get; private set; }
+        public int MaxWounds { get; private set; } = 10;
+        public int CurrentWounds { get; private set; } = 10;
 
         public string CurrentActionLabel
         {
@@ -79,6 +81,8 @@ namespace FactionCommand.Units
             TeamId = teamId;
             AnchorHex = startHex;
             Facing = ((facing % 6) + 6) % 6;
+            MaxWounds = DefaultMaxWounds(profile.unitClass);
+            CurrentWounds = MaxWounds;
 
             Material bodyMat = FactionCommandPalette.CreateUrpLit(
                 $"UnitBody_{profile.id}",
@@ -145,6 +149,89 @@ namespace FactionCommand.Units
             transform.position = ComputeWorldPosition(hex, seed, preset);
             transform.rotation = Quaternion.Euler(0f, Facing * 60f, 0f);
             ApplyCoverOffsetForHex(hex, seed, preset);
+        }
+
+        private static int DefaultMaxWounds(UnitClass cls)
+        {
+            switch (cls)
+            {
+                case UnitClass.Space:       return 24;
+                case UnitClass.Naval:       return 20;
+                case UnitClass.Tank:        return 16;
+                case UnitClass.Walker:      return 14;
+                case UnitClass.Underground: return 14;
+                case UnitClass.Air:         return 12;
+                default:                    return 10;
+            }
+        }
+
+        public string ApplyHazardDamage(int damage, string hazardName)
+        {
+            CurrentWounds = Mathf.Max(1, CurrentWounds - Mathf.Max(1, damage));
+            _recoil = 1.2f;
+            return $"{DisplayName} took -{damage} HP from {hazardName} ({CurrentWounds}/{MaxWounds} HP)!";
+        }
+
+        public void MoveAlongPath(List<Vector2Int> path, long seed, WorldBiomePreset preset)
+        {
+            if (path == null || path.Count == 0) return;
+            if (_moveRoutine != null) StopCoroutine(_moveRoutine);
+            if (Profile.domainLayer != UnitDomainLayer.Subterranean)
+            {
+                Stance = UnitStance.Standing;
+                _targetBodyRot = Quaternion.identity;
+            }
+            _moveRoutine = StartCoroutine(MovePathRoutine(path, seed, preset));
+        }
+
+        private IEnumerator MovePathRoutine(List<Vector2Int> path, long seed, WorldBiomePreset preset)
+        {
+            IsMoving = true;
+            bool isDigging = Profile.domainLayer == UnitDomainLayer.Subterranean;
+            if (isDigging)
+            {
+                HexMath.StampTunnelHex(AnchorHex);
+                InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(AnchorHex);
+                SpawnDiggingBurst(transform.position);
+            }
+
+            for (int step = 0; step < path.Count; step++)
+            {
+                Vector2Int nextHex = path[step];
+                Vector3 startPos = transform.position;
+                Vector3 endPos = ComputeWorldPosition(nextHex, seed, preset);
+                Vector3 dir = endPos - startPos;
+                dir.y = 0f;
+                Quaternion startRot = transform.rotation;
+                Quaternion endRot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : startRot;
+
+                float stepDur = Profile.domainLayer == UnitDomainLayer.Air || Profile.domainLayer == UnitDomainLayer.Space ? 0.16f : 0.24f;
+                float t = 0f;
+                while (t < 1f)
+                {
+                    t += Time.deltaTime / stepDur;
+                    float s = t * t * (3f - 2f * t);
+                    Vector3 pos = Vector3.Lerp(startPos, endPos, s);
+                    if (Profile.domainLayer == UnitDomainLayer.Ground)
+                        pos.y += Mathf.Sin(s * Mathf.PI) * 0.22f;
+                    transform.position = pos;
+                    transform.rotation = Quaternion.Slerp(startRot, endRot, Mathf.Min(1f, s * 2.6f));
+                    yield return null;
+                }
+
+                AnchorHex = nextHex;
+                transform.position = endPos;
+                if (isDigging)
+                {
+                    HexMath.StampTunnelHex(nextHex);
+                    InfiniteHexWorld.Instance?.NotifyTunnelHexMutated(nextHex);
+                    SpawnDiggingBurst(endPos);
+                }
+            }
+
+            ApplyCoverOffsetForHex(AnchorHex, seed, preset);
+            IsMoving = false;
+            _moveRoutine = null;
         }
 
         public void MoveToHex(Vector2Int targetHex, long seed, WorldBiomePreset preset)

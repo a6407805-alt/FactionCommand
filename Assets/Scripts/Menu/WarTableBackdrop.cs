@@ -118,10 +118,10 @@ namespace FactionCommand.Menu
                     break;
                 case MenuScreen.TabletopStaging:
                     _orbitAngle = 24f;
-                    _pitch = 40f;
-                    _distance = 25f;
-                    _battleTargetDistance = 25f;
-                    _focus = new Vector3(0f, 0.8f, 0f);
+                    _pitch = 35f;
+                    _distance = 29f;
+                    _battleTargetDistance = 29f;
+                    _focus = new Vector3(0f, 1.4f, 0f);
                     InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
                     break;
             }

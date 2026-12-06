@@ -197,12 +197,12 @@ namespace FactionCommand.World
                             : new[] { topMat, wallMat };
                         AppendMesh(verts, norms, uvs, tris, tileMesh, new Vector3(center.x, topY, center.z), hexRot, tileSlotMap);
 
-                        // Deep cliff skirt down to -2.40 so towering Lv 14 mountains next to Lv -4 ravines never show gaps!
+                        // Deep cliff skirt down to -6.20 so towering Lv 20 mountains next to Lv -8 ravines never show gaps!
                         if (!isFlatWater)
                         {
                             float skirtTop = topY - 0.48f;
-                            if (skirtTop > -2.40f)
-                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -2.40f, HexMath.HexRadius * 0.968f);
+                            if (skirtTop > -6.20f)
+                                AddHexSkirt(verts, norms, uvs, tris[wallMat], center, skirtTop, -6.20f, HexMath.HexRadius * 0.968f);
                         }
                     }
                     else
@@ -213,15 +213,27 @@ namespace FactionCommand.World
                         AddHexTopCap(verts, norms, uvs, tris[topMat], center, topY, innerR);
                         AddHexBevelRing(verts, norms, uvs, tris[wallMat], center, topY, innerR, bevelY, outerR);
                         if (!isFlatWater)
-                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -2.40f, outerR);
+                            AddHexSkirt(verts, norms, uvs, tris[wallMat], center, bevelY, -6.20f, outerR);
                     }
 
                     // Active Volcano caldera rim + glowing magma pool + volcanic ash plume emitter!
                     if (tile.Biome == HexBiome.Volcano)
                     {
-                        AddHexBevelRing(verts, norms, uvs, tris[MatVolcanoRock], center, topY + 0.55f, HexMath.HexRadius * 0.48f, topY, HexMath.HexRadius * 0.88f);
-                        AddHexTopCap(verts, norms, uvs, tris[MatLavaGlow], center, topY + 0.40f, HexMath.HexRadius * 0.50f);
-                        outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.72f, center.z));
+                        AddHexBevelRing(verts, norms, uvs, tris[MatVolcanoRock], center, topY + 0.65f, HexMath.HexRadius * 0.46f, topY, HexMath.HexRadius * 0.90f);
+                        AddHexTopCap(verts, norms, uvs, tris[MatLavaGlow], center, topY + 0.48f, HexMath.HexRadius * 0.48f);
+                        outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.85f, center.z));
+                    }
+                    else if (tile.Biome == HexBiome.LavaFlow)
+                    {
+                        // Active spreading lava emits dark volcanic heat/smoke puffs too!
+                        if ((HexMath.HashHex(seed, q, r, 613u) % 3u) == 0u)
+                            outBuildingSmogPoints?.Add(new Vector3(center.x, topY + 0.35f, center.z));
+                    }
+
+                    // Subtle stone stepping-pad marker ONLY on steep ramp passes (never cluttering flat ground!)
+                    if (tile.IsRampPass && !isFlatWater && tile.Biome != HexBiome.Volcano && tile.Biome != HexBiome.LavaFlow && (tile.Elevation >= 5 || tile.Elevation <= -1))
+                    {
+                        AddHexTopCap(verts, norms, uvs, tris[MatSandWall], center, topY + 0.025f, HexMath.HexRadius * 0.32f);
                     }
 
                     // Underground tunneling borehole mound left behind by burrowing units!

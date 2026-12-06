@@ -1090,7 +1090,7 @@ namespace FactionCommand.Menu
             hexCard.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexCard.rectTransform.pivot = new Vector2(0f, 0f);
             hexCard.rectTransform.anchoredPosition = new Vector2(20f, 96f);
-            hexCard.rectTransform.sizeDelta = new Vector2(460f, 134f);
+            hexCard.rectTransform.sizeDelta = new Vector2(510f, 154f);
 
             _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
                 "HOVER ANY HEX TILE\n1. Base Tile · 2. 3D Terrain · 3. Ground/Air/Space Units · 4. Overlay", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
@@ -1169,12 +1169,15 @@ namespace FactionCommand.Menu
             string unitsLine = (vis == HexVisibilityState.Visible && _hexWorld != null)
                 ? _hexWorld.Occupancy.DescribeHexOccupants(tile.Q, tile.R)
                 : "NO LIVE RECON (LAST KNOWN TERRAIN)";
-            string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : "OPEN TACTICAL SLOT";
+            string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : tile.CoverLabel;
+            WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
+            string skyLine = wSys != null ? wSys.LocalWeatherLabel(tile.Q, tile.R) : "CLEAR & DRY";
             _hexInspectorText.text =
                 $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
-                $"4. OVERLAY: {overlayLine}";
+                $"4. STATUS: {overlayLine}\n" +
+                $"5. LOCAL SKY: {skyLine}";
         }
 
         private void UpdateUnitCommandCard(TacticalUnitController unit, string feedback)
@@ -1185,10 +1188,10 @@ namespace FactionCommand.Menu
                 if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED (CLICK UNIT OR TAB)";
                 return;
             }
-            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{unit.CurrentActionLabel}]";
+            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{unit.CurrentActionLabel} · {unit.CurrentWounds}/{unit.MaxWounds} HP]";
             if (_unitMetaText != null)
             {
-                _unitMetaText.text = $"CLASS: {unit.Profile.unitClass.ToString().ToUpperInvariant()}  ·  LAYER: {unit.Profile.domainLayer.ToString().ToUpperInvariant()}  ·  FOOTPRINT: {InfiniteHexWorld.FootprintText(unit.Profile.footprint)}  ·  HEX ({unit.AnchorHex.x},{unit.AnchorHex.y})";
+                _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {InfiniteHexWorld.FootprintText(unit.Profile.footprint)} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}";
             }
             if (_btnUnitFire != null)
             {

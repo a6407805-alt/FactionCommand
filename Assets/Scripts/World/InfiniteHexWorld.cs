@@ -298,7 +298,37 @@ namespace FactionCommand.World
                 RefreshFogOfWar();
                 NotifyFeedback($"ROUND {battleRound} ({HexMath.ActiveSeason.ToString().ToUpperInvariant()}) — WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}° ({_weather.CurrentWeather.ToString().ToUpperInvariant()})");
             }
+            _disasters?.SpreadActiveLava(_streamFocus, this);
             _disasters?.MaybeTriggerTurnDisaster(battleRound, _streamFocus, this);
+        }
+
+        /// <summary>Checks if expanding molten lava engulfed any Ground/Naval/Underground unit, applies damage, and evacuates to safety.</summary>
+        public void ResolveLavaHazardOnUnits()
+        {
+            for (int i = 0; i < Units.Count; i++)
+            {
+                TacticalUnitController u = Units[i];
+                if (u == null) continue;
+                if (u.Profile.domainLayer == UnitDomainLayer.Air || u.Profile.domainLayer == UnitDomainLayer.Space) continue;
+
+                HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, u.AnchorHex.x, u.AnchorHex.y);
+                if (!tile.IsLavaHazard) continue;
+
+                string dmgMsg = u.ApplyHazardDamage(2, "SPREADING LAVA");
+                // Emergency retreat to the nearest safe adjacent hex if available
+                for (int d = 0; d < 6; d++)
+                {
+                    Vector2Int escape = u.AnchorHex + HexMath.AxialDirections[d];
+                    if (Occupancy.CanPlaceUnit(u, escape, u.Facing, ActiveSeed, ActivePreset, out _))
+                    {
+                        Occupancy.RegisterUnit(u, escape, u.Facing);
+                        u.MoveToHex(escape, ActiveSeed, ActivePreset);
+                        dmgMsg += $" Retreated to ({escape.x},{escape.y})!";
+                        break;
+                    }
+                }
+                NotifyFeedback(dmgMsg);
+            }
         }
 
         public void RefreshFogOfWar()
@@ -365,18 +395,18 @@ namespace FactionCommand.World
                 }
             }
 
-            // 2. Otherwise issue a MOVE order to the hovered hex for the selected player unit
+            // 2. Otherwise issue a slope-limited A* MOVE order to the hovered hex for the selected player unit
             if (SelectedUnit != null && SelectedUnit.TeamId == 0 && HasHoveredTile)
             {
                 Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
                 if (dest == SelectedUnit.AnchorHex) return;
 
-                if (Occupancy.CanPlaceUnit(SelectedUnit, dest, SelectedUnit.Facing, ActiveSeed, ActivePreset, out string reason))
+                if (Occupancy.FindTraversablePath(SelectedUnit, dest, ActiveSeed, ActivePreset, out List<Vector2Int> path, out string reason))
                 {
                     Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
-                    SelectedUnit.MoveToHex(dest, ActiveSeed, ActivePreset);
+                    SelectedUnit.MoveAlongPath(path, ActiveSeed, ActivePreset);
                     RefreshFogOfWar();
-                    NotifyFeedback($"{SelectedUnit.DisplayName} MOVING TO HEX ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
+                    NotifyFeedback($"{SelectedUnit.DisplayName} MOVING ({path.Count} HEXES) TO ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
                     OnHoveredTileChanged?.Invoke(HoveredTile);
                 }
                 else

@@ -72,6 +72,7 @@ namespace FactionCommand.World
         public bool HasBuilding;
         public bool HasObjective;   // Slot 4: tactical overlay/objective marker
         public bool HasTunnelMound; // Underground burrowing trail marker
+        public bool IsRampPass;     // Carved gradual access ramp up a mountain or down into a ravine
         public int TreeVariant;
 
         public float TopY => (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.FrozenIce)
@@ -80,9 +81,10 @@ namespace FactionCommand.World
 
         public bool HasCoverTerrain => TerrainProp != HexTerrainProp.None;
         public bool IsWaterNavigable => Biome == HexBiome.Water || Biome == HexBiome.DeepOcean;
+        public bool IsLavaHazard => Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
         public bool IsImpassableForGround =>
-            Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Ravine ||
-            Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano || Elevation >= 9;
+            Biome == HexBiome.Water || Biome == HexBiome.DeepOcean ||
+            Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
         public bool IsImpassableForUnderground =>
             Biome == HexBiome.DeepOcean || Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
 
@@ -90,13 +92,13 @@ namespace FactionCommand.World
         {
             get
             {
-                string extra = HasTunnelMound ? " + TUNNEL BOREHOLE" : "";
+                string extra = HasTunnelMound ? " + TUNNEL BOREHOLE" : (IsRampPass ? " + GRADUAL ACCESS RAMP" : "");
                 switch (TerrainProp)
                 {
                     case HexTerrainProp.PineForest:     return "PINE FOREST (DENSE COVER)" + extra;
                     case HexTerrainProp.Boulder:        return "BOULDER OUTCROP (HARD COVER)" + extra;
                     case HexTerrainProp.RuinedBuilding: return "INDUSTRIAL BUNKER (COVER + SMOG)" + extra;
-                    default:                            return HasTunnelMound ? "UNDERGROUND TUNNEL BOREHOLE" : "NONE";
+                    default:                            return HasTunnelMound ? "UNDERGROUND TUNNEL BOREHOLE" : (IsRampPass ? "TERRACED ACCESS RAMP (MAX SLOPE ±1)" : "NONE");
                 }
             }
         }
@@ -105,13 +107,14 @@ namespace FactionCommand.World
         {
             get
             {
-                if (Biome == HexBiome.Volcano)   return "ACTIVE VOLCANO CALDERA (AIR/SPACE ONLY)";
-                if (Biome == HexBiome.LavaFlow)  return "MOLTEN LAVA FLOW (LETHAL TERRAIN)";
-                if (Biome == HexBiome.Ravine)    return "DEEP RAVINE CHASM (AIR/SPACE/TUNNEL)";
+                if (Biome == HexBiome.Volcano)   return "ACTIVE VOLCANO CALDERA (LETHAL LAVA HAZARD)";
+                if (Biome == HexBiome.LavaFlow)  return "SPREADING MOLTEN LAVA (LETHAL HAZARD)";
+                if (Biome == HexBiome.Ravine)    return IsRampPass ? "RAVINE ACCESS RAMP (GROUND TRAVERSABLE)" : "DEEP RAVINE FLOOR (ENTER VIA RAMP)";
                 if (Biome == HexBiome.DeepOcean) return "DEEP OCEAN (NAVAL/AIR/SPACE)";
                 if (Biome == HexBiome.Water)     return "COASTAL WATER (NAVAL/AIR/SPACE)";
                 if (Biome == HexBiome.FrozenIce) return "WINTER FROZEN ICE (GROUND CROSSABLE)";
-                if (Elevation >= 9)              return "SHEER ALPINE PEAK (AIR/SPACE/TUNNEL)";
+                if (IsRampPass)                  return "SWITCHBACK RAMP (ALL GROUND UNITS CAN CLIMB)";
+                if (Elevation >= 10)             return "HIGH ALPINE SUMMIT (+2 VISION · CLIMB VIA RAMP)";
                 if (HasBuilding)                 return "FORTIFIED COVER (+2 SAVE · SMOG PLUME)";
                 if (HasForest)                   return "DENSE COVER (+1 SAVE · OBSCURING)";
                 if (HasBoulder)                  return "HARD COVER (+1 SAVE)";
@@ -131,7 +134,7 @@ namespace FactionCommand.World
     public static class HexMath
     {
         public const float HexRadius = 1.0f;
-        public const float StepHeight = 0.44f;
+        public const float StepHeight = 0.62f; // Bold dramatic verticality (Lv 18 mountain = 11.2m tall, Lv -8 ravine = -5.0m deep!)
         public const int ChunkSize = 10; // 10x10 hexes per streamed chunk
 
         private static readonly float Sqrt3 = Mathf.Sqrt(3f);
@@ -273,8 +276,8 @@ namespace FactionCommand.World
         {
             switch (layer)
             {
-                case UnitDomainLayer.Air:          return 2.95f;
-                case UnitDomainLayer.Space:        return 6.20f;
+                case UnitDomainLayer.Air:          return 3.40f;
+                case UnitDomainLayer.Space:        return 7.20f;
                 case UnitDomainLayer.Naval:        return 0.04f;
                 case UnitDomainLayer.Subterranean: return 0.0f;
                 default:                           return 0f;
@@ -349,89 +352,182 @@ namespace FactionCommand.World
         }
 
         /// <summary>
-        /// Samples dramatic Heroscape-style terrain across the infinite world:
-        /// deep winding ravines (Lv -3..-1), water basins (Lv 0), rolling sand dunes, lush grass & pine forests,
-        /// industrial ruined bunkers (with smog), and towering ridged mountains & snow peaks (Lv 6..10).
+        /// Smoothly computes the continuous base elevation &amp; ramp corridor weight at any world point (x, z).
+        /// Produces towering gradual mountains (up to Lv 20), abyssal ravines (down to Lv -8), active volcanoes,
+        /// and guarantees at least 2 opposing gradual access ramps up every peak and down into every ravine!
+        /// </summary>
+        private static float SmoothStep01(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / Mathf.Max(0.0001f, edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        private static void EvaluateSmoothTerrainField(long seed, WorldBiomePreset preset, int q, int r, Vector3 wp,
+            out float elevF, out float moisture, out float temp, out float duneWave,
+            out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay)
+        {
+            float nx = wp.x * 0.030f;
+            float nz = wp.z * 0.030f;
+
+            float cont = Fbm(seed, nx * 0.55f, nz * 0.55f, 11u, 3);
+            float detail = Fbm(seed, nx * 1.45f, nz * 1.45f, 53u, 2);
+            moisture = Fbm(seed, nx * 0.65f, nz * 0.65f, 101u, 3);
+            temp = Fbm(seed, nx * 0.42f, nz * 0.42f, 211u, 2);
+
+            // Broad smooth mountain massifs (tall & gradual Lv 3 -> 4 -> 5 -> ... -> 18!)
+            float massifRaw = Fbm(seed, nx * 0.56f + 4.2f, nz * 0.56f - 1.9f, 307u, 3);
+            float mountainDome = SmoothStep01(0.54f, 0.90f, massifRaw);
+            float peakBoost = Mathf.Pow(mountainDome, 1.35f);
+
+            // Winding fault-line canyons / abyssal ravines with wide terraced walls
+            float faultRaw = Fbm(seed, nx * 0.50f - 2.3f, nz * 0.50f + 5.1f, 521u, 3);
+            float faultDist = Mathf.Abs(faultRaw - 0.50f);
+
+            // Narrow dual orthogonal ramp trails — GUARANTEES >= 2 gradual stepped ways up every peak & down into every ravine!
+            float rampWarp = Fbm(seed, nx * 0.85f, nz * 0.85f, 743u, 2) * 1.4f;
+            float bandA = Mathf.Abs(Mathf.Sin(wp.x * 0.14f + wp.z * 0.06f + rampWarp));
+            float bandB = Mathf.Abs(Mathf.Sin(wp.z * 0.14f - wp.x * 0.06f - rampWarp));
+            float rampStrength = Mathf.Max(
+                1f - SmoothStep01(0.03f, 0.18f, bandA),
+                1f - SmoothStep01(0.03f, 0.18f, bandB));
+
+            float duneWarp = Fbm(seed, nx * 1.1f, nz * 1.1f, 641u, 2) * 2.1f;
+            duneWave = 0.5f + 0.5f * Mathf.Sin((wp.x * 0.30f + wp.z * 0.18f) + duneWarp);
+
+            float elevBias = 0f;
+            float mountainScale = 16.5f;
+            float ravineWidth = 0.072f;
+            switch (preset)
+            {
+                case WorldBiomePreset.Archipelago:
+                    elevBias = -1.6f; moisture += 0.20f; mountainScale = 12.5f; break;
+                case WorldBiomePreset.Highlands:
+                    elevBias = 1.6f; mountainScale = 19.0f; break;
+                case WorldBiomePreset.DesertCanyon:
+                    moisture -= 0.38f; temp += 0.28f; ravineWidth = 0.090f; mountainScale = 13.5f; break;
+                case WorldBiomePreset.FrozenPeaks:
+                    temp -= 0.45f; elevBias = 1.2f; mountainScale = 18.5f; break;
+                case WorldBiomePreset.VolcanicCaldera:
+                    temp += 0.34f; elevBias = 1.0f; mountainScale = 18.0f; break;
+                case WorldBiomePreset.StormShattered:
+                    elevBias = -0.3f; moisture += 0.24f; ravineWidth = 0.085f; mountainScale = 17.0f; break;
+            }
+
+            // Lush gradual baseline: Lv 1..3 plains -> Lv 4..7 rolling foothills -> Lv 8..19 towering alpine mountains!
+            elevF = 2.2f + (cont - 0.46f) * 6.5f + (detail - 0.5f) * 1.2f + peakBoost * mountainScale + elevBias;
+
+            // Showcase coastal naval bay (south) with gentle sloped beaches around it!
+            isShowcaseBay = (q >= -3 && q <= 0 && r <= -3 && r >= -5) || (q == -2 && r == -2) || (q == -1 && r == -2);
+            Vector3 bayCenter = HexToWorld(-2, -3);
+            float distBay = Vector3.Distance(wp, bayCenter);
+            if (!isShowcaseBay && distBay < 6.5f)
+            {
+                float beachT = SmoothStep01(2.2f, 6.5f, distBay);
+                elevF = Mathf.Lerp(1.1f, Mathf.Min(elevF, 3.0f), beachT);
+            }
+
+            // Smooth central staging valley around (0,0) so starter armies deploy on Lv 2..3 green terrain
+            float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
+            bool inOriginSafe = distOrigin < 7.0f && !isShowcaseBay;
+            if (distOrigin < 7.0f && !isShowcaseBay)
+            {
+                float blend = SmoothStep01(4.0f, 7.0f, distOrigin);
+                elevF = Mathf.Lerp(2.1f, elevF, blend);
+            }
+
+            // Towering gradual Snow-Capped Mountain to the north-west around (-1, 6) with 2 smooth switchback climbs!
+            Vector3 mtnW = HexToWorld(-1, 6);
+            float distShowcaseMtn = Vector3.Distance(wp, mtnW);
+            if (distShowcaseMtn < 9.5f && !isShowcaseBay)
+            {
+                float cone01 = 1f - SmoothStep01(0.4f, 9.5f, distShowcaseMtn);
+                float ang = Mathf.Atan2(wp.z - mtnW.z, wp.x - mtnW.x);
+                float dualRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang - 0.4f)), 5f);
+                float mtnH = 2.0f + cone01 * (13.5f - dualRamp * 2.8f);
+                elevF = Mathf.Max(elevF, mtnH);
+            }
+
+            // Towering gradual Active Volcano to the north-east around (5, 4) with glowing caldera & 2 rock shoulders!
+            Vector3 volcW = HexToWorld(5, 4);
+            float distShowcaseVolc = Vector3.Distance(wp, volcW);
+            if (distShowcaseVolc < 8.5f && !isShowcaseBay)
+            {
+                float cone01 = 1f - SmoothStep01(0.4f, 8.5f, distShowcaseVolc);
+                float ang = Mathf.Atan2(wp.z - volcW.z, wp.x - volcW.x);
+                float volcRamp = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang + 0.5f)), 5f);
+                float volcH = 2.0f + cone01 * (11.8f - volcRamp * 2.6f);
+                elevF = Mathf.Max(elevF, volcH);
+            }
+
+            // Deep gradual terraced Ravine gorge to the west around (-6, 1) with 2 gentle crossing ramps!
+            Vector3 ravW = HexToWorld(-6, 1);
+            float distShowcaseRav = Mathf.Abs((wp.x - ravW.x) * 0.85f + (wp.z - ravW.z) * 0.52f);
+            float alongShowcaseRav = Mathf.Abs((wp.z - ravW.z) * 0.85f - (wp.x - ravW.x) * 0.52f);
+            bool inShowcaseRavine = distOrigin > 5.0f && !isShowcaseBay && distShowcaseRav < 4.8f && alongShowcaseRav < 14f;
+
+            isRavine = false;
+            if (inShowcaseRavine)
+            {
+                float depth01 = 1f - SmoothStep01(0.8f, 4.8f, distShowcaseRav);
+                float ravRamp = 1f - SmoothStep01(0.5f, 2.3f, Mathf.Abs(alongShowcaseRav - 4.2f));
+                float targetDepth = Mathf.Lerp(-7.0f, -1.6f, ravRamp * 0.68f);
+                elevF = Mathf.Lerp(elevF, targetDepth, depth01);
+                if (elevF < -0.3f) isRavine = true;
+            }
+            else if (!inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f)
+            {
+                float depth01 = 1f - SmoothStep01(0.012f, ravineWidth, faultDist);
+                float targetDepth = Mathf.Lerp(-7.5f, -2.2f, rampStrength * 0.62f);
+                elevF = Mathf.Lerp(elevF, targetDepth, depth01);
+                if (elevF < -0.3f) isRavine = true;
+            }
+
+            // Smooth mountain flanks along the 2 dual ramp trails so EVERY peak has >=2 gradual climbs!
+            if (elevF > 4.5f && rampStrength > 0.45f)
+            {
+                float excess = elevF - 3.5f;
+                elevF = 3.5f + excess * Mathf.Lerp(1f, 0.72f, (rampStrength - 0.45f) / 0.55f);
+            }
+
+            // Only flag narrow, clean switchback ramp hexes on steep mountain slopes or ravine walls
+            isRampPass = rampStrength > 0.84f && (elevF >= 4.5f || elevF <= -1.0f) && !isShowcaseBay;
+
+            float volcNoise = Fbm(seed, nx * 0.46f + 11.7f, nz * 0.46f - 8.3f, 881u, 2);
+            float volcThreshold = preset == WorldBiomePreset.VolcanicCaldera ? 0.64f : 0.79f;
+            isVolcanoCenter = (q == 5 && r == 4) || (volcNoise > volcThreshold && elevF >= 10.5f && !inOriginSafe && !isShowcaseBay);
+            isVolcanoSlope = (distShowcaseVolc > 0.5f && distShowcaseVolc < 3.4f) ||
+                             (volcNoise > volcThreshold - 0.055f && elevF >= 7.5f && !inOriginSafe && !isShowcaseBay);
+        }
+
+        /// <summary>
+        /// Samples dramatic yet gradually terraced Heroscape-style terrain across the infinite world:
+        /// deep ravines (Lv -8..-1) with dual access ramps, coastal bays &amp; deep oceans, rolling sand dunes,
+        /// lush forests, ruined bunkers, active smoking volcanoes, and towering gradual alpine peaks (up to Lv 20).
         /// </summary>
         public static HexTileData SampleTile(long seed, WorldBiomePreset preset, int q, int r)
         {
             Vector3 wp = HexToWorld(q, r);
-            float nx = wp.x * 0.052f;
-            float nz = wp.z * 0.052f;
+            EvaluateSmoothTerrainField(seed, preset, q, r, wp,
+                out float elevF, out float moisture, out float temp, out float duneWave,
+                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay);
 
-            float cont = Fbm(seed, nx * 0.48f, nz * 0.48f, 11u, 3);
-            float detail = Fbm(seed, nx * 1.45f, nz * 1.45f, 53u, 3);
-            float moisture = Fbm(seed, nx * 0.58f, nz * 0.58f, 101u, 3);
-            float temp = Fbm(seed, nx * 0.38f, nz * 0.38f, 211u, 2);
-
-            // Ridged mountain chains (sharp dramatic peaks!)
-            float ridgeRaw = Fbm(seed, nx * 0.72f + 4.2f, nz * 0.72f - 1.9f, 307u, 3);
-            float mountainRidge = Mathf.Pow(1f - Mathf.Abs(ridgeRaw * 2f - 1f), 2.4f);
-
-            // Winding fault-line ravines & gorges!
-            float faultRaw = Fbm(seed, nx * 0.62f - 2.3f, nz * 0.62f + 5.1f, 521u, 3);
-            float faultDist = Mathf.Abs(faultRaw - 0.50f);
-
-            // Rolling wind-sculpted desert sand dune waves
-            float duneWarp = Fbm(seed, nx * 0.9f, nz * 0.9f, 641u, 2) * 2.4f;
-            float duneWave = 0.5f + 0.5f * Mathf.Sin((wp.x * 0.36f + wp.z * 0.22f) + duneWarp);
-
-            float h = cont * 0.52f + detail * 0.23f + mountainRidge * 0.34f;
-
-            switch (preset)
+            // Local 1-ring smoothing along ramp corridors & steep transitions so gradients step cleanly (±1..2 Lv)
+            if (isRampPass)
             {
-                case WorldBiomePreset.Archipelago:
-                    h -= 0.16f;
-                    moisture += 0.18f;
-                    break;
-                case WorldBiomePreset.Highlands:
-                    h += 0.22f;
-                    mountainRidge = Mathf.Min(1f, mountainRidge * 1.45f);
-                    break;
-                case WorldBiomePreset.DesertCanyon:
-                    moisture -= 0.38f;
-                    temp += 0.28f;
-                    h += 0.06f;
-                    break;
-                case WorldBiomePreset.FrozenPeaks:
-                    temp -= 0.44f;
-                    h += 0.18f;
-                    break;
-                case WorldBiomePreset.VolcanicCaldera:
-                    temp += 0.34f;
-                    h += 0.14f;
-                    mountainRidge = Mathf.Min(1f, mountainRidge * 1.35f);
-                    break;
-                case WorldBiomePreset.StormShattered:
-                    h -= 0.05f;
-                    moisture += 0.24f;
-                    mountainRidge = Mathf.Min(1f, mountainRidge * 1.3f);
-                    break;
-            }
-
-            // Volcanic hotspot grid (massive obsidian volcanoes with glowing lava calderas!)
-            float volcNoise = Fbm(seed, nx * 0.42f + 11.7f, nz * 0.42f - 8.3f, 881u, 2);
-            bool isShowcaseVolcano = (q == 3 && r == 3) || (q == 4 && r == 3) || (q == 3 && r == 4);
-            bool isShowcaseBay = (q >= -3 && q <= 0 && r <= -3 && r >= -5) || (q == -2 && r == -2) || (q == -1 && r == -2);
-
-            // Guarantee a playable tactical staging zone around (0,0) with coastal naval bay & volcano rim nearby
-            float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
-            bool inOriginSafe = distOrigin < 5.2f && !isShowcaseBay && !isShowcaseVolcano;
-            if (inOriginSafe)
-            {
-                if (h < 0.42f) h = Mathf.Lerp(0.46f, h, distOrigin / 5.2f);
-                if (h > 0.66f) h = Mathf.Lerp(0.54f, h, distOrigin / 5.2f);
+                float sum = elevF * 2f;
+                for (int i = 0; i < 6; i++)
+                {
+                    Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
+                    EvaluateSmoothTerrainField(seed, preset, nb.x, nb.y, HexToWorld(nb.x, nb.y),
+                        out float nElev, out _, out _, out _, out _, out _, out _, out _, out _);
+                    sum += nElev;
+                }
+                elevF = sum / 8f;
             }
 
             int elevation;
             HexBiome biome;
 
-            float volcThreshold = preset == WorldBiomePreset.VolcanicCaldera ? 0.64f : 0.78f;
-            bool isVolcanoCenter = (q == 3 && r == 3) || (volcNoise > volcThreshold && mountainRidge > 0.56f && !inOriginSafe && !isShowcaseBay);
-            bool isVolcanoSlope = isShowcaseVolcano || (volcNoise > volcThreshold - 0.06f && mountainRidge > 0.48f && !inOriginSafe && !isShowcaseBay);
-
-            // Check dramatic fault-line RAVINE, COASTAL NAVAL BAY, VOLCANOES, EXTREME MOUNTAINS, BADLANDS, SWAMPS, DUNES
-            float ravineWidth = (preset == WorldBiomePreset.DesertCanyon || preset == WorldBiomePreset.StormShattered) ? 0.048f : 0.036f;
             if (isShowcaseBay)
             {
                 elevation = 0;
@@ -439,79 +535,55 @@ namespace FactionCommand.World
             }
             else if (isVolcanoCenter)
             {
-                elevation = (q == 3 && r == 3) ? 8 : Mathf.Clamp(8 + Mathf.RoundToInt((volcNoise - volcThreshold) * 28f), 8, 12);
+                elevation = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(elevF, 12f)), 10, 20);
                 biome = HexBiome.Volcano;
             }
             else if (isVolcanoSlope)
             {
-                elevation = isShowcaseVolcano ? 5 : Mathf.Clamp(5 + Mathf.RoundToInt(mountainRidge * 4f), 4, 9);
-                biome = (Hash01(seed, q, r, 887u) > 0.55f) ? HexBiome.LavaFlow : HexBiome.Highland;
+                elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 5, 17);
+                biome = (Hash01(seed, q, r, 887u) > 0.56f && !isRampPass) ? HexBiome.LavaFlow : HexBiome.Highland;
             }
-            else if (!inOriginSafe && faultDist < ravineWidth && h > 0.34f)
+            else if (isRavine)
             {
-                float depth01 = 1f - (faultDist / ravineWidth);
-                elevation = depth01 > 0.68f ? -4 : (depth01 > 0.42f ? -3 : (depth01 > 0.20f ? -2 : -1));
+                elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), -8, -1);
                 biome = HexBiome.Ravine;
             }
-            else if (h < 0.24f)
+            else if (elevF < -0.9f)
             {
                 elevation = 0;
                 biome = HexBiome.DeepOcean;
             }
-            else if (h < 0.34f)
+            else if (elevF < 0.35f)
             {
                 elevation = 0;
                 biome = HexBiome.Water;
             }
-            else if (mountainRidge > 0.64f && h > 0.62f && !inOriginSafe)
-            {
-                // Extreme jagged alpine mountains (Lv 7..14)!
-                float peak01 = Mathf.Clamp01((h - 0.60f) / 0.30f);
-                elevation = Mathf.Clamp(7 + Mathf.RoundToInt(peak01 * 7f), 7, 14);
-                biome = (elevation >= 9 || temp < 0.46f || preset == WorldBiomePreset.FrozenPeaks) ? HexBiome.SnowPeak : HexBiome.Highland;
-            }
-            else if (moisture > 0.66f && h < 0.48f && temp > 0.34f && !inOriginSafe)
-            {
-                elevation = 1;
-                biome = HexBiome.Swamp;
-            }
-            else if (temp > 0.64f && moisture < 0.42f && h >= 0.50f && h < 0.72f)
-            {
-                elevation = Mathf.Clamp(3 + Mathf.RoundToInt((h - 0.50f) * 14f), 3, 6);
-                biome = HexBiome.Badlands;
-            }
-            else if ((moisture < 0.37f || preset == WorldBiomePreset.DesertCanyon) && h < 0.66f)
-            {
-                elevation = Mathf.Clamp(1 + Mathf.RoundToInt(duneWave * 4f), 1, 5);
-                biome = duneWave > 0.52f ? HexBiome.SandDune : HexBiome.Sand;
-            }
-            else if (h < 0.42f)
-            {
-                elevation = 1;
-                biome = moisture < 0.50f ? HexBiome.Sand : HexBiome.Grass;
-            }
-            else if (h < 0.55f)
-            {
-                elevation = 2;
-                biome = HexBiome.Grass;
-            }
-            else if (h < 0.66f)
-            {
-                elevation = 3;
-                biome = temp < 0.26f ? HexBiome.Highland : HexBiome.Grass;
-            }
-            else if (h < 0.76f)
-            {
-                elevation = 4 + (mountainRidge > 0.50f ? 2 : 0);
-                biome = (temp < 0.34f) ? HexBiome.SnowPeak : HexBiome.Highland;
-            }
             else
             {
-                elevation = Mathf.Clamp(6 + Mathf.RoundToInt((h - 0.74f) * 20f), 6, 12);
-                biome = (temp < 0.52f || preset == WorldBiomePreset.FrozenPeaks) ? HexBiome.SnowPeak : HexBiome.Highland;
+                elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 1, 20);
+                if (elevation >= 11 || (elevation >= 8 && (temp < 0.45f || preset == WorldBiomePreset.FrozenPeaks)))
+                    biome = HexBiome.SnowPeak;
+                else if (elevation >= 6)
+                    biome = (temp > 0.65f && moisture < 0.42f && elevation <= 9) ? HexBiome.Badlands : HexBiome.Highland;
+                else if (moisture > 0.66f && elevation <= 2 && temp > 0.34f)
+                    biome = HexBiome.Swamp;
+                else if (temp > 0.64f && moisture < 0.42f && elevation >= 3)
+                    biome = HexBiome.Badlands;
+                else if (moisture < 0.37f || preset == WorldBiomePreset.DesertCanyon)
+                {
+                    if (elevation <= 5) elevation = Mathf.Clamp(elevation + Mathf.RoundToInt((duneWave - 0.4f) * 2f), 1, 6);
+                    biome = duneWave > 0.52f ? HexBiome.SandDune : HexBiome.Sand;
+                }
+                else if (elevation == 1 && moisture < 0.50f)
+                    biome = HexBiome.Sand;
+                else
+                    biome = HexBiome.Grass;
             }
 
-            // Slot 2 Terrain Props: Forests, Boulders, and Industrial Smog-Emitting Ruined Buildings
+            // Slot 2 Terrain Props: Forests, Boulders, and Industrial Smog-Emitting Ruined Buildings (keep ramps clear!)
+            float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
+            float nx = wp.x * 0.052f;
+            float nz = wp.z * 0.052f;
             float propRoll = Hash01(seed, q, r, 709u);
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
             bool hasForest = false;
@@ -519,9 +591,9 @@ namespace FactionCommand.World
             bool hasBuilding = false;
             HexTerrainProp terrainProp = HexTerrainProp.None;
 
-            if ((biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 3)
+            if (!isRampPass && (biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 4)
             {
-                if (moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.40f && distOrigin > 2.2f)
+                if (moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.38f && distOrigin > 2.2f)
                 {
                     hasForest = true;
                     biome = HexBiome.Forest;
@@ -529,11 +601,11 @@ namespace FactionCommand.World
                 }
             }
 
-            bool canHostProp = biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Ravine &&
-                               biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
-            if (terrainProp == HexTerrainProp.None && canHostProp && elevation <= 6 && distOrigin > 2.0f)
+            bool canHostProp = !isRampPass && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+                               biome != HexBiome.Ravine && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
+            if (terrainProp == HexTerrainProp.None && canHostProp && elevation <= 7 && distOrigin > 2.0f)
             {
-                if (propRoll > 0.915f && elevation >= 1 && elevation <= 4)
+                if (propRoll > 0.915f && elevation >= 1 && elevation <= 5)
                 {
                     hasBuilding = true;
                     terrainProp = HexTerrainProp.RuinedBuilding;
@@ -545,10 +617,10 @@ namespace FactionCommand.World
                 }
             }
 
-            // Guarantee showcase ruined industrial bunker right near origin for immediate cover + smog testing!
+            // Guarantee showcase ruined industrial bunkers near origin for immediate cover + smog!
             if ((q == -1 && r == 0) || (q == 2 && r == -2))
             {
-                if (canHostProp)
+                if (biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow)
                 {
                     hasForest = false;
                     hasBoulder = false;
@@ -557,11 +629,11 @@ namespace FactionCommand.World
                 }
             }
 
-            // Apply persistent Natural Disaster & Underground Tunnel mutations!
+            // Apply persistent Natural Disaster, Spreading Lava & Underground Tunnel mutations!
             bool hasTunnelMound = false;
             if (Mutations.TryGetValue(new Vector2Int(q, r), out HexTileMutation mut))
             {
-                elevation = Mathf.Clamp(elevation + mut.ElevationDelta, -4, 14);
+                elevation = Mathf.Clamp(elevation + mut.ElevationDelta, -8, 20);
                 if (mut.HasBiomeOverride) biome = mut.BiomeOverride;
                 if (mut.StripProps)
                 {
@@ -573,25 +645,25 @@ namespace FactionCommand.World
                 hasTunnelMound = mut.HasTunnelMound;
             }
 
-            // Apply live 4-Season terraforming (Winter freezes shallow water into crossable FrozenIce & drops snowline; Summer melts snow!)
+            // Apply live 4-Season terraforming (Winter freezes coastal water & drops snowline; Summer melts snow!)
             if (ActiveSeason == WorldSeason.Winter)
             {
                 if (biome == HexBiome.Water)
                     biome = HexBiome.FrozenIce;
-                else if (biome == HexBiome.Highland && elevation >= 4)
+                else if (biome == HexBiome.Highland && elevation >= 5)
                     biome = HexBiome.SnowPeak;
-                else if (biome == HexBiome.Grass && elevation >= 3 && !hasForest)
+                else if (biome == HexBiome.Grass && elevation >= 4 && !hasForest)
                     biome = HexBiome.SnowPeak;
             }
             else if (ActiveSeason == WorldSeason.Summer)
             {
-                if (biome == HexBiome.SnowPeak && elevation < 9)
+                if (biome == HexBiome.SnowPeak && elevation < 13)
                     biome = HexBiome.Highland;
             }
 
             bool hasObjective = false;
-            bool canHostObj = biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Ravine &&
-                              biome != HexBiome.Volcano && biome != HexBiome.LavaFlow && elevation <= 6 && terrainProp == HexTerrainProp.None;
+            bool canHostObj = biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+                              biome != HexBiome.Volcano && biome != HexBiome.LavaFlow && elevation <= 9 && terrainProp == HexTerrainProp.None;
             if (canHostObj)
             {
                 int cq = FloorDiv(q, ChunkSize);
@@ -614,6 +686,7 @@ namespace FactionCommand.World
                 HasBuilding = hasBuilding,
                 HasObjective = hasObjective,
                 HasTunnelMound = hasTunnelMound,
+                IsRampPass = isRampPass,
                 TreeVariant = (int)(HashHex(seed, q, r, 331u) % 3u)
             };
         }

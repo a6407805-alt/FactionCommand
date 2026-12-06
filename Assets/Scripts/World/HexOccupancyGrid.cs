@@ -27,6 +27,149 @@ namespace FactionCommand.World
             return u;
         }
 
+        public static int MaxSlopeStep(UnitProfile profile)
+        {
+            if (profile == null) return 2;
+            if (profile.domainLayer != UnitDomainLayer.Ground) return 99;
+            return profile.unitClass == UnitClass.Tank ? 1 : 2;
+        }
+
+        public static string TraversalLimitLabel(UnitProfile profile)
+        {
+            if (profile == null) return "GROUND";
+            switch (profile.domainLayer)
+            {
+                case UnitDomainLayer.Air:          return "AIR (ALL TERRAIN)";
+                case UnitDomainLayer.Space:        return "ORBITAL (ALL TERRAIN)";
+                case UnitDomainLayer.Naval:        return "NAVAL (WATER/OCEAN ONLY)";
+                case UnitDomainLayer.Subterranean: return "TUNNEL (BENEATH LAND/CLIFFS)";
+                default:
+                    return profile.unitClass == UnitClass.Tank
+                        ? "MAX SLOPE ±1 LV (NO FOREST/LAVA)"
+                        : "MAX SLOPE ±2 LV (CLIMBS RAMPS)";
+            }
+        }
+
+        /// <summary>
+        /// Finds a slope-limited, terrain-respecting A* hex path from the unit's current hex to dest.
+        /// Tanks only climb ±1 level per hex (seeking gradual ramps); Infantry/Walkers climb ±2 levels;
+        /// Naval sticks to Water/Ocean; Underground tunnels under cliffs; Air &amp; Space fly directly!
+        /// </summary>
+        public bool FindTraversablePath(TacticalUnitController unit, Vector2Int dest, long seed, WorldBiomePreset preset,
+            out List<Vector2Int> path, out string reason)
+        {
+            path = null;
+            if (!CanPlaceUnit(unit, dest, unit.Facing, seed, preset, out reason))
+                return false;
+
+            Vector2Int start = unit.AnchorHex;
+            if (start == dest)
+            {
+                path = new List<Vector2Int>();
+                return true;
+            }
+
+            // Air & Space units soar straight over mountains, ravines, lava, and water!
+            if (unit.Profile.domainLayer == UnitDomainLayer.Air || unit.Profile.domainLayer == UnitDomainLayer.Space)
+            {
+                path = new List<Vector2Int> { dest };
+                reason = "DIRECT FLIGHT PATH";
+                return true;
+            }
+
+            int maxClimb = MaxSlopeStep(unit.Profile);
+            int distLimit = 18;
+            if (HexMath.HexDistance(start, dest) > distLimit)
+            {
+                reason = $"TOO FAR ({HexMath.HexDistance(start, dest)} HEXES — MAX {distLimit} HEXES PER ORDER)";
+                return false;
+            }
+
+            var open = new List<Vector2Int> { start };
+            var cameFrom = new Dictionary<Vector2Int, Vector2Int>();
+            var gScore = new Dictionary<Vector2Int, float> { [start] = 0f };
+            var fScore = new Dictionary<Vector2Int, float> { [start] = HexMath.HexDistance(start, dest) };
+            var closed = new HashSet<Vector2Int>();
+            int expanded = 0;
+
+            while (open.Count > 0 && expanded < 320)
+            {
+                int bestIdx = 0;
+                float bestF = fScore[open[0]];
+                for (int i = 1; i < open.Count; i++)
+                {
+                    float f = fScore[open[i]];
+                    if (f < bestF) { bestF = f; bestIdx = i; }
+                }
+
+                Vector2Int cur = open[bestIdx];
+                if (cur == dest)
+                {
+                    path = new List<Vector2Int>();
+                    Vector2Int step = dest;
+                    while (step != start)
+                    {
+                        path.Add(step);
+                        step = cameFrom[step];
+                    }
+                    path.Reverse();
+                    reason = $"VALID ROUTE ({path.Count} HEXES)";
+                    return true;
+                }
+
+                open.RemoveAt(bestIdx);
+                closed.Add(cur);
+                expanded++;
+
+                HexTileData curTile = HexMath.SampleTile(seed, preset, cur.x, cur.y);
+                for (int d = 0; d < 6; d++)
+                {
+                    Vector2Int nb = cur + HexMath.AxialDirections[d];
+                    if (closed.Contains(nb)) continue;
+                    if (HexMath.HexDistance(start, nb) > distLimit + 4) continue;
+
+                    HexTileData nbTile = HexMath.SampleTile(seed, preset, nb.x, nb.y);
+
+                    // Enforce unit traversal & slope climbing limitations!
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground)
+                    {
+                        if (nbTile.IsImpassableForGround) continue;
+                        if (unit.Profile.unitClass == UnitClass.Tank && nbTile.HasForest) continue;
+                        if (Mathf.Abs(nbTile.Elevation - curTile.Elevation) > maxClimb) continue;
+                    }
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
+                    {
+                        if (!nbTile.IsWaterNavigable) continue;
+                    }
+                    else if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
+                    {
+                        if (nbTile.IsImpassableForUnderground) continue;
+                    }
+
+                    // Avoid stepping through another unit on the same domain layer (except allowing destination check already passed)
+                    if (nb != dest && _cells.TryGetValue((nb.x, nb.y, unit.Profile.domainLayer), out TacticalUnitController blocker) && blocker != null && blocker != unit)
+                        continue;
+
+                    float stepCost = nbTile.IsRampPass ? 0.85f
+                                   : (nbTile.Biome == HexBiome.Swamp || nbTile.Biome == HexBiome.SandDune ? 1.35f : 1.0f);
+                    float tentativeG = gScore[cur] + stepCost;
+
+                    if (!gScore.TryGetValue(nb, out float prevG) || tentativeG < prevG)
+                    {
+                        cameFrom[nb] = cur;
+                        gScore[nb] = tentativeG;
+                        fScore[nb] = tentativeG + HexMath.HexDistance(nb, dest);
+                        if (!open.Contains(nb)) open.Add(nb);
+                    }
+                }
+            }
+
+            reason = unit.Profile.domainLayer == UnitDomainLayer.Ground
+                ? $"BLOCKED: NO TRAVERSABLE ROUTE FOR {unit.DisplayName.ToUpperInvariant()} (MAX SLOPE ±{maxClimb} LV) — USE A GRADUAL RAMP!"
+                : $"BLOCKED: NO CLEAR ROUTE TO ({dest.x},{dest.y}) FOR {unit.Profile.domainLayer.ToString().ToUpperInvariant()} UNIT";
+            return false;
+        }
+
         public bool CanPlaceUnit(TacticalUnitController unit, Vector2Int anchor, int facing, long seed, WorldBiomePreset preset, out string reason)
         {
             List<Vector2Int> footprint = HexMath.GetFootprintHexes(anchor, unit.Profile.footprint, facing);
