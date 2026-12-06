@@ -36,8 +36,15 @@ namespace FactionCommand.EditorTools
 
             PlayerSettings.companyName = "FactionCommand";
             PlayerSettings.productName = "FactionCommand";
-            PlayerSettings.bundleVersion = "0.1.0";
+            PlayerSettings.bundleVersion = "0.1.1";
             PlayerSettings.runInBackground = true;
+            PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            PlayerSettings.defaultIsNativeResolution = false;
+            PlayerSettings.defaultScreenWidth = 1600;
+            PlayerSettings.defaultScreenHeight = 900;
+            PlayerSettings.resizableWindow = true;
+
+            EnsureUrpTemplateMaterials();
 
             Directory.CreateDirectory("Assets/Scenes");
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -67,6 +74,69 @@ namespace FactionCommand.EditorTools
         {
             SetupMainMenuScene();
             EditorApplication.Exit(0);
+        }
+
+        private static void EnsureUrpTemplateMaterials()
+        {
+            Directory.CreateDirectory("Assets/Resources");
+            Shader litShader = Shader.Find("Universal Render Pipeline/Lit");
+            if (litShader == null)
+            {
+                Debug.LogError("[FactionCommandSceneSetup] Universal Render Pipeline/Lit shader not found!");
+                return;
+            }
+
+            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitBase.mat", litShader, emissive: false);
+            CreateOrUpdateTemplateMat("Assets/Resources/FC_UrpLitEmissive.mat", litShader, emissive: true);
+
+            // Also add Universal Render Pipeline/Lit to GraphicsSettings Always Included Shaders so Unity never strips it
+            var graphicsAsset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (graphicsAsset != null && graphicsAsset.Length > 0)
+            {
+                var so = new SerializedObject(graphicsAsset[0]);
+                var prop = so.FindProperty("m_AlwaysIncludedShaders");
+                if (prop != null && prop.isArray)
+                {
+                    bool exists = false;
+                    for (int i = 0; i < prop.arraySize; i++)
+                    {
+                        if (prop.GetArrayElementAtIndex(i).objectReferenceValue == litShader)
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists)
+                    {
+                        int idx = prop.arraySize;
+                        prop.InsertArrayElementAtIndex(idx);
+                        prop.GetArrayElementAtIndex(idx).objectReferenceValue = litShader;
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
+            }
+        }
+
+        private static void CreateOrUpdateTemplateMat(string assetPath, Shader shader, bool emissive)
+        {
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+            if (mat == null)
+            {
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, assetPath);
+            }
+            else
+            {
+                mat.shader = shader;
+            }
+            mat.SetColor("_BaseColor", new Color(0.5f, 0.5f, 0.5f, 1f));
+            if (emissive)
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", new Color(0.2f, 0.5f, 0.9f, 1f));
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            }
+            EditorUtility.SetDirty(mat);
         }
     }
 }

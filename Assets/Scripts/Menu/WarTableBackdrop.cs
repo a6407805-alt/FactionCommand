@@ -46,52 +46,47 @@ namespace FactionCommand.Menu
             switch (screen)
             {
                 case MenuScreen.Main:
-                    // Iconic Halo/UaW wide vista: orbital ring & planet looming cleanly behind the central menu
-                    _targetOrbitBase = 14f;
-                    _targetPitch = 11f;
-                    _targetDistance = 22.5f;
-                    _targetFocus = new Vector3(0f, 3.6f, 2.5f);
-                    _idleDriftSpeed = 1.4f;
+                    // Halo: Reach left-rail framing: shift focus left so the planet, orbital ring & war table shine cleanly on the right 72%
+                    _targetOrbitBase = -14f;
+                    _targetPitch = 14f;
+                    _targetDistance = 24f;
+                    _targetFocus = new Vector3(-5.8f, 4.4f, 4.0f);
+                    _idleDriftSpeed = 0.7f;
                     break;
                 case MenuScreen.Campaign:
-                    // Swoop up toward the planet & orbital theater for mission selection
-                    _targetOrbitBase = -16f;
-                    _targetPitch = 6f;
-                    _targetDistance = 20f;
-                    _targetFocus = new Vector3(-3.2f, 5.4f, 6f);
-                    _idleDriftSpeed = 0.8f;
+                    _targetOrbitBase = -28f;
+                    _targetPitch = 8f;
+                    _targetDistance = 21f;
+                    _targetFocus = new Vector3(-4.2f, 5.8f, 6.5f);
+                    _idleDriftSpeed = 0.6f;
                     break;
                 case MenuScreen.Multiplayer:
-                    // Fleet & relay orbital sweep
-                    _targetOrbitBase = 42f;
+                    _targetOrbitBase = 24f;
                     _targetPitch = 16f;
                     _targetDistance = 24f;
-                    _targetFocus = new Vector3(2.8f, 4.2f, 3.5f);
-                    _idleDriftSpeed = 1.2f;
+                    _targetFocus = new Vector3(-3.0f, 4.5f, 3.5f);
+                    _idleDriftSpeed = 0.9f;
                     break;
                 case MenuScreen.Skirmish:
-                    // Swoop down over the illuminated 3D tactical war-table & opposing squads
-                    _targetOrbitBase = 32f;
+                    _targetOrbitBase = 20f;
                     _targetPitch = 34f;
-                    _targetDistance = 18.5f;
-                    _targetFocus = new Vector3(0f, 0.9f, 0f);
-                    _idleDriftSpeed = 3.2f;
+                    _targetDistance = 19.5f;
+                    _targetFocus = new Vector3(-3.5f, 1.0f, 0f);
+                    _idleDriftSpeed = 2.2f;
                     break;
                 case MenuScreen.Factions:
-                    // Close angled hero view on the miniature squads
-                    _targetOrbitBase = -38f;
+                    _targetOrbitBase = -32f;
                     _targetPitch = 26f;
-                    _targetDistance = 15.5f;
-                    _targetFocus = new Vector3(-2.5f, 1.1f, -0.5f);
-                    _idleDriftSpeed = 2.4f;
+                    _targetDistance = 16.5f;
+                    _targetFocus = new Vector3(-4.2f, 1.1f, -0.5f);
+                    _idleDriftSpeed = 1.8f;
                     break;
                 case MenuScreen.Settings:
-                    // Calm tactical overview
-                    _targetOrbitBase = -10f;
+                    _targetOrbitBase = -18f;
                     _targetPitch = 24f;
-                    _targetDistance = 23f;
-                    _targetFocus = new Vector3(0f, 2.2f, 0f);
-                    _idleDriftSpeed = 0.9f;
+                    _targetDistance = 23.5f;
+                    _targetFocus = new Vector3(-4.0f, 2.4f, 0f);
+                    _idleDriftSpeed = 0.6f;
                     break;
                 case MenuScreen.TabletopStaging:
                     _targetPitch = 40f;
@@ -294,8 +289,8 @@ namespace FactionCommand.Menu
             GameObject planetGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             planetGo.name = "OrbitalPlanet";
             planetGo.transform.SetParent(_orbitalRoot, false);
-            planetGo.transform.position = new Vector3(-10f, 16f, 86f);
-            planetGo.transform.localScale = new Vector3(58f, 58f, 58f);
+            planetGo.transform.position = new Vector3(16f, 14f, 88f);
+            planetGo.transform.localScale = new Vector3(54f, 54f, 54f);
             planetGo.GetComponent<Renderer>().sharedMaterial = matPlanet;
             Destroy(planetGo.GetComponent<Collider>());
             _planet = planetGo.transform;
@@ -303,8 +298,8 @@ namespace FactionCommand.Menu
             // 2. Iconic Halo-inspired tilted orbital ring megastructure
             var ringPivot = new GameObject("OrbitalRingPivot").transform;
             ringPivot.SetParent(_orbitalRoot, false);
-            ringPivot.position = new Vector3(24f, 18f, 74f);
-            ringPivot.rotation = Quaternion.Euler(24f, -18f, 34f);
+            ringPivot.position = new Vector3(36f, 16f, 74f);
+            ringPivot.rotation = Quaternion.Euler(26f, -22f, 32f);
 
             _orbitalRing = new GameObject("OrbitalRing").transform;
             _orbitalRing.SetParent(ringPivot, false);

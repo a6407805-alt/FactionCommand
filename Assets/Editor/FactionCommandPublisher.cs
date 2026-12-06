@@ -132,10 +132,9 @@ namespace FactionCommand.EditorTools
         {
             try
             {
-                if (_cliTmpTriggered || !File.Exists(FactionCommandSceneSetup.MainMenuScenePath))
-                    FactionCommandSceneSetup.SetupMainMenuScene();
+                FactionCommandSceneSetup.SetupMainMenuScene();
 
-                const string cliVersion = "0.1.0";
+                const string cliVersion = "0.1.1";
                 if (Directory.Exists(BuildDir)) Directory.Delete(BuildDir, true);
                 Directory.CreateDirectory(BuildDir);
                 PlayerSettings.bundleVersion = cliVersion;

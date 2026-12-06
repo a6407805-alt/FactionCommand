@@ -92,6 +92,142 @@ namespace FactionCommand.Menu
         }
 
         /// <summary>
+        /// Halo: Reach inspired left-rail menu item:
+        /// Left-aligned crisp uppercase label, glowing vertical selection bar on left, subtle glass highlight band,
+        /// smooth horizontal slide on hover, and live hover callback for the Reach tooltip box.
+        /// </summary>
+        public static UnityEngine.UI.Button CreateReachMenuItem(string name, Transform parent, string label,
+            Action onClick, Action onHover = null, float height = 56f, float fontSize = 27f, bool muted = false)
+        {
+            RectTransform rt = CreateRect(name, parent);
+            UnityEngine.UI.LayoutElement le = rt.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+            le.preferredHeight = height;
+            le.minHeight = height;
+
+            // Hit area + Reach luminous highlight band
+            UnityEngine.UI.Image band = rt.gameObject.AddComponent<UnityEngine.UI.Image>();
+            band.color = FactionCommandPalette.UiTransparent;
+            band.raycastTarget = true;
+
+            // Crisp top & bottom hairline accents on hover
+            UnityEngine.UI.Image topHair = CreatePanel("TopHair", rt, FactionCommandPalette.UiTransparent);
+            topHair.rectTransform.anchorMin = new Vector2(0f, 1f);
+            topHair.rectTransform.anchorMax = new Vector2(1f, 1f);
+            topHair.rectTransform.pivot = new Vector2(0.5f, 1f);
+            topHair.rectTransform.sizeDelta = new Vector2(0f, 1.5f);
+
+            UnityEngine.UI.Image botHair = CreatePanel("BotHair", rt, FactionCommandPalette.UiTransparent);
+            botHair.rectTransform.anchorMin = new Vector2(0f, 0f);
+            botHair.rectTransform.anchorMax = new Vector2(1f, 0f);
+            botHair.rectTransform.pivot = new Vector2(0.5f, 0f);
+            botHair.rectTransform.sizeDelta = new Vector2(0f, 1.5f);
+
+            // Signature Halo: Reach vertical glowing indicator bar on the left edge
+            UnityEngine.UI.Image leftBar = CreatePanel("LeftBar", rt, FactionCommandPalette.UiTransparent);
+            leftBar.rectTransform.anchorMin = new Vector2(0f, 0.1f);
+            leftBar.rectTransform.anchorMax = new Vector2(0f, 0.9f);
+            leftBar.rectTransform.pivot = new Vector2(0f, 0.5f);
+            leftBar.rectTransform.sizeDelta = new Vector2(5f, 0f);
+
+            // Left-aligned uppercase text
+            Color restColor = muted ? FactionCommandPalette.MutedAsh : FactionCommandPalette.IvoryLight;
+            TextMeshProUGUI txt = CreateText("Label", rt, label, fontSize, restColor, FontStyles.Bold, TextAlignmentOptions.MidlineLeft);
+            txt.characterSpacing = 5.5f;
+            StretchFill(txt.rectTransform, 26f, 2f, 16f, 2f);
+
+            UnityEngine.UI.Button btn = rt.gameObject.AddComponent<UnityEngine.UI.Button>();
+            btn.targetGraphic = band;
+            btn.transition = UnityEngine.UI.Selectable.Transition.None;
+
+            ReachItemAnimator anim = rt.gameObject.AddComponent<ReachItemAnimator>();
+            anim.Init(band, leftBar, topHair, botHair, txt, restColor, onHover);
+
+            if (onClick != null)
+            {
+                btn.onClick.AddListener(() =>
+                {
+                    anim.TriggerFlash();
+                    Audio?.PlayConfirm();
+                    onClick();
+                });
+            }
+            return btn;
+        }
+
+        private sealed class ReachItemAnimator : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
+        {
+            private UnityEngine.UI.Image _band, _leftBar, _topHair, _botHair;
+            private TextMeshProUGUI _txt;
+            private Color _restColor;
+            private Action _onHover;
+            private float _blend;
+            private float _flash;
+            private bool _hovered;
+            private bool _pressed;
+
+            public void Init(UnityEngine.UI.Image band, UnityEngine.UI.Image leftBar, UnityEngine.UI.Image topHair,
+                UnityEngine.UI.Image botHair, TextMeshProUGUI txt, Color restColor, Action onHover)
+            {
+                _band = band;
+                _leftBar = leftBar;
+                _topHair = topHair;
+                _botHair = botHair;
+                _txt = txt;
+                _restColor = restColor;
+                _onHover = onHover;
+            }
+
+            public void TriggerFlash() => _flash = 1f;
+
+            public void OnPointerEnter(PointerEventData eventData)
+            {
+                _hovered = true;
+                Audio?.PlayHover();
+                _onHover?.Invoke();
+            }
+
+            public void OnPointerExit(PointerEventData eventData)
+            {
+                _hovered = false;
+                _pressed = false;
+            }
+
+            public void OnPointerDown(PointerEventData eventData) => _pressed = true;
+            public void OnPointerUp(PointerEventData eventData) => _pressed = false;
+
+            private void Update()
+            {
+                float dt = Time.unscaledDeltaTime;
+                _blend = Mathf.MoveTowards(_blend, _hovered ? 1f : 0f, dt * 10f);
+                if (_flash > 0f) _flash = Mathf.Max(0f, _flash - dt * 4.5f);
+
+                float glow = Mathf.Clamp01(_blend + _flash * 0.8f);
+
+                if (_band != null)
+                {
+                    Color fill = Color.Lerp(FactionCommandPalette.HaloBlue, FactionCommandPalette.BrassBright, _flash);
+                    _band.color = FactionCommandPalette.WithAlpha(fill, glow * (_pressed ? 0.30f : 0.20f));
+                }
+                if (_leftBar != null)
+                {
+                    Color barCol = Color.Lerp(FactionCommandPalette.HaloIce, FactionCommandPalette.BrassBright, _flash);
+                    _leftBar.color = FactionCommandPalette.WithAlpha(barCol, glow);
+                }
+                if (_topHair != null) _topHair.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, glow * 0.55f);
+                if (_botHair != null) _botHair.color = FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, glow * 0.35f);
+
+                if (_txt != null)
+                {
+                    Color c = Color.Lerp(_restColor, FactionCommandPalette.HaloIce, _blend);
+                    if (_flash > 0.01f) c = Color.Lerp(c, FactionCommandPalette.BrassBright, _flash);
+                    _txt.color = c;
+                    float leftPad = Mathf.Lerp(26f, 40f, _blend);
+                    _txt.rectTransform.offsetMin = new Vector2(leftPad, 2f);
+                }
+            }
+        }
+
+        /// <summary>
         /// Halo / Universe at War style central typographic menu word:
         /// Clean glowing hover sweep, animated flanking chevrons, subtle scale lift, and click pulse.
         /// </summary>

@@ -96,6 +96,12 @@ namespace FactionCommand.Menu
         private UnityEngine.UI.Button _mpReadyButton;
         private UnityEngine.UI.Button _mpDisconnectButton;
 
+        // Halo: Reach left-rail hover description
+        private TextMeshProUGUI _reachTipTitle;
+        private TextMeshProUGUI _reachTipBody;
+        private bool _screenshotPending;
+        private string _screenshotPath;
+        private float _screenshotTimer;
         // Factions browser ref
         private TextMeshProUGUI _factionsListText;
 
@@ -143,6 +149,18 @@ namespace FactionCommand.Menu
 
             BuildAllUi();
             ShowScreen(MenuScreen.Main, instant: true);
+
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], "--screenshot", StringComparison.OrdinalIgnoreCase))
+                {
+                    _screenshotPending = true;
+                    _screenshotPath = args[i + 1];
+                    _screenshotTimer = 1.6f;
+                    break;
+                }
+            }
         }
 
         private void OnDestroy()
@@ -156,9 +174,37 @@ namespace FactionCommand.Menu
 
         private void Update()
         {
+            if (_screenshotPending)
+            {
+                _screenshotTimer -= Time.unscaledDeltaTime;
+                if (_screenshotTimer <= 0f)
+                {
+                    _screenshotPending = false;
+                    StartCoroutine(CaptureScreenshotAndQuit(_screenshotPath));
+                }
+            }
+
             Keyboard kb = Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
                 HandleEscapeKey();
+        }
+
+        private System.Collections.IEnumerator CaptureScreenshotAndQuit(string outputPath)
+        {
+            yield return new WaitForEndOfFrame();
+            try
+            {
+                string dir = Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                Texture2D tex = ScreenCapture.CaptureScreenshotAsTexture();
+                File.WriteAllBytes(outputPath, tex.EncodeToPNG());
+                Destroy(tex);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[MainMenuController] Screenshot capture failed: " + ex);
+            }
+            Application.Quit();
         }
 
         private void HandleEscapeKey()
@@ -198,104 +244,138 @@ namespace FactionCommand.Menu
             _pauseOverlay.SetActive(false);
         }
 
-        // ==================================================================== CENTRAL HALO / UAW MAIN MENU
+        // ==================================================================== HALO: REACH LEFT-RAIL MAIN MENU
         private MenuUiKit.MenuPageAnimator BuildCentralMainMenu(Transform parent)
         {
-            RectTransform root = MenuUiKit.CreateRect("CentralMainMenu", parent);
+            RectTransform root = MenuUiKit.CreateRect("ReachMainMenu", parent);
             MenuUiKit.StretchFill(root);
 
-            // Soft centered atmospheric vignette behind menu words (lets the orbital planet & ring shine!)
-            UnityEngine.UI.Image centerScrim = MenuUiKit.CreatePanel("CenterColumnScrim", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.56f), FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.25f), 1f);
-            centerScrim.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
-            centerScrim.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
-            centerScrim.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-            centerScrim.rectTransform.anchoredPosition = new Vector2(0f, 12f);
-            centerScrim.rectTransform.sizeDelta = new Vector2(680f, 640f);
+            // Sleek Halo: Reach left vertical smoked-glass rail (leaves the entire right 74% open for the 3D vista!)
+            UnityEngine.UI.Image rail = MenuUiKit.CreatePanel("ReachLeftRail", root, FactionCommandPalette.ReachRailBg);
+            rail.rectTransform.anchorMin = new Vector2(0f, 0f);
+            rail.rectTransform.anchorMax = new Vector2(0f, 1f);
+            rail.rectTransform.pivot = new Vector2(0f, 0.5f);
+            rail.rectTransform.sizeDelta = new Vector2(490f, 0f);
 
-            RectTransform stack = MenuUiKit.CreateRect("CentralStack", centerScrim.transform);
-            MenuUiKit.StretchFill(stack, 48f, 36f, 48f, 38f);
+            // Crisp vertical Halo: Reach right-edge divider line
+            UnityEngine.UI.Image rightEdge = MenuUiKit.CreatePanel("RailRightDivider", rail.transform, FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.52f));
+            rightEdge.rectTransform.anchorMin = new Vector2(1f, 0f);
+            rightEdge.rectTransform.anchorMax = new Vector2(1f, 1f);
+            rightEdge.rectTransform.pivot = new Vector2(1f, 0.5f);
+            rightEdge.rectTransform.sizeDelta = new Vector2(2f, 0f);
+
+            // Inner vertical layout inside the left rail
+            RectTransform stack = MenuUiKit.CreateRect("ReachStack", rail.transform);
+            MenuUiKit.StretchFill(stack, 0f, 28f, 4f, 44f);
             UnityEngine.UI.VerticalLayoutGroup vlg = stack.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            vlg.spacing = 10f;
-            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.spacing = 6f;
+            vlg.childAlignment = TextAnchor.UpperLeft;
             vlg.childControlWidth = true;
             vlg.childControlHeight = true;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
 
-            // Title Emblem Header
-            TextMeshProUGUI kicker = MenuUiKit.CreateText("Kicker", stack, "ORBITAL TABLETOP WARGAME ENGINE", 13f, FactionCommandPalette.HaloBlue, FontStyles.Bold, TextAlignmentOptions.Center);
-            kicker.characterSpacing = 9f;
-            kicker.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
+            // Top-left wordmark block
+            RectTransform headerBox = MenuUiKit.CreateRect("TitleBlock", stack);
+            headerBox.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 132f;
+            UnityEngine.UI.VerticalLayoutGroup hVlg = headerBox.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            hVlg.padding = new RectOffset(28, 24, 0, 8);
+            hVlg.spacing = 4f;
+            hVlg.childControlWidth = true;
+            hVlg.childControlHeight = true;
+            hVlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI titleMain = MenuUiKit.CreateText("GameTitle", stack, "FACTION COMMAND", 46f, FactionCommandPalette.IvoryLight, FontStyles.Bold, TextAlignmentOptions.Center);
-            titleMain.characterSpacing = 10f;
-            titleMain.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 62f;
+            TextMeshProUGUI kicker = MenuUiKit.CreateText("Kicker", headerBox, "ORBITAL TABLETOP WARGAME", 12f, FactionCommandPalette.HaloBlue, FontStyles.Bold);
+            kicker.characterSpacing = 6f;
+            kicker.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
 
-            // Horizon accent bar
-            UnityEngine.UI.Image horizon = MenuUiKit.CreatePanel("HorizonLine", stack, FactionCommandPalette.BrassGold);
-            horizon.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 2f;
+            TextMeshProUGUI titleTop = MenuUiKit.CreateText("TitleTop", headerBox, "FACTION", 42f, FactionCommandPalette.IvoryLight, FontStyles.Bold);
+            titleTop.characterSpacing = 7f;
+            titleTop.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 44f;
 
-            // Spacer
-            RectTransform gap = MenuUiKit.CreateRect("HeaderGap", stack);
-            gap.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 16f;
+            TextMeshProUGUI titleSub = MenuUiKit.CreateText("TitleSub", headerBox, "COMMAND", 32f, FactionCommandPalette.BrassGold, FontStyles.Bold);
+            titleSub.characterSpacing = 8f;
+            titleSub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 36f;
 
-            // EXACT REQUESTED ORDER: CAMPAIGN -> MULTIPLAYER -> SKIRMISH -> SETTINGS
-            MenuUiKit.CreateHaloMenuWord("WordCampaign", stack, "CAMPAIGN", "OPERATIONS · SELECT MISSION & FACTION", () =>
-            {
-                RefreshCampaignPreview();
-                ShowScreen(MenuScreen.Campaign);
-            });
+            UnityEngine.UI.Image ruleTop = MenuUiKit.CreatePanel("HeaderRule", headerBox, FactionCommandPalette.WithAlpha(FactionCommandPalette.BrassGold, 0.75f));
+            ruleTop.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 2f;
 
-            MenuUiKit.CreateHaloMenuWord("WordMultiplayer", stack, "MULTIPLAYER", "HAMACHI · RADMIN VPN · DIRECT IP", () =>
-            {
-                _vpn.RefreshAdapters();
-                RefreshMultiplayerUi();
-                ShowScreen(MenuScreen.Multiplayer);
-            });
+            RectTransform topGap = MenuUiKit.CreateRect("TopGap", stack);
+            topGap.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
 
-            MenuUiKit.CreateHaloMenuWord("WordSkirmish", stack, "SKIRMISH", "CUSTOM FACTION BATTLES · ARMY POINTS", () =>
-            {
-                RefreshSkirmishPreview();
-                ShowScreen(MenuScreen.Skirmish);
-            });
+            // EXACT HALO: REACH LEFT-RAIL ORDER PER USER MARKUP:
+            // CAMPAIGN -> MULTIPLAYER -> SKIRMISH -> SETTINGS -> [divider] -> CUSTOM FACTIONS -> QUIT
+            MenuUiKit.CreateReachMenuItem("ItemCampaign", stack, "CAMPAIGN",
+                () => { RefreshCampaignPreview(); ShowScreen(MenuScreen.Campaign); },
+                () => SetReachTip("CAMPAIGN OPERATIONS", "Deploy your chosen faction across five escalating narrative war-table missions."));
 
-            MenuUiKit.CreateHaloMenuWord("WordSettings", stack, "SETTINGS", "DISPLAY · GRAPHICS · AUDIO · VPN PORT", () =>
-            {
-                OpenSettings(MenuScreen.Main);
-            });
+            MenuUiKit.CreateReachMenuItem("ItemMultiplayer", stack, "MULTIPLAYER",
+                () => { _vpn.RefreshAdapters(); RefreshMultiplayerUi(); ShowScreen(MenuScreen.Multiplayer); },
+                () => SetReachTip("HAMACHI / RADMIN VPN MULTIPLAYER", "Host or join direct TCP/IP tabletop battles over Radmin VPN (26.x.x.x), Hamachi (25.x.x.x), or LAN."));
 
-            // Minimal Halo-style bottom telemetry bar (Factions count, VPN IP, Quit)
-            UnityEngine.UI.Image bottomStrip = MenuUiKit.CreatePanel("BottomStrip", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.CosmicAbyss, 0.72f), FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.28f), 1f);
-            bottomStrip.rectTransform.anchorMin = new Vector2(0f, 0f);
-            bottomStrip.rectTransform.anchorMax = new Vector2(1f, 0f);
-            bottomStrip.rectTransform.pivot = new Vector2(0.5f, 0f);
-            bottomStrip.rectTransform.sizeDelta = new Vector2(0f, 54f);
+            MenuUiKit.CreateReachMenuItem("ItemSkirmish", stack, "SKIRMISH",
+                () => { RefreshSkirmishPreview(); ShowScreen(MenuScreen.Skirmish); },
+                () => SetReachTip("SKIRMISH BATTLE", "Configure custom faction vs. faction matchups, army point limits (500-2000 PTS), and battlefield tables."));
 
-            UnityEngine.UI.HorizontalLayoutGroup bhlg = bottomStrip.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-            bhlg.padding = new RectOffset(36, 36, 8, 8);
-            bhlg.spacing = 18f;
-            bhlg.childAlignment = TextAnchor.MiddleLeft;
-            bhlg.childControlWidth = true;
-            bhlg.childControlHeight = true;
-            bhlg.childForceExpandWidth = false;
+            MenuUiKit.CreateReachMenuItem("ItemSettings", stack, "SETTINGS",
+                () => OpenSettings(MenuScreen.Main),
+                () => SetReachTip("SETTINGS & CONTROLS", "Adjust windowed/fullscreen display, resolution, graphics quality, audio levels, and default VPN port."));
 
-            TextMeshProUGUI telemetry = MenuUiKit.CreateText("Telemetry", bottomStrip.transform,
-                $"v{Application.version}   ·   FACTIONS LOADED: {FactionLoader.GetAll().Count}   ·   PRIMARY IP: {_vpn.PrimaryHostAddress()}",
-                13f, FactionCommandPalette.HaloIce, FontStyles.Bold);
-            telemetry.characterSpacing = 2f;
-            telemetry.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            // Subtle Reach horizontal divider before utility items
+            RectTransform sepWrap = MenuUiKit.CreateRect("SeparatorWrap", stack);
+            sepWrap.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
+            UnityEngine.UI.Image sepLine = MenuUiKit.CreatePanel("SepLine", sepWrap, FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.30f));
+            sepLine.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+            sepLine.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+            sepLine.rectTransform.offsetMin = new Vector2(26f, -0.5f);
+            sepLine.rectTransform.offsetMax = new Vector2(-26f, 0.5f);
 
-            UnityEngine.UI.Button facBtn = MenuUiKit.CreateButton("FooterFactions", bottomStrip.transform, "CUSTOM FACTIONS", () =>
-            {
-                RefreshFactionsText();
-                ShowScreen(MenuScreen.Factions);
-            }, primary: false, height: 36f, fontSize: 13f);
-            facBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 210f;
+            MenuUiKit.CreateReachMenuItem("ItemCustomFactions", stack, "CUSTOM FACTIONS",
+                () => { RefreshFactionsText(); ShowScreen(MenuScreen.Factions); },
+                () => SetReachTip("CUSTOM FACTION PACKS", $"Browse {FactionLoader.GetAll().Count} loaded faction(s) and drop your own .glb + faction.json armies into your local Factions folder."),
+                height: 50f, fontSize: 22f);
 
-            UnityEngine.UI.Button quitBtn = MenuUiKit.CreateButton("FooterQuit", bottomStrip.transform, "QUIT TO DESKTOP", QuitGame, primary: false, height: 36f, fontSize: 13f, isBack: true);
-            quitBtn.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 195f;
+            MenuUiKit.CreateReachMenuItem("ItemQuit", stack, "QUIT",
+                QuitGame,
+                () => SetReachTip("EXIT TO DESKTOP", "Close FactionCommand and shut down any active local VPN lobby."),
+                height: 46f, fontSize: 20f, muted: true);
+
+            // Flexible spacer pushes the Reach live tooltip & telemetry cleanly to the bottom of the left rail
+            RectTransform flex = MenuUiKit.CreateRect("FlexSpacer", stack);
+            flex.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleHeight = 1f;
+
+            // Live Halo: Reach hover briefing card at bottom of left rail
+            RectTransform tipWrap = MenuUiKit.CreateRect("TipWrap", stack);
+            tipWrap.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 148f;
+            UnityEngine.UI.Image tipCard = MenuUiKit.CreatePanel("ReachTipCard", tipWrap, FactionCommandPalette.WithAlpha(FactionCommandPalette.CommandSteel, 0.55f), FactionCommandPalette.WithAlpha(FactionCommandPalette.HaloBlue, 0.25f), 1f);
+            MenuUiKit.StretchFill(tipCard.rectTransform, 24f, 6f, 24f, 6f);
+
+            UnityEngine.UI.VerticalLayoutGroup tipVlg = tipCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            tipVlg.padding = new RectOffset(16, 16, 12, 12);
+            tipVlg.spacing = 6f;
+            tipVlg.childControlWidth = true;
+            tipVlg.childControlHeight = true;
+            tipVlg.childForceExpandHeight = false;
+
+            _reachTipTitle = MenuUiKit.CreateText("TipTitle", tipCard.transform, "CAMPAIGN OPERATIONS", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold);
+            _reachTipTitle.characterSpacing = 3f;
+            _reachTipTitle.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
+
+            _reachTipBody = MenuUiKit.CreateText("TipBody", tipCard.transform, "Deploy your chosen faction across five escalating narrative war-table missions.", 13f, FactionCommandPalette.MutedAsh);
+            _reachTipBody.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 62f;
+
+            TextMeshProUGUI telemetry = MenuUiKit.CreateText("Telemetry", tipCard.transform,
+                $"v{Application.version}  ·  FACTIONS: {FactionLoader.GetAll().Count}  ·  IP: {_vpn.PrimaryHostAddress()}",
+                11f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold);
+            telemetry.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
 
             return root.gameObject.AddComponent<MenuUiKit.MenuPageAnimator>();
+        }
+
+        private void SetReachTip(string title, string body)
+        {
+            if (_reachTipTitle != null) _reachTipTitle.text = title;
+            if (_reachTipBody != null) _reachTipBody.text = body;
         }
 
         // ==================================================================== CAMPAIGN (MISSIONS + FACTION)
@@ -1014,10 +1094,12 @@ namespace FactionCommand.Menu
             RectTransform root = MenuUiKit.CreateRect(name, parent);
             MenuUiKit.StretchFill(root);
 
+            // Halo: Reach style left-anchored drawer panel so the 3D orbital backdrop stays alive on the right
             UnityEngine.UI.Image card = MenuUiKit.CreatePanel("Card", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
-            card.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
-            card.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
-            card.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            card.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+            card.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+            card.rectTransform.pivot = new Vector2(0f, 0.5f);
+            card.rectTransform.anchoredPosition = new Vector2(56f, 0f);
             card.rectTransform.sizeDelta = new Vector2(width, height);
 
             UnityEngine.UI.VerticalLayoutGroup vlg = card.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();

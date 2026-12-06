@@ -11,7 +11,7 @@ namespace FactionCommand.Core
     /// </summary>
     public static class GameSettings
     {
-        private const string Prefix = "FactionCommand.Settings.";
+        private const string Prefix = "FactionCommand.Settings.v2.";
 
         public static readonly string[] DisplayModeNames = { "FULLSCREEN", "BORDERLESS WINDOW", "WINDOWED" };
         private static readonly FullScreenMode[] DisplayModes =
@@ -28,8 +28,8 @@ namespace FactionCommand.Core
         public static float CameraSensitivity = 1f;
         public static bool EdgeScroll = true;
 
-        public static int DisplayMode = 1;       // borderless default
-        public static int ResolutionIndex = -1;  // -1 = desktop resolution
+        public static int DisplayMode = 2;       // always start in Windowed mode by default
+        public static int ResolutionIndex = -1;  // -1 = default 1600x900 window / desktop
         public static int Quality = -1;          // -1 = project default
         public static bool VSync = true;
         public static int FrameCapIndex = 1;     // 60 FPS when VSync is off
@@ -46,7 +46,7 @@ namespace FactionCommand.Core
         private static void Boot()
         {
             Load();
-            Apply(false);
+            Apply(true);
         }
 
         public static void Load()
@@ -57,7 +57,7 @@ namespace FactionCommand.Core
             CameraSensitivity = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "CamSens", 1f), 0.25f, 3f);
             EdgeScroll = PlayerPrefs.GetInt(Prefix + "EdgeScroll", 1) == 1;
 
-            DisplayMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "DisplayMode", 1), 0, DisplayModes.Length - 1);
+            DisplayMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "DisplayMode", 2), 0, DisplayModes.Length - 1);
             ResolutionIndex = PlayerPrefs.GetInt(Prefix + "Resolution", -1);
             Quality = PlayerPrefs.GetInt(Prefix + "Quality", -1);
             VSync = PlayerPrefs.GetInt(Prefix + "VSync", 1) == 1;
@@ -98,7 +98,7 @@ namespace FactionCommand.Core
             SfxVolume = 0.9f;
             CameraSensitivity = 1f;
             EdgeScroll = true;
-            DisplayMode = 1;
+            DisplayMode = 2;
             ResolutionIndex = -1;
             Quality = Mathf.Max(0, QualitySettings.names.Length - 1);
             VSync = true;
@@ -173,9 +173,19 @@ namespace FactionCommand.Core
                 FullScreenMode mode = DisplayModes[Mathf.Clamp(DisplayMode, 0, DisplayModes.Length - 1)];
                 Resolution[] res = Resolutions();
                 if (ResolutionIndex >= 0 && ResolutionIndex < res.Length)
+                {
                     Screen.SetResolution(res[ResolutionIndex].width, res[ResolutionIndex].height, mode);
+                }
+                else if (mode == FullScreenMode.Windowed)
+                {
+                    int w = Mathf.Min(1600, Mathf.Max(1280, Display.main.systemWidth - 140));
+                    int h = Mathf.Min(900, Mathf.Max(720, Display.main.systemHeight - 140));
+                    Screen.SetResolution(w, h, FullScreenMode.Windowed);
+                }
                 else
+                {
                     Screen.SetResolution(Display.main.systemWidth, Display.main.systemHeight, mode);
+                }
             }
 #endif
             OnSettingsChanged?.Invoke();

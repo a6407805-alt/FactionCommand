@@ -5,8 +5,8 @@ namespace FactionCommand.Core
 {
     /// <summary>
     /// Single source of truth for all colors and URP material creation across FactionCommand.
-    /// Art Bible: Halo / Universe at War orbital command deck — deep cosmic slate and luminous cyan-blue
-    /// atmospheric horizons paired with forged brass gold and holographic tactical teal.
+    /// Clones serialized URP Lit template materials from Assets/Resources/ so Unity never strips
+    /// Universal Render Pipeline/Lit (or its _EMISSION variant) in standalone Windows builds.
     /// </summary>
     public static class FactionCommandPalette
     {
@@ -16,9 +16,9 @@ namespace FactionCommand.Core
         public static readonly Color CommandSteel   = Hex("#1D2939");
         public static readonly Color PanelRaised    = Hex("#28394F");
 
-        // Halo-inspired luminous accents + Universe at War metallic brass & teal
+        // Halo: Reach steel-blue & ice highlights + Universe at War brass & tactical teal
         public static readonly Color HaloBlue       = Hex("#4DA8FF");
-        public static readonly Color HaloIce        = Hex("#B8E1FF");
+        public static readonly Color HaloIce        = Hex("#C4E4FF");
         public static readonly Color AtmosphereRim  = Hex("#1F6DC4");
         public static readonly Color BrassGold      = Hex("#D49B35");
         public static readonly Color BrassBright    = Hex("#F2C265");
@@ -27,34 +27,38 @@ namespace FactionCommand.Core
         public static readonly Color TealDim        = Hex("#155E63");
 
         public static readonly Color IvoryLight     = Hex("#E8EEF5");
-        public static readonly Color MutedAsh       = Hex("#8899AE");
+        public static readonly Color MutedAsh       = Hex("#8D9EB3");
         public static readonly Color SignalCrimson  = Hex("#D64545");
         public static readonly Color ConfirmEmerald = Hex("#42C87A");
 
         // Scene lighting & orbital environment
         public static readonly Color KeyLightWarm   = Hex("#FFE9CC");
-        public static readonly Color AmbientSky     = Hex("#1E3A5F");
-        public static readonly Color AmbientEquator = Hex("#162336");
-        public static readonly Color AmbientGround  = Hex("#0D1119");
-        public static readonly Color FogTint        = Hex("#08101C");
+        public static readonly Color AmbientSky     = Hex("#24456E");
+        public static readonly Color AmbientEquator = Hex("#19283D");
+        public static readonly Color AmbientGround  = Hex("#0E141F");
+        public static readonly Color FogTint        = Hex("#091220");
 
         // Planet, terrain & miniature roles
-        public static readonly Color PlanetOcean    = Hex("#132D4A");
-        public static readonly Color PlanetLand     = Hex("#294D5C");
-        public static readonly Color PlanetCloud    = Hex("#8CBDE0");
-        public static readonly Color TerrainStone   = Hex("#323D4C");
-        public static readonly Color TerrainTrim    = Hex("#48576B");
+        public static readonly Color PlanetOcean    = Hex("#143558");
+        public static readonly Color PlanetLand     = Hex("#2E5C6B");
+        public static readonly Color PlanetCloud    = Hex("#9AC7E8");
+        public static readonly Color TerrainStone   = Hex("#364254");
+        public static readonly Color TerrainTrim    = Hex("#516278");
         public static readonly Color SquadAlpha     = Hex("#3B84C4");
         public static readonly Color SquadBeta      = Hex("#C44B3B");
 
-        // Translucent UI roles
-        public static readonly Color UiPanelScrim   = WithAlpha(VoidInk, 0.84f);
-        public static readonly Color UiCardFill     = WithAlpha(CommandSteel, 0.86f);
+        // Translucent Halo: Reach UI glass roles
+        public static readonly Color ReachRailBg    = WithAlpha(VoidInk, 0.82f);
+        public static readonly Color UiPanelScrim   = WithAlpha(VoidInk, 0.86f);
+        public static readonly Color UiCardFill     = WithAlpha(CommandSteel, 0.82f);
         public static readonly Color UiCardHover    = WithAlpha(PanelRaised, 0.94f);
         public static readonly Color UiBorderTeal   = WithAlpha(HaloBlue, 0.42f);
         public static readonly Color UiBorderBrass  = WithAlpha(BrassGold, 0.68f);
         public static readonly Color UiOverlayDim   = WithAlpha(CosmicAbyss, 0.78f);
         public static readonly Color UiTransparent  = WithAlpha(VoidInk, 0f);
+
+        private static Material _cachedLitTemplate;
+        private static Material _cachedEmissiveTemplate;
 
         public static Color Hex(string hex)
         {
@@ -64,36 +68,64 @@ namespace FactionCommand.Core
 
         public static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
 
-        /// <summary>Creates a URP Lit material without relying on Built-in Standard shaders.</summary>
+        /// <summary>
+        /// Creates a URP Lit material by cloning baked Resources template materials so shaders are guaranteed
+        /// to survive Unity's build shader stripping (no pink materials in standalone players).
+        /// </summary>
         public static Material CreateUrpLit(string name, Color baseColor, float metallic = 0.15f, float smoothness = 0.35f, Color? emission = null)
         {
+            bool wantsEmission = emission.HasValue;
+            Material template = wantsEmission ? LoadEmissiveTemplate() : LoadLitTemplate();
             Material mat;
-            RenderPipelineAsset rp = GraphicsSettings.currentRenderPipeline;
-            if (rp != null && rp.defaultMaterial != null)
+
+            if (template != null)
             {
-                mat = new Material(rp.defaultMaterial);
+                mat = new Material(template);
             }
             else
             {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-                if (shader == null)
+                RenderPipelineAsset rp = GraphicsSettings.currentRenderPipeline;
+                if (rp != null && rp.defaultMaterial != null)
                 {
-                    Debug.LogError("[FactionCommandPalette] Could not find Universal Render Pipeline/Lit shader.");
-                    return null;
+                    mat = new Material(rp.defaultMaterial);
                 }
-                mat = new Material(shader);
+                else
+                {
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+                    if (shader == null)
+                    {
+                        Debug.LogError("[FactionCommandPalette] Could not resolve a valid URP Lit shader.");
+                        return null;
+                    }
+                    mat = new Material(shader);
+                }
             }
 
             mat.name = name;
-            mat.SetColor("_BaseColor", baseColor);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
-            if (emission.HasValue && mat.HasProperty("_EmissionColor"))
+            if (wantsEmission && mat.HasProperty("_EmissionColor"))
             {
                 mat.EnableKeyword("_EMISSION");
                 mat.SetColor("_EmissionColor", emission.Value);
             }
             return mat;
+        }
+
+        private static Material LoadLitTemplate()
+        {
+            if (_cachedLitTemplate == null)
+                _cachedLitTemplate = Resources.Load<Material>("FC_UrpLitBase");
+            return _cachedLitTemplate;
+        }
+
+        private static Material LoadEmissiveTemplate()
+        {
+            if (_cachedEmissiveTemplate == null)
+                _cachedEmissiveTemplate = Resources.Load<Material>("FC_UrpLitEmissive");
+            return _cachedEmissiveTemplate ?? LoadLitTemplate();
         }
     }
 }
