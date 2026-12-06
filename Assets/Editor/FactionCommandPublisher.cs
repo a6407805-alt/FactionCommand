@@ -86,6 +86,95 @@ namespace FactionCommand.EditorTools
         [MenuItem("FactionCommand/Capture Launcher Art (Play mode) %#&k", true)]
         private static bool CaptureArtValid() => Application.isPlaying;
 
+        private static double _cliBuildDeadline;
+        private static bool _cliTmpTriggered;
+
+        /// <summary>
+        /// Batchmode entry point (invoke WITHOUT -quit): ensures TMP Essential Resources are imported,
+        /// rebuilds MainMenu.unity, builds StandaloneWindows64 into Builds/Windows/FactionCommand.exe,
+        /// and zips it to Builds/FactionCommand-Windows.zip.
+        /// </summary>
+        public static void BuildWindowsFromCli()
+        {
+            const string tmpSettings = "Assets/TextMesh Pro/Resources/TMP Settings.asset";
+            if (!File.Exists(tmpSettings))
+            {
+                Debug.Log("[FactionCommand] Importing TMP Essential Resources before Windows build...");
+                _cliTmpTriggered = true;
+                _cliBuildDeadline = EditorApplication.timeSinceStartup + 180.0;
+                TMPro.TMP_PackageResourceImporter.ImportResources(true, false, false);
+                EditorApplication.update += WaitForTmpThenBuild;
+                return;
+            }
+            RunCliBuildNow();
+        }
+
+        private static void WaitForTmpThenBuild()
+        {
+            const string tmpSettings = "Assets/TextMesh Pro/Resources/TMP Settings.asset";
+            if (File.Exists(tmpSettings))
+            {
+                EditorApplication.update -= WaitForTmpThenBuild;
+                AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
+                Debug.Log("[FactionCommand] TMP Essential Resources imported.");
+                RunCliBuildNow();
+                return;
+            }
+            if (EditorApplication.timeSinceStartup > _cliBuildDeadline)
+            {
+                EditorApplication.update -= WaitForTmpThenBuild;
+                Debug.LogError("[FactionCommand] Timed out waiting for TMP Essential Resources import.");
+                EditorApplication.Exit(2);
+            }
+        }
+
+        private static void RunCliBuildNow()
+        {
+            try
+            {
+                if (_cliTmpTriggered || !File.Exists(FactionCommandSceneSetup.MainMenuScenePath))
+                    FactionCommandSceneSetup.SetupMainMenuScene();
+
+                const string cliVersion = "0.1.0";
+                if (Directory.Exists(BuildDir)) Directory.Delete(BuildDir, true);
+                Directory.CreateDirectory(BuildDir);
+                PlayerSettings.bundleVersion = cliVersion;
+
+                var scenes = new List<string>();
+                foreach (var s in EditorBuildSettings.scenes) if (s.enabled) scenes.Add(s.path);
+                if (scenes.Count == 0) scenes.Add(FactionCommandSceneSetup.MainMenuScenePath);
+
+                var options = new BuildPlayerOptions
+                {
+                    scenes = scenes.ToArray(),
+                    locationPathName = Path.Combine(BuildDir, ExeName),
+                    target = BuildTarget.StandaloneWindows64,
+                    options = BuildOptions.None
+                };
+
+                BuildReport report = BuildPipeline.BuildPlayer(options);
+                if (report.summary.result != BuildResult.Succeeded)
+                {
+                    Debug.LogError("[FactionCommand] BuildWindowsFromCli failed: " + report.summary.result);
+                    EditorApplication.Exit(1);
+                    return;
+                }
+
+                foreach (string d in Directory.GetDirectories(BuildDir, "*DoNotShip")) Directory.Delete(d, true);
+                string zipPath = Path.Combine("Builds", ZipName);
+                if (File.Exists(zipPath)) File.Delete(zipPath);
+                ZipFile.CreateFromDirectory(BuildDir, zipPath, System.IO.Compression.CompressionLevel.Optimal, false);
+                AssetDatabase.SaveAssets();
+                Debug.Log($"[FactionCommand] BuildWindowsFromCli succeeded ({cliVersion}): {zipPath} ({new FileInfo(zipPath).Length} bytes)");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[FactionCommand] BuildWindowsFromCli exception: " + ex);
+                EditorApplication.Exit(1);
+            }
+        }
+
         private void OnEnable()
         {
             _token = EditorPrefs.GetString(TokenKey, "");
