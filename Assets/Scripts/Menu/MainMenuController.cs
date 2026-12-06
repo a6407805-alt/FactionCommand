@@ -38,6 +38,7 @@ namespace FactionCommand.Menu
         private WarTableBackdrop _backdrop;
         private VpnNetworkSession _vpn;
         private MenuAudioSynth _audio;
+        private MenuMusicPlayer _music;
         private UnityEngine.Canvas _canvas;
 
         private readonly Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator> _pages = new Dictionary<MenuScreen, MenuUiKit.MenuPageAnimator>();
@@ -143,6 +144,10 @@ namespace FactionCommand.Menu
             if (_audio == null)
                 _audio = new GameObject("MenuAudioSynth").AddComponent<MenuAudioSynth>();
             MenuUiKit.Audio = _audio;
+
+            _music = FindFirstObjectByType<MenuMusicPlayer>();
+            if (_music == null)
+                _music = new GameObject("MenuMusicPlayer").AddComponent<MenuMusicPlayer>();
 
             _vpn.OnLobbyUpdated += RefreshMultiplayerUi;
             _vpn.OnMatchLaunched += HandleMultiplayerMatchLaunched;
@@ -1018,6 +1023,8 @@ namespace FactionCommand.Menu
 
             if (_backdrop != null)
                 _backdrop.SetMenuCameraPreset(target);
+            if (_music != null)
+                _music.OnScreenChanged(target);
         }
 
         private void OpenSettings(MenuScreen returnTo)
