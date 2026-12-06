@@ -18,10 +18,13 @@ namespace FactionCommand.Units
     }
 
     /// <summary>
-    /// Over-the-Shoulder Third-Person Infantry Tactical Aiming View ([5] 3RD PERSON).
-    /// Places an intimate camera directly behind the infantry trooper's right shoulder, letting players
-    /// manually aim rifles through a live center reticle or aim &amp; hurl grenades along a real-time
-    /// 3D parabolic trajectory arc with blast radius preview and impact detonation.
+    /// Third-Person Manual Aim View ([5] 3RD PERSON) for EVERY friendly unit: infantry (over the shoulder),
+    /// tanks, walkers and ships (chase cam over the turret), air gunships (flight chase cam) and orbital units
+    /// (high chase cam that can look straight down at the Air and Ground layers).
+    /// The center reticle aims the unit's weapon; LMB fires it. Infantry can also lob grenades along a live
+    /// parabolic arc. Layer rules (LayerCombatRules) decide who can hit whom; each unit gets a fixed number of
+    /// manual shots per Battle Round. Transatmospheric lifters climb/descend layers with [E]/[Q].
+    /// (Class name kept from the infantry-only version so existing scene/HUD references keep working.)
     /// </summary>
     public class InfantryThirdPersonAimSystem : MonoBehaviour
     {
@@ -32,6 +35,12 @@ namespace FactionCommand.Units
         public TacticalUnitController ActiveTrooper { get; private set; }
         public Vector3 CurrentAimPoint { get; private set; }
         public TacticalUnitController AimedEnemy { get; private set; }
+        /// <summary>An enemy under the reticle that layer rules forbid this unit from hitting (e.g. ground unit aiming at orbit).</summary>
+        public TacticalUnitController OutOfReachEnemy { get; private set; }
+        public string OutOfReachReason { get; private set; } = "";
+        public ManualWeaponSpec Weapon => LayerCombatRules.GetManualWeapon(ActiveTrooper);
+        public int ShotsRemaining => ActiveTrooper == null ? 0 : Mathf.Max(0, Weapon.ShotsPerRound - ActiveTrooper.ManualShotsUsedThisRound);
+        public bool CanUseGrenades => ActiveTrooper != null && ActiveTrooper.Profile.unitClass == UnitClass.Infantry;
         public float AimDistanceMeters { get; private set; }
         public float YawDeg { get; private set; }
         public float PitchDeg { get; private set; } = 6f;
@@ -50,8 +59,32 @@ namespace FactionCommand.Units
         private Material _matExplosion;
         private Material _matSpark;
         private float _fireCooldown;
+        private UnitDomainLayer _lastRigLayer;
         private Vector3 _grenadeLandPos;
         private readonly List<Vector3> _lastArcPoints = new List<Vector3>(24);
+
+        private struct CameraRig
+        {
+            public float SideOffset, UpOffset, DefaultDistance, MinDistance, MaxDistance, MinPitch, MaxPitch, Fov, ZoomFov;
+        }
+
+        private static CameraRig GetRig(TacticalUnitController u)
+        {
+            UnitDomainLayer layer = u.Profile.domainLayer;
+            if (layer == UnitDomainLayer.Space)
+                return new CameraRig { SideOffset = 0f, UpOffset = 1.1f, DefaultDistance = 7.5f, MinDistance = 4.5f, MaxDistance = 14f, MinPitch = -10f, MaxPitch = 86f, Fov = 58f, ZoomFov = 30f };
+            if (layer == UnitDomainLayer.Air)
+                return new CameraRig { SideOffset = 0f, UpOffset = 0.8f, DefaultDistance = 5.0f, MinDistance = 3.2f, MaxDistance = 9f, MinPitch = -18f, MaxPitch = 70f, Fov = 56f, ZoomFov = 34f };
+            switch (u.Profile.unitClass)
+            {
+                case UnitClass.Infantry:
+                    return new CameraRig { SideOffset = 0.46f, UpOffset = 0.14f, DefaultDistance = 1.65f, MinDistance = 0.95f, MaxDistance = 2.55f, MinPitch = -26f, MaxPitch = 44f, Fov = 52f, ZoomFov = 36f };
+                case UnitClass.Walker:
+                    return new CameraRig { SideOffset = 0.75f, UpOffset = 0.35f, DefaultDistance = 3.4f, MinDistance = 2.2f, MaxDistance = 5.5f, MinPitch = -24f, MaxPitch = 40f, Fov = 54f, ZoomFov = 36f };
+                default: // Tank, Naval, grounded lifter
+                    return new CameraRig { SideOffset = 0f, UpOffset = 0.75f, DefaultDistance = 4.2f, MinDistance = 2.8f, MaxDistance = 7f, MinPitch = -20f, MaxPitch = 38f, Fov = 55f, ZoomFov = 36f };
+            }
+        }
 
         private void Awake()
         {
@@ -121,27 +154,40 @@ namespace FactionCommand.Units
 
             IsActive = true;
             WeaponMode = OtsWeaponMode.Rifle;
-            ShoulderDistance = 1.65f;
-            TargetShoulderDistance = 1.65f;
+            CameraRig rig = GetRig(ActiveTrooper);
+            ShoulderDistance = rig.DefaultDistance;
+            TargetShoulderDistance = rig.DefaultDistance;
+            _lastRigLayer = ActiveTrooper.CurrentLayer;
 
             // Aim initially straight toward the nearest visible enemy for an iconic over-the-shoulder opening shot!
-            TacticalUnitController enemy = FindBestAimEnemy(world, ActiveTrooper.transform.position);
+            TacticalUnitController enemy = FindBestAimEnemy(world, ActiveTrooper);
             if (enemy != null)
             {
                 Vector3 toEnemy = enemy.transform.position - ActiveTrooper.transform.position;
                 YawDeg = Mathf.Atan2(toEnemy.x, toEnemy.z) * Mathf.Rad2Deg;
-                PitchDeg = 5f;
+                float flat = new Vector2(toEnemy.x, toEnemy.z).magnitude;
+                PitchDeg = Mathf.Clamp(Mathf.Atan2(-toEnemy.y, Mathf.Max(0.1f, flat)) * Mathf.Rad2Deg, rig.MinPitch, rig.MaxPitch);
             }
             else
             {
                 YawDeg = ActiveTrooper.transform.eulerAngles.y;
-                PitchDeg = 6f;
+                PitchDeg = ActiveTrooper.Profile.domainLayer == UnitDomainLayer.Space ? 55f
+                         : (ActiveTrooper.Profile.domainLayer == UnitDomainLayer.Air ? 25f : 6f);
             }
 
             ActiveTrooper.SetManualAim(YawDeg, PitchDeg);
             _arcRoot.gameObject.SetActive(false);
             OnWeaponModeChanged?.Invoke(WeaponMode);
-            OnOtsFeedback?.Invoke($"3RD-PERSON OTS LOCKED ON {ActiveTrooper.DisplayName.ToUpperInvariant()} — [RMB/WASD] AIM · [LMB] FIRE · [G] GRENADE ARC · [C] COVER");
+            OnOtsFeedback?.Invoke(BuildControlsHint(ActiveTrooper));
+        }
+
+        private static string BuildControlsHint(TacticalUnitController u)
+        {
+            string layer = LayerCombatRules.LayerLabel(u.Profile.domainLayer);
+            string weapon = LayerCombatRules.GetManualWeapon(u).Label;
+            string extra = u.Profile.unitClass == UnitClass.Infantry ? " · [G] GRENADE ARC · [C] COVER" : "";
+            if (u.Profile.canTransitLayers) extra += " · [E] CLIMB LAYER · [Q] DESCEND LAYER";
+            return $"3RD PERSON: {u.DisplayName.ToUpperInvariant()} [{layer}] — [RMB/WASD] AIM {weapon} · [LMB] FIRE · [TAB] NEXT UNIT{extra}";
         }
 
         public void ExitThirdPerson()
@@ -152,13 +198,18 @@ namespace FactionCommand.Units
 
         public void SetWeaponMode(OtsWeaponMode mode)
         {
+            if (mode == OtsWeaponMode.Grenade && !CanUseGrenades)
+            {
+                OnOtsFeedback?.Invoke("Only infantry can throw grenades.");
+                mode = OtsWeaponMode.Rifle;
+            }
             WeaponMode = mode;
             EnsureInitialized();
             if (_arcRoot != null) _arcRoot.gameObject.SetActive(IsActive && WeaponMode == OtsWeaponMode.Grenade);
             OnWeaponModeChanged?.Invoke(WeaponMode);
             OnOtsFeedback?.Invoke(WeaponMode == OtsWeaponMode.Grenade
                 ? "GRENADE ARC MODE — Aim parabolic trajectory with [RMB/WASD], [LMB] to THROW FRAG!"
-                : "MANUAL RIFLE MODE — Align crosshair with [RMB/WASD], [LMB] to FIRE!");
+                : $"MANUAL {Weapon.Label} — Align crosshair with [RMB/WASD], [LMB] to FIRE!");
         }
 
         public void ToggleWeaponMode()
@@ -169,8 +220,18 @@ namespace FactionCommand.Units
         public void FireOrThrowPrimary(InfiniteHexWorld world)
         {
             if (!IsActive || ActiveTrooper == null || _fireCooldown > 0f) return;
+            if (ActiveTrooper.IsTransiting)
+            {
+                OnOtsFeedback?.Invoke("WEAPONS OFFLINE DURING LAYER TRANSIT");
+                return;
+            }
+            if (ShotsRemaining <= 0)
+            {
+                OnOtsFeedback?.Invoke($"{ActiveTrooper.DisplayName.ToUpperInvariant()} HAS NO MANUAL SHOTS LEFT THIS ROUND — END TURN TO RELOAD");
+                return;
+            }
             if (WeaponMode == OtsWeaponMode.Rifle)
-                ExecuteManualRifleShot(world);
+                ExecuteManualWeaponShot(world);
             else
                 ExecuteManualGrenadeThrow(world);
         }
@@ -180,11 +241,26 @@ namespace FactionCommand.Units
         {
             if (!IsActive || ActiveTrooper == null || cam == null) return;
 
+            // [TAB] / NEXT re-selects another friendly unit: hop the camera onto it.
+            InfiniteHexWorld worldRef = InfiniteHexWorld.Instance;
+            if (worldRef != null && worldRef.SelectedUnit != null && worldRef.SelectedUnit != ActiveTrooper
+                && worldRef.SelectedUnit.TeamId == ActiveTrooper.TeamId && IsThirdPersonCapable(worldRef.SelectedUnit))
+            {
+                EnterThirdPerson(worldRef.SelectedUnit, worldRef);
+            }
+
             if (_fireCooldown > 0f) _fireCooldown = Mathf.Max(0f, _fireCooldown - dt);
 
             float sens = GameSettings.CameraSensitivity;
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
+            CameraRig rig = GetRig(ActiveTrooper);
+            if (ActiveTrooper.CurrentLayer != _lastRigLayer)
+            {
+                // A lifter changed layer: re-frame with that layer's chase distance.
+                _lastRigLayer = ActiveTrooper.CurrentLayer;
+                TargetShoulderDistance = rig.DefaultDistance;
+            }
 
             // Manual Over-the-Shoulder Aiming: RMB Drag OR WASD / Arrow Keys
             if (mouse != null)
@@ -193,7 +269,7 @@ namespace FactionCommand.Units
                 {
                     Vector2 d = mouse.delta.ReadValue();
                     YawDeg += d.x * 0.20f * sens;
-                    PitchDeg = Mathf.Clamp(PitchDeg - d.y * 0.16f * sens, -26f, 44f);
+                    PitchDeg = Mathf.Clamp(PitchDeg - d.y * 0.16f * sens, rig.MinPitch, rig.MaxPitch);
                 }
 
                 // Scroll wheel smoothly zooms between normal OTS (1.65m) and tight ADS precision shoulder zoom (0.95m)!
@@ -201,7 +277,8 @@ namespace FactionCommand.Units
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
                     float notches = Mathf.Sign(scroll) * Mathf.Clamp(Mathf.Abs(scroll) / 120f, 0.7f, 3.0f);
-                    TargetShoulderDistance = Mathf.Clamp(TargetShoulderDistance - notches * 0.22f, 0.95f, 2.55f);
+                    float zoomStep = (rig.MaxDistance - rig.MinDistance) * 0.14f;
+                    TargetShoulderDistance = Mathf.Clamp(TargetShoulderDistance - notches * zoomStep, rig.MinDistance, rig.MaxDistance);
                 }
             }
 
@@ -210,16 +287,21 @@ namespace FactionCommand.Units
                 float turnSpeed = 58f * sens * dt;
                 if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)  YawDeg -= turnSpeed;
                 if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) YawDeg += turnSpeed;
-                if (kb.wKey.isPressed || kb.upArrowKey.isPressed)    PitchDeg = Mathf.Clamp(PitchDeg - turnSpeed * 0.65f, -26f, 44f);
-                if (kb.sKey.isPressed || kb.downArrowKey.isPressed)  PitchDeg = Mathf.Clamp(PitchDeg + turnSpeed * 0.65f, -26f, 44f);
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed)    PitchDeg = Mathf.Clamp(PitchDeg - turnSpeed * 0.65f, rig.MinPitch, rig.MaxPitch);
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed)  PitchDeg = Mathf.Clamp(PitchDeg + turnSpeed * 0.65f, rig.MinPitch, rig.MaxPitch);
 
-                if (kb.gKey.wasPressedThisFrame) ToggleWeaponMode();
-                if (kb.cKey.wasPressedThisFrame && InfiniteHexWorld.Instance != null)
+                if (kb.gKey.wasPressedThisFrame && CanUseGrenades) ToggleWeaponMode();
+                if (ActiveTrooper.Profile.canTransitLayers && worldRef != null)
+                {
+                    if (kb.eKey.wasPressedThisFrame) worldRef.ExecuteSelectedUnitAction("ASCEND");
+                    else if (kb.qKey.wasPressedThisFrame) worldRef.ExecuteSelectedUnitAction("DESCEND");
+                }
+                if (CanUseGrenades && kb.cKey.wasPressedThisFrame && InfiniteHexWorld.Instance != null)
                 {
                     string action = ActiveTrooper.Stance == UnitStance.InCover ? "STAND" : "COVER";
                     InfiniteHexWorld.Instance.ExecuteSelectedUnitAction(action);
                 }
-                if (kb.zKey.wasPressedThisFrame && InfiniteHexWorld.Instance != null)
+                if (CanUseGrenades && kb.zKey.wasPressedThisFrame && InfiniteHexWorld.Instance != null)
                 {
                     string action = ActiveTrooper.Stance == UnitStance.ProneInCover ? "STAND" : "PRONE";
                     InfiniteHexWorld.Instance.ExecuteSelectedUnitAction(action);
@@ -228,25 +310,26 @@ namespace FactionCommand.Units
 
             ShoulderDistance = Mathf.Lerp(ShoulderDistance, TargetShoulderDistance, 1f - Mathf.Exp(-14f * dt));
 
-            // Adjust shoulder camera height intimately for Standing / Crouched Cover / Prone!
-            float stanceHeight = ActiveTrooper.Stance == UnitStance.ProneInCover ? 0.44f
-                               : (ActiveTrooper.Stance == UnitStance.InCover ? 0.72f : 0.94f);
+            // Camera pivot height follows the unit class (and infantry stance: standing / cover / prone).
+            float stanceHeight = ActiveTrooper.ThirdPersonPivotHeight;
+            PitchDeg = Mathf.Clamp(PitchDeg, rig.MinPitch, rig.MaxPitch); // rig changes when a lifter changes layer
 
             Quaternion aimRot = Quaternion.Euler(PitchDeg, YawDeg, 0f);
             Vector3 pivot = ActiveTrooper.transform.position + Vector3.up * stanceHeight;
-            Vector3 rightShoulderOffset = aimRot * new Vector3(0.46f, 0.14f, -ShoulderDistance);
+            Vector3 rightShoulderOffset = aimRot * new Vector3(rig.SideOffset, rig.UpOffset, -ShoulderDistance);
             Vector3 camPos = pivot + rightShoulderOffset;
 
-            // Keep camera cleanly above ground level
-            camPos.y = Mathf.Max(camPos.y, ActiveTrooper.transform.position.y + 0.30f);
+            // Keep camera cleanly above the unit's feet (ground units) so it never dips into terrain.
+            if (ActiveTrooper.Profile.domainLayer != UnitDomainLayer.Air && ActiveTrooper.Profile.domainLayer != UnitDomainLayer.Space)
+                camPos.y = Mathf.Max(camPos.y, ActiveTrooper.transform.position.y + 0.30f);
 
             cam.transform.position = camPos;
-            Vector3 lookTarget = pivot + aimRot * (Vector3.forward * 24f) + aimRot * new Vector3(0.42f, 0.02f, 0f);
+            Vector3 lookTarget = pivot + aimRot * (Vector3.forward * 24f) + aimRot * new Vector3(rig.SideOffset * 0.9f, 0.02f, 0f);
             cam.transform.LookAt(lookTarget);
 
-            // Dynamic intimate FOV (tightens smoothly when zooming ADS with scroll wheel!)
-            float ads01 = Mathf.InverseLerp(1.65f, 0.95f, ShoulderDistance);
-            cam.fieldOfView = Mathf.Lerp(52f, 36f, ads01);
+            // FOV tightens smoothly as the scroll wheel zooms in.
+            float ads01 = Mathf.InverseLerp(rig.DefaultDistance, rig.MinDistance, ShoulderDistance);
+            cam.fieldOfView = Mathf.Lerp(rig.Fov, rig.ZoomFov, ads01);
             cam.nearClipPlane = 0.08f;
 
             // Rotate infantry trooper & rifle directly along manual aim!
@@ -255,10 +338,13 @@ namespace FactionCommand.Units
             // Compute exact 3D crosshair aim point (ignoring the active trooper's own collider!)
             Ray centerRay = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             AimedEnemy = null;
-            CurrentAimPoint = centerRay.GetPoint(28f);
-            AimDistanceMeters = 28f;
+            OutOfReachEnemy = null;
+            OutOfReachReason = "";
+            float reach = Weapon.MaxRange;
+            CurrentAimPoint = centerRay.GetPoint(Mathf.Min(28f, reach));
+            AimDistanceMeters = Mathf.Min(28f, reach);
 
-            RaycastHit[] hits = Physics.RaycastAll(centerRay, 85f);
+            RaycastHit[] hits = Physics.RaycastAll(centerRay, reach);
             Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
             for (int i = 0; i < hits.Length; i++)
             {
@@ -268,7 +354,15 @@ namespace FactionCommand.Units
                 CurrentAimPoint = hits[i].point;
                 AimDistanceMeters = hits[i].distance;
                 if (hitUnit != null && hitUnit.TeamId != ActiveTrooper.TeamId)
-                    AimedEnemy = hitUnit;
+                {
+                    if (LayerCombatRules.CanAttack(ActiveTrooper, hitUnit, out string why))
+                        AimedEnemy = hitUnit;
+                    else
+                    {
+                        OutOfReachEnemy = hitUnit;
+                        OutOfReachReason = why;
+                    }
+                }
                 break;
             }
 
@@ -346,27 +440,56 @@ namespace FactionCommand.Units
             }
         }
 
-        private void ExecuteManualRifleShot(InfiniteHexWorld world)
+        private void ExecuteManualWeaponShot(InfiniteHexWorld world)
         {
-            _fireCooldown = 0.42f;
+            ManualWeaponSpec w = Weapon;
+            _fireCooldown = w.Cooldown;
+            ActiveTrooper.ConsumeManualShot();
             ActiveTrooper.FireWeaponAt(CurrentAimPoint);
-            SpawnImpactSpark(CurrentAimPoint);
+            SpawnImpactSpark(CurrentAimPoint, w.SplashRadius > 0f ? Mathf.Max(0.5f, w.SplashRadius * 0.6f) : 0.24f);
+            string left = $"[{ShotsRemaining}/{w.ShotsPerRound} SHOTS LEFT]";
 
-            if (AimedEnemy != null)
+            if (OutOfReachEnemy != null && AimedEnemy == null)
             {
-                string dmg = AimedEnemy.ApplyHazardDamage(2, "MANUAL RIFLE BURST");
-                OnOtsFeedback?.Invoke($"DIRECT HIT! {dmg}");
+                OnOtsFeedback?.Invoke($"{w.Label} CAN'T REACH {OutOfReachEnemy.DisplayName.ToUpperInvariant()}: {OutOfReachReason} {left}");
+                return;
             }
+
+            string msg;
+            if (AimedEnemy != null)
+                msg = $"DIRECT HIT ({w.Label})! {AimedEnemy.ApplyHazardDamage(w.Damage, w.Label)}";
             else
             {
                 Vector2Int hitHex = HexMath.WorldToHex(CurrentAimPoint);
-                OnOtsFeedback?.Invoke($"RIFLE BURST FIRED AT HEX ({hitHex.x}, {hitHex.y}) ({AimDistanceMeters:0.0}m)");
+                msg = $"{w.Label} FIRED AT HEX ({hitHex.x}, {hitHex.y}) ({AimDistanceMeters:0.0}m)";
             }
+
+            // Splash (orbital lance, tank shells, deck guns) hits other enemies near the impact that layer rules allow.
+            if (w.SplashRadius > 0f && world != null)
+            {
+                int splashed = 0;
+                for (int i = 0; i < world.Units.Count; i++)
+                {
+                    TacticalUnitController u = world.Units[i];
+                    if (u == null || u == AimedEnemy || u.TeamId == ActiveTrooper.TeamId) continue;
+                    if (!LayerCombatRules.CanAttack(ActiveTrooper, u)) continue;
+                    if (Vector3.Distance(u.transform.position, CurrentAimPoint) <= w.SplashRadius)
+                    {
+                        u.ApplyHazardDamage(w.SplashDamage, w.Label + " SPLASH");
+                        splashed++;
+                    }
+                }
+                if (splashed > 0) msg += $" +{splashed} SPLASHED (-{w.SplashDamage} HP)";
+                if (ActiveTrooper.Profile.domainLayer == UnitDomainLayer.Space)
+                    FindFirstObjectByType<WarTableBackdrop>()?.AddCameraShake(0.45f);
+            }
+            OnOtsFeedback?.Invoke($"{msg} {left}");
         }
 
         private void ExecuteManualGrenadeThrow(InfiniteHexWorld world)
         {
             _fireCooldown = 1.15f;
+            ActiveTrooper.ConsumeManualShot();
             var pathCopy = new List<Vector3>(_lastArcPoints);
             Vector3 impact = _grenadeLandPos;
             if (pathCopy.Count < 2) return;
@@ -407,6 +530,7 @@ namespace FactionCommand.Units
                 {
                     TacticalUnitController u = world.Units[i];
                     if (u == null || u.TeamId == ActiveTrooper.TeamId) continue;
+                    if (!LayerCombatRules.CanAttack(ActiveTrooper, u)) continue;
                     if (Vector3.Distance(u.transform.position, impact) <= 2.8f)
                     {
                         u.ApplyHazardDamage(4, "FRAG GRENADE BLAST");
@@ -437,26 +561,35 @@ namespace FactionCommand.Units
             Destroy(blast);
         }
 
-        private void SpawnImpactSpark(Vector3 pos)
+        private void SpawnImpactSpark(Vector3 pos, float size = 0.24f)
         {
             GameObject sp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             sp.name = "RifleImpactSpark";
             Destroy(sp.GetComponent<Collider>());
             sp.transform.position = pos;
-            sp.transform.localScale = Vector3.one * 0.24f;
+            sp.transform.localScale = Vector3.one * size;
             sp.GetComponent<Renderer>().sharedMaterial = _matSpark;
             Destroy(sp, 0.18f);
         }
 
-        private static TacticalUnitController FindBestAimEnemy(InfiniteHexWorld world, Vector3 from)
+        /// <summary>Every friendly unit can use the 3rd-person view except an Underground rig while it is burrowed.</summary>
+        public static bool IsThirdPersonCapable(TacticalUnitController u)
         {
-            if (world == null) return null;
+            if (u == null || u.Profile == null) return false;
+            return !(u.Profile.domainLayer == UnitDomainLayer.Subterranean && u.Stance == UnitStance.Burrowed);
+        }
+
+        private static TacticalUnitController FindBestAimEnemy(InfiniteHexWorld world, TacticalUnitController shooter)
+        {
+            if (world == null || shooter == null) return null;
+            Vector3 from = shooter.transform.position;
             TacticalUnitController best = null;
             float bestDist = float.MaxValue;
             for (int i = 0; i < world.Units.Count; i++)
             {
                 TacticalUnitController u = world.Units[i];
-                if (u == null || u.TeamId == 0) continue;
+                if (u == null || u.TeamId == shooter.TeamId) continue;
+                if (!LayerCombatRules.CanAttack(shooter, u)) continue;
                 float d = Vector3.Distance(from, u.transform.position);
                 if (d < bestDist) { bestDist = d; best = u; }
             }

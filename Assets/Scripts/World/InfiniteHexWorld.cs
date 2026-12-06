@@ -204,12 +204,14 @@ namespace FactionCommand.World
 
             if (otsMode)
             {
-                TacticalUnitController trooper = (SelectedUnit != null && SelectedUnit.TeamId == 0 && SelectedUnit.Profile.unitClass == UnitClass.Infantry)
+                // Any friendly unit can go 3rd person (ground, air, orbit); fall back to infantry, then any friendly unit.
+                TacticalUnitController trooper = (SelectedUnit != null && SelectedUnit.TeamId == 0 && InfantryThirdPersonAimSystem.IsThirdPersonCapable(SelectedUnit))
                     ? SelectedUnit
-                    : Units.Find(u => u != null && u.TeamId == 0 && u.Profile.unitClass == UnitClass.Infantry);
+                    : Units.Find(u => u != null && u.TeamId == 0 && u.Profile.unitClass == UnitClass.Infantry)
+                      ?? Units.Find(u => u != null && u.TeamId == 0 && InfantryThirdPersonAimSystem.IsThirdPersonCapable(u));
                 if (trooper != null)
                 {
-                    SelectUnit(trooper, $"3RD PERSON OTS: {trooper.DisplayName.ToUpperInvariant()} — [RMB/WASD] AIM · [LMB] FIRE · [G] GRENADE ARC");
+                    SelectUnit(trooper, $"3RD PERSON: {trooper.DisplayName.ToUpperInvariant()} — [RMB/WASD] AIM · [LMB] FIRE · [TAB] NEXT UNIT");
                     _ots?.EnterThirdPerson(trooper, this);
                 }
                 if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
@@ -429,6 +431,10 @@ namespace FactionCommand.World
 
         public void AdvanceBattleTurn(int battleRound)
         {
+            // New Battle Round: every unit gets its move, layer change and manual shots back.
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i] != null) Units[i].ResetRoundBudgets();
+
             // Advance season every 2 Battle Rounds (Spring -> Summer -> Fall -> Winter) so terrain & disasters evolve!
             if (battleRound > 1 && (battleRound % 2 == 1))
                 SetSeason((WorldSeason)(((int)HexMath.ActiveSeason + 1) % 4), applyWeatherShift: false);
@@ -532,6 +538,11 @@ namespace FactionCommand.World
                     }
                     else if (SelectedUnit != null && SelectedUnit.TeamId == 0)
                     {
+                        if (!LayerCombatRules.CanAttack(SelectedUnit, clickedUnit, out string why))
+                        {
+                            NotifyFeedback($"{SelectedUnit.DisplayName} CAN'T HIT {clickedUnit.DisplayName}: {why}");
+                            return;
+                        }
                         SelectedUnit.FireWeaponAt(clickedUnit.transform.position);
                         NotifyFeedback($"{SelectedUnit.DisplayName} FIRING ON {clickedUnit.DisplayName}!");
                         return;
@@ -544,6 +555,18 @@ namespace FactionCommand.World
             {
                 Vector2Int dest = new Vector2Int(HoveredTile.Q, HoveredTile.R);
                 if (dest == SelectedUnit.AnchorHex) return;
+
+                // DESIGN GUESS v1: a transatmospheric lifter's layer change uses its whole move for the round.
+                if (SelectedUnit.IsTransiting)
+                {
+                    NotifyFeedback($"{SelectedUnit.DisplayName} is mid-transit between layers.");
+                    return;
+                }
+                if (SelectedUnit.Profile.canTransitLayers && SelectedUnit.LayerShiftUsedThisRound)
+                {
+                    NotifyFeedback($"{SelectedUnit.DisplayName} used this round's move to change layer — END TURN to move again.");
+                    return;
+                }
 
                 if (SelectedUnit.Profile.domainLayer == UnitDomainLayer.Subterranean)
                 {
@@ -564,6 +587,7 @@ namespace FactionCommand.World
                 {
                     Occupancy.RegisterUnit(SelectedUnit, dest, SelectedUnit.Facing);
                     SelectedUnit.MoveAlongPath(path, ActiveSeed, ActivePreset);
+                    SelectedUnit.MarkMovedThisRound();
                     RefreshFogOfWar();
                     NotifyFeedback($"{SelectedUnit.DisplayName} MOVING ({path.Count} HEXES) TO ({dest.x}, {dest.y}) [{SelectedUnit.Profile.domainLayer.ToString().ToUpperInvariant()}]");
                     OnHoveredTileChanged?.Invoke(HoveredTile);
@@ -604,7 +628,7 @@ namespace FactionCommand.World
             {
                 case "FIRE":
                 {
-                    TacticalUnitController target = FindNearestEnemy(SelectedUnit.transform.position);
+                    TacticalUnitController target = FindNearestEnemy(SelectedUnit);
                     Vector3 aimPos = target != null
                         ? target.transform.position
                         : (HasHoveredTile ? HexMath.HexToWorld(HoveredTile.Q, HoveredTile.R, HoveredTile.TopY) : SelectedUnit.transform.position + SelectedUnit.transform.forward * 6f);
@@ -647,19 +671,30 @@ namespace FactionCommand.World
                 case "BROADSIDE":
                     NotifyFeedback(SelectedUnit.SetStanceAction(UnitStance.NavalBroadside, ActiveSeed, ActivePreset));
                     break;
+                case "ASCEND":
+                case "DESCEND":
+                {
+                    SelectedUnit.TryShiftLayer(actionKey == "ASCEND" ? +1 : -1, Occupancy, out string layerMsg);
+                    NotifyFeedback(layerMsg);
+                    RefreshFogOfWar();
+                    break;
+                }
             }
 
             if (HasHoveredTile) OnHoveredTileChanged?.Invoke(HoveredTile);
         }
 
-        private TacticalUnitController FindNearestEnemy(Vector3 from)
+        /// <summary>Nearest enemy that altitude-layer rules let this shooter hit (e.g. nothing below orbit can target orbit).</summary>
+        private TacticalUnitController FindNearestEnemy(TacticalUnitController shooter)
         {
+            Vector3 from = shooter.transform.position;
             TacticalUnitController best = null;
             float bestDist = float.MaxValue;
             for (int i = 0; i < Units.Count; i++)
             {
                 TacticalUnitController u = Units[i];
-                if (u == null || u.TeamId == 0) continue;
+                if (u == null || u.TeamId == shooter.TeamId) continue;
+                if (!LayerCombatRules.CanAttack(shooter, u)) continue;
                 float d = Vector3.Distance(from, u.transform.position);
                 if (d < bestDist) { bestDist = d; best = u; }
             }
@@ -751,6 +786,14 @@ namespace FactionCommand.World
             }, 0, new Vector2Int(0, 0), 0);
             NotifyTunnelHexMutated(new Vector2Int(0, 0));
 
+            // 8. Player Lancer Orbital Lifter: spawns on the GROUND, then climbs Ground -> Air -> Orbit one layer per round ([E]/[Q] or LIFT/LAND).
+            SpawnUnit(new UnitProfile
+            {
+                id = "lancer-lifter", name = "Lancer Orbital Lifter", role = "Orbital", unitClass = UnitClass.Space,
+                domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true, canTransitLayers = true
+            }, 0, new Vector2Int(-1, 2), 0);
+
             // Enemy units across the valley
             SpawnUnit(new UnitProfile
             {
@@ -758,6 +801,14 @@ namespace FactionCommand.World
                 domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex,
                 canTakeCover = true, canGoProne = true, canFireWeapon = true
             }, 1, new Vector2Int(3, 0), 3);
+
+            // Enemy Air interceptor so orbital + ground anti-air fire has an Air-layer target.
+            SpawnUnit(new UnitProfile
+            {
+                id = "obsidian-harrier", name = "Obsidian Harrier", unitClass = UnitClass.Air,
+                domainLayer = UnitDomainLayer.Air, footprint = UnitFootprint.SingleHex,
+                canTakeCover = false, canGoProne = false, canFireWeapon = true
+            }, 1, new Vector2Int(2, 1), 3);
 
             SpawnUnit(new UnitProfile
             {

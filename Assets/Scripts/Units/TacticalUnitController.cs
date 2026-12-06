@@ -39,12 +39,20 @@ namespace FactionCommand.Units
         public int CurrentWounds { get; private set; } = 10;
         public int CurrentElevationLayer { get; private set; } = 1; // Mole's exact 3D elevation layer (changes strictly ±1 per step!)
         public int BurrowDepthTiles { get; private set; } = 1;
+        // ---- Altitude-layer transit (transatmospheric lifters: Ground -> Air -> Orbit) + per-round budgets
+        public UnitDomainLayer CurrentLayer => Profile != null ? Profile.domainLayer : UnitDomainLayer.Ground;
+        public bool IsTransiting { get; private set; }
+        public bool LayerShiftUsedThisRound { get; private set; }
+        public bool MovedThisRound { get; private set; }
+        public int ManualShotsUsedThisRound { get; private set; }
+
         public string BurrowDepthLabel => Stance == UnitStance.Burrowed ? $"LV {CurrentElevationLayer} (-{BurrowDepthTiles} BELOW SURFACE)" : $"SURFACE LV {CurrentElevationLayer}";
 
         public string CurrentActionLabel
         {
             get
             {
+                if (IsTransiting) return Profile.domainLayer == UnitDomainLayer.Space ? "ORBITAL INSERTION" : (Profile.domainLayer == UnitDomainLayer.Air ? "FLIGHT TRANSIT" : "LANDING");
                 if (IsMoving) return Profile != null && Profile.domainLayer == UnitDomainLayer.Subterranean && Stance == UnitStance.Burrowed ? "DIGGING" : "MOVING";
                 if (IsFiring) return "FIRING";
                 switch (Stance)
@@ -77,10 +85,17 @@ namespace FactionCommand.Units
         private Quaternion _targetBodyRot = Quaternion.identity;
         private float _recoil;
         private Coroutine _moveRoutine;
+        private Transform _thrusterFlame;
+        private long _seed;
+        private WorldBiomePreset _preset;
 
         public void Initialize(UnitProfile profile, int teamId, Vector2Int startHex, int facing, long seed, WorldBiomePreset preset)
         {
-            Profile = profile;
+            // Lifters change their own domainLayer at runtime, so give them a private copy of the datasheet.
+            Profile = profile.canTransitLayers ? profile.CloneForUnit() : profile;
+            profile = Profile;
+            _seed = seed;
+            _preset = preset;
             TeamId = teamId;
             AnchorHex = startHex;
             Facing = ((facing % 6) + 6) % 6;
@@ -108,11 +123,16 @@ namespace FactionCommand.Units
             _bodyPivot = new GameObject("BodyPivot").transform;
             _bodyPivot.SetParent(_visualRoot, false);
 
-            BuildClassModel(profile.unitClass, bodyMat, accentMat, darkMat, glowMat);
+            if (profile.canTransitLayers)
+                BuildLifterModel(bodyMat, accentMat, darkMat, glowMat);
+            else
+                BuildClassModel(profile.unitClass, bodyMat, accentMat, darkMat, glowMat);
             BuildSelectionRing(teamId == 0 ? FactionCommandPalette.BrassBright : FactionCommandPalette.SignalCrimson);
 
             // Air & Space units get a vertical holographic beacon line down to the ground hex they overlap!
-            if (profile.domainLayer == UnitDomainLayer.Air)
+            if (profile.canTransitLayers)
+                BuildDomainProjector(glowMat, 1f); // resized every frame from live altitude
+            else if (profile.domainLayer == UnitDomainLayer.Air)
                 BuildDomainProjector(glowMat, 8.8f);
             else if (profile.domainLayer == UnitDomainLayer.Space)
                 BuildDomainProjector(glowMat, 16.5f);
@@ -143,9 +163,139 @@ namespace FactionCommand.Units
         /// <summary>Manually aims the infantry trooper's facing and rifle toward a 3D world aim point in Third-Person OTS mode.</summary>
         public void SetManualAim(float yawDeg, float pitchDeg)
         {
+            bool turreted = Profile != null && (Profile.unitClass == UnitClass.Tank || Profile.unitClass == UnitClass.Naval) && _turretOrWeapon != null;
+            if (turreted)
+            {
+                // Hull stays put; the turret traverses to the aim yaw (no barrel elevation rig yet).
+                _turretOrWeapon.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                return;
+            }
             transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
             if (_turretOrWeapon != null)
                 _turretOrWeapon.localRotation = Quaternion.Euler(Mathf.Clamp(pitchDeg, -38f, 38f), 0f, 0f);
+        }
+
+        /// <summary>Height above the unit's transform the Third-Person camera orbits around.</summary>
+        public float ThirdPersonPivotHeight
+        {
+            get
+            {
+                if (Profile == null) return 0.9f;
+                if (Profile.canTransitLayers) return 0.7f;
+                switch (Profile.unitClass)
+                {
+                    case UnitClass.Tank:   return 1.15f;
+                    case UnitClass.Walker: return 1.6f;
+                    case UnitClass.Naval:  return 0.9f;
+                    case UnitClass.Air:    return 0.2f;
+                    case UnitClass.Space:  return 0.5f;
+                    default:
+                        return Stance == UnitStance.ProneInCover ? 0.44f : (Stance == UnitStance.InCover ? 0.72f : 0.94f);
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ Per-Round Budgets (DESIGN GUESS v1)
+        public void ResetRoundBudgets()
+        {
+            LayerShiftUsedThisRound = false;
+            MovedThisRound = false;
+            ManualShotsUsedThisRound = 0;
+        }
+
+        public void ConsumeManualShot() => ManualShotsUsedThisRound++;
+
+        public void MarkMovedThisRound() => MovedThisRound = true;
+
+        // ------------------------------------------------------------------ Altitude-Layer Transit (Ground <-> Air <-> Orbit)
+        /// <summary>
+        /// Climbs (+1) or descends (-1) exactly one altitude layer on the current hex.
+        /// DESIGN GUESS v1: a layer change uses the unit's whole move for the Battle Round (no hex move before or after it).
+        /// </summary>
+        public bool TryShiftLayer(int direction, HexOccupancyGrid occupancy, out string message)
+        {
+            if (Profile == null || !Profile.canTransitLayers)
+            { message = $"{DisplayName} cannot change altitude layers."; return false; }
+            if (IsMoving || IsTransiting)
+            { message = $"{DisplayName} is still moving."; return false; }
+            if (LayerShiftUsedThisRound)
+            { message = $"{DisplayName} already changed layer this round — END TURN to climb again."; return false; }
+            if (MovedThisRound)
+            { message = $"{DisplayName} already moved this round — a layer change needs the whole move."; return false; }
+
+            UnitDomainLayer from = Profile.domainLayer;
+            if (!LayerCombatRules.TryGetAdjacentLayer(from, direction, out UnitDomainLayer to))
+            {
+                message = direction > 0 ? $"{DisplayName} is already in ORBIT — highest layer." : $"{DisplayName} is already on the GROUND.";
+                return false;
+            }
+
+            // Validate the destination layer at the same hex (terrain + same-layer stacking) by testing with the new layer.
+            Profile.domainLayer = to;
+            string reason = "";
+            bool ok = occupancy == null || occupancy.CanPlaceUnit(this, AnchorHex, Facing, _seed, _preset, out reason);
+            if (!ok)
+            {
+                Profile.domainLayer = from;
+                message = $"{DisplayName} cannot {(direction > 0 ? "climb" : "descend")} to {LayerCombatRules.LayerLabel(to)}: {reason}";
+                return false;
+            }
+
+            occupancy?.RegisterUnit(this, AnchorHex, Facing);
+            LayerShiftUsedThisRound = true;
+            Stance = UnitStance.Standing;
+            if (_moveRoutine != null) StopCoroutine(_moveRoutine);
+            _moveRoutine = StartCoroutine(LayerTransitRoutine(from, to));
+
+            if (to == UnitDomainLayer.Space)
+                message = $"{DisplayName} BURNING FOR ORBIT — climbing out of the AIR layer into LOW ORBIT!";
+            else if (to == UnitDomainLayer.Air && from == UnitDomainLayer.Ground)
+                message = $"{DisplayName} LIFT-OFF — engines lit, climbing to the AIR layer!";
+            else if (to == UnitDomainLayer.Air)
+                message = $"{DisplayName} DE-ORBIT BURN — dropping from ORBIT into the AIR layer!";
+            else
+                message = $"{DisplayName} LANDING at ({AnchorHex.x}, {AnchorHex.y}) on the GROUND layer!";
+            return true;
+        }
+
+        private IEnumerator LayerTransitRoutine(UnitDomainLayer from, UnitDomainLayer to)
+        {
+            IsTransiting = true;
+            IsMoving = true;
+            bool ascending = to == UnitDomainLayer.Space || (from == UnitDomainLayer.Ground && to == UnitDomainLayer.Air);
+
+            Vector3 startPos = transform.position;
+            Vector3 endPos = ComputeWorldPosition(AnchorHex, _seed, _preset);
+            // Nose up for a vertical climb, nose slightly down for re-entry / landing.
+            _targetBodyRot = ascending ? Quaternion.Euler(-72f, 0f, 0f) : Quaternion.Euler(14f, 0f, 0f);
+
+            float duration = to == UnitDomainLayer.Space || from == UnitDomainLayer.Space ? 2.2f : 1.5f;
+            float t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / duration;
+                // Ascent: slow start, fast finish (rocket). Descent: fast start, gentle touchdown.
+                float s = ascending ? t * t : 1f - (1f - t) * (1f - t);
+                transform.position = Vector3.Lerp(startPos, endPos, Mathf.Clamp01(s));
+                if (_thrusterFlame != null)
+                {
+                    float flicker = 1f + 0.18f * Mathf.Sin(_animTime * 46f);
+                    float power = ascending ? Mathf.Lerp(1.6f, 2.4f, t) : Mathf.Lerp(0.8f, 1.5f, t);
+                    _thrusterFlame.localScale = new Vector3(0.26f, 0.45f * power * flicker, 0.26f);
+                }
+                if (t > 0.2f && t < 0.9f && Mathf.Repeat(_animTime, 0.25f) < Time.deltaTime && from == UnitDomainLayer.Ground)
+                    SpawnDiggingBurst(startPos); // launch-pad dust kick
+                yield return null;
+            }
+
+            transform.position = endPos;
+            _targetBodyRot = Quaternion.identity;
+            if (_thrusterFlame != null) _thrusterFlame.localScale = new Vector3(0.22f, to == UnitDomainLayer.Ground ? 0.02f : 0.22f, 0.22f);
+            ApplyCoverOffsetForHex(AnchorHex, _seed, _preset);
+            IsMoving = false;
+            IsTransiting = false;
+            _moveRoutine = null;
+            InfiniteHexWorld.Instance?.RefreshFogOfWar();
         }
 
         public void SetSelected(bool selected)
@@ -529,6 +679,8 @@ namespace FactionCommand.Units
 
             if (_bodyPivot == null) return;
 
+            if (Profile.canTransitLayers) UpdateLifterProjectorAndIdleFlame();
+
             // Smooth pose interpolation (Standing / Crouched Cover / Prone / Air Hover / Space Drift)
             float targetY = 0f;
             Vector3 targetScale = Vector3.one;
@@ -593,6 +745,27 @@ namespace FactionCommand.Units
             _bodyPivot.localPosition = Vector3.Lerp(_bodyPivot.localPosition, _baseLocalOffset + new Vector3(0f, targetY, 0f) + recoilKick, Time.deltaTime * 12f);
             _bodyPivot.localRotation = Quaternion.Slerp(_bodyPivot.localRotation, _targetBodyRot, Time.deltaTime * 10f);
             _bodyPivot.localScale = Vector3.Lerp(_bodyPivot.localScale, targetScale, Time.deltaTime * 10f);
+        }
+
+        private void UpdateLifterProjectorAndIdleFlame()
+        {
+            HexTileData tile = HexMath.SampleTile(_seed, _preset, AnchorHex.x, AnchorHex.y);
+            float altitude = transform.position.y - tile.TopY;
+            if (_groundProjector != null)
+            {
+                bool show = altitude > 0.8f && (_visualRoot == null || _visualRoot.gameObject.activeSelf);
+                if (_groundProjector.gameObject.activeSelf != show) _groundProjector.gameObject.SetActive(show);
+                if (show)
+                {
+                    _groundProjector.localPosition = new Vector3(0f, -altitude * 0.5f, 0f);
+                    _groundProjector.localScale = new Vector3(0.035f, altitude * 0.5f, 0.035f);
+                }
+            }
+            if (_thrusterFlame != null && !IsTransiting)
+            {
+                float idle = Profile.domainLayer == UnitDomainLayer.Ground ? 0.02f : 0.22f + 0.03f * Mathf.Sin(_animTime * 18f);
+                _thrusterFlame.localScale = new Vector3(0.22f, idle, 0.22f);
+            }
         }
 
         private Vector3 ComputeWorldPosition(Vector2Int hex, long seed, WorldBiomePreset preset)
@@ -731,6 +904,36 @@ namespace FactionCommand.Units
                     _muzzlePoint.localPosition = new Vector3(0f, 0.48f, 0.72f);
                     break;
             }
+        }
+
+        /// <summary>Compact single-hex transatmospheric lifter: stands upright on landing struts, flies Air, and docks in Orbit.</summary>
+        private void BuildLifterModel(Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
+        {
+            _muzzlePoint = new GameObject("MuzzlePoint").transform;
+            _muzzlePoint.SetParent(_bodyPivot, false);
+
+            Part(PrimitiveType.Cube, "Fuselage", new Vector3(0f, 0.42f, 0f), new Vector3(0.52f, 0.36f, 1.45f), bodyMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "NoseCone", new Vector3(0f, 0.44f, 0.86f), new Vector3(0.36f, 0.26f, 0.40f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "Canopy", new Vector3(0f, 0.62f, 0.48f), new Vector3(0.30f, 0.12f, 0.36f), glowMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "DeltaWing", new Vector3(0f, 0.36f, -0.22f), new Vector3(1.55f, 0.06f, 0.62f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "TailFin", new Vector3(0f, 0.70f, -0.58f), new Vector3(0.08f, 0.40f, 0.34f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "StrutL", new Vector3(-0.32f, 0.12f, 0.1f), new Vector3(0.05f, 0.24f, 0.05f), darkMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "StrutR", new Vector3(0.32f, 0.12f, 0.1f), new Vector3(0.05f, 0.24f, 0.05f), darkMat, _bodyPivot);
+            Part(PrimitiveType.Cube, "StrutN", new Vector3(0f, 0.12f, 0.62f), new Vector3(0.05f, 0.24f, 0.05f), darkMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "MainEngine", new Vector3(0f, 0.42f, -0.80f), new Vector3(0.30f, 0.10f, 0.30f), darkMat, _bodyPivot)
+                .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            // Flame pivot sits at the nozzle; its child cylinder spans local -Y, which the 90° X tilt points out the back,
+            // so scaling the pivot's Y stretches the plume backwards only.
+            Transform flamePivot = new GameObject("ThrusterFlamePivot").transform;
+            flamePivot.SetParent(_bodyPivot, false);
+            flamePivot.localPosition = new Vector3(0f, 0.42f, -0.86f);
+            flamePivot.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            flamePivot.localScale = new Vector3(0.22f, 0.02f, 0.22f);
+            Part(PrimitiveType.Cylinder, "ThrusterFlame", new Vector3(0f, -1f, 0f), Vector3.one, glowMat, flamePivot);
+            _thrusterFlame = flamePivot;
+
+            _muzzlePoint.localPosition = new Vector3(0f, 0.34f, 1.10f);
         }
 
         private void BuildBurrowSurfaceMarker(Material glowMat, Material dirtMat)

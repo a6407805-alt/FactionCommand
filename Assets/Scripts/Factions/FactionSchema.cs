@@ -74,6 +74,8 @@ namespace FactionCommand.Factions
         public bool canGoProne = true;
         public bool canFireWeapon = true;
         public bool canBurrow = false;
+        // Transatmospheric lifter: spawns on the Ground and can climb Ground -> Air -> Orbit (and back down), one layer per Battle Round.
+        public bool canTransitLayers = false;
 
         public int pointsCost = 100;
         public int modelCount = 5;
@@ -93,6 +95,9 @@ namespace FactionCommand.Factions
         public string modelGlbPath = "";
         public List<string> keywords = new List<string>();
         public List<WeaponProfile> weapons = new List<WeaponProfile>();
+
+        /// <summary>Per-unit copy so a unit can change its own domainLayer without touching a shared faction datasheet.</summary>
+        public UnitProfile CloneForUnit() => (UnitProfile)MemberwiseClone();
     }
 
     [Serializable]
