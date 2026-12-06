@@ -1013,7 +1013,7 @@ namespace FactionCommand.Menu
             _stagePhaseText = MenuUiKit.CreateText("StagePhase", topBar.transform, "", 15f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
             _stageWeatherText = MenuUiKit.CreateText("StageWeather", topBar.transform, "SEASON: SPRING  ·  WEATHER: CLEAR  ·  WIND: NE 045° (18 KT)  ·  FOG OF WAR: ACTIVE", 12f, FactionCommandPalette.ConfirmEmerald, FontStyles.Bold, TextAlignmentOptions.Center);
 
-            // Live Natural Disaster Alert Banner (only visible when an Earthquake / Tsunami / Volcano / Hurricane / Wildfire strikes!)
+            // Live Natural Disaster Alert Banner (only visible when an Earthquake / Tsunami / Volcano / Hurricane / Wildfire / Tornado strikes!)
             UnityEngine.UI.Image disPanel = MenuUiKit.CreatePanel("DisasterBanner", root, FactionCommandPalette.WithAlpha(FactionCommandPalette.SignalCrimson, 0.88f), FactionCommandPalette.BrassBright, 1.5f);
             disPanel.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             disPanel.rectTransform.anchorMax = new Vector2(0.5f, 1f);

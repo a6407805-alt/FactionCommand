@@ -83,6 +83,8 @@ namespace FactionCommand.Core
         public static readonly Color SeasonWinterPine  = Hex("#8FA9B8");
         public static readonly Color TsunamiFoam       = Hex("#4FE0E8");
         public static readonly Color HurricaneFunnel   = Hex("#667A8C");
+        public static readonly Color TornadoFunnel     = Hex("#3E4650");
+        public static readonly Color TornadoDebris     = Hex("#6B5536");
         public static readonly Color FogShroud      = Hex("#141D2B");
         public static readonly Color FogExplored    = Hex("#243247");
         public static readonly Color SmogCloud      = Hex("#565B60");
