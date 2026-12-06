@@ -16,6 +16,8 @@ namespace FactionCommand.Turns
         /// <summary>Sideways push from wind at impact (metres, signed: + = right of the aim line).</summary>
         public float driftMetres;
         public List<SimVec3> trajectory;
+        /// <summary>Muzzle-speed multiplier the jet stream gave this round (1 = none).</summary>
+        public float launchMultiplier;
     }
 
     /// <summary>
@@ -64,13 +66,17 @@ namespace FactionCommand.Turns
             }
 
             float dragK = Math.Max(0f, w.drag) * env.DragMultiplier;
-            SimVec3 wind = env.Wind * env.WindMultiplier;
+            float windMul = env.WindMultiplier;
             SimVec3 gravity = new SimVec3(0f, -env.gravity * w.gravityScale, 0f);
+            // Fired down a jet stream, the round leaves the barrel faster.
+            vel = vel * env.LaunchMultiplier(origin, launchVelocity);
+            result.launchMultiplier = env.LaunchMultiplier(origin, launchVelocity);
 
             while (!done && t < w.maxFlightSeconds && travelled < w.maxRange * 1.5f)
             {
-                // Semi-implicit Euler: drag pulls the round's velocity towards the moving air (that is what makes wind drift).
-                SimVec3 relAir = vel - wind;
+                // Semi-implicit Euler: drag pulls the round's velocity towards the moving air, so inside a jet stream
+                // the round is carried along it (faster downstream, pushed sideways when crossing it).
+                SimVec3 relAir = vel - env.WindAt(pos) * windMul;
                 SimVec3 acc = gravity - relAir * dragK;
                 vel = vel + acc * StepSeconds;
                 SimVec3 next = pos + vel * StepSeconds;
@@ -219,13 +225,13 @@ namespace FactionCommand.Turns
         {
             height = origin.y;
             float dragK = Math.Max(0f, w.drag) * env.DragMultiplier;
-            SimVec3 wind = env.Wind * env.WindMultiplier;
+            float windMul = env.WindMultiplier;
             SimVec3 gravity = new SimVec3(0f, -env.gravity * w.gravityScale, 0f);
-            SimVec3 pos = origin, vel = launchVelocity;
+            SimVec3 pos = origin, vel = launchVelocity * env.LaunchMultiplier(origin, launchVelocity);
             float t = 0f, prevH = 0f;
             while (t < w.maxFlightSeconds)
             {
-                SimVec3 acc = gravity - (vel - wind) * dragK;
+                SimVec3 acc = gravity - (vel - env.WindAt(pos) * windMul) * dragK;
                 vel = vel + acc * StepSeconds;
                 SimVec3 next = pos + vel * StepSeconds;
                 t += StepSeconds;

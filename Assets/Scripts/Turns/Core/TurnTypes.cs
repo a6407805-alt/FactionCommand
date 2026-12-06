@@ -190,14 +190,31 @@ namespace FactionCommand.Turns
     [Serializable]
     public class BattleEnvironment
     {
-        /// <summary>Wind velocity in m/s on the ground plane (x = east, z = north).</summary>
+        /// <summary>
+        /// Map-wide breeze in m/s (x = east, z = north). The live game leaves this at 0: wind lives in the jet streams.
+        /// Kept for tests and for a future "calm vs breezy" setting.
+        /// </summary>
         public float windX;
         public float windZ;
+        /// <summary>Jet-stream lanes: the moving air inside them pushes rounds and carries aircraft.</summary>
+        public JetStreamField jetStream = new JetStreamField();
         /// <summary>FactionCommand.World.WeatherType value: 0 Clear, 1 Rainstorm, 2 Sandstorm, 3 Blizzard, 4 SmogHaze.</summary>
         public int weather;
         public float gravity = 9.81f;
 
         public SimVec3 Wind => new SimVec3(windX, 0f, windZ);
+
+        /// <summary>Air velocity at a point: the breeze plus any jet stream the point is inside.</summary>
+        public SimVec3 WindAt(SimVec3 p)
+        {
+            SimVec3 w = Wind;
+            if (jetStream != null && jetStream.enabled) w = w + jetStream.WindAt(p);
+            return w;
+        }
+
+        /// <summary>Muzzle-speed multiplier from firing down a jet stream (1 = no boost).</summary>
+        public float LaunchMultiplier(SimVec3 origin, SimVec3 direction)
+            => jetStream != null && jetStream.enabled ? jetStream.LaunchMultiplier(origin, direction) : 1f;
 
         /// <summary>DESIGN GUESS v1: heavy weather thickens the air (more drag) and gusts harder (stronger wind push).</summary>
         public float DragMultiplier

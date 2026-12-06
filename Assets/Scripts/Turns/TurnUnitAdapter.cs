@@ -140,19 +140,16 @@ namespace FactionCommand.Turns
         }
 
         /// <summary>
-        /// Wind and weather from the live weather system. WindStrength 0..1 maps to 0..14 m/s at ground level
-        /// (GUESS: the HUD's knots are storm-scale, so rounds feel a gentler share of it).
+        /// Weather and jet streams from the live weather system. Wind only exists inside the jet-stream lanes
+        /// (owner's rework): outside them the air is still.
         /// </summary>
         public static BattleEnvironment CurrentEnvironment()
         {
             var env = new BattleEnvironment();
             WeatherAndWindSystem w = WeatherAndWindSystem.Instance;
             if (w == null) return env;
-            float speed = Mathf.Lerp(0f, 14f, w.WindStrength);
-            Vector3 dir = w.WindVector;
-            env.windX = dir.x * speed;
-            env.windZ = dir.z * speed;
             env.weather = (int)w.CurrentWeather;
+            env.jetStream = w.JetStream != null ? w.JetStream.Clone() : new JetStreamField();
             return env;
         }
     }
