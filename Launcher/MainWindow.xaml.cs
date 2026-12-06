@@ -41,6 +41,7 @@ namespace FactionCommandLauncher
         private readonly LauncherSettings _settings = LauncherSettings.Load();
         private State _state = State.Checking;
         private bool _busy;
+        private bool _updateFailed;
         private ReleaseInfo? _release;
         private CancellationTokenSource? _cts;
         private List<VpnEndpointInfo> _vpnEndpoints = new List<VpnEndpointInfo>();
@@ -179,10 +180,12 @@ namespace FactionCommandLauncher
             }
         }
 
+        private static string NoCache(string asset) => $"{Download}{asset}?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+
         private static async Task<ReleaseInfo> GetReleaseAsync()
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            string text = await Http.GetStringAsync(Download + "release-info.json", cts.Token);
+            string text = await Http.GetStringAsync(NoCache("release-info.json"), cts.Token);
             return Json.Parse<ReleaseInfo>(text) ?? throw new JsonException("empty release-info.json");
         }
 
@@ -191,7 +194,7 @@ namespace FactionCommandLauncher
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                string text = await Http.GetStringAsync(Download + "patch-notes.json", cts.Token);
+                string text = await Http.GetStringAsync(NoCache("patch-notes.json"), cts.Token);
                 ShowNotes(Json.ParseNotes(text));
             }
             catch (Exception ex) when (IsNetworkError(ex) || ex is JsonException)
@@ -364,6 +367,7 @@ namespace FactionCommandLauncher
         {
             if (_release == null || _busy) return;
             _busy = true;
+            _updateFailed = false;
             SetState(State.Busy);
             _cts = new CancellationTokenSource();
             string dir = _settings.InstallDir;
@@ -378,7 +382,20 @@ namespace FactionCommandLauncher
 
                 SetStatus("Downloading " + Pretty(_release.Version) + "...", "");
                 var sw = Stopwatch.StartNew();
-                using (HttpResponseMessage response = await Http.GetAsync(Download + _release.Zip, HttpCompletionOption.ResponseHeadersRead, _cts.Token))
+                HttpResponseMessage? response = null;
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    response = await Http.GetAsync(NoCache(_release.Zip), HttpCompletionOption.ResponseHeadersRead, _cts.Token);
+                    if (response.StatusCode == System.Net.HttpStatusCode.NotFound && attempt == 0)
+                    {
+                        response.Dispose();
+                        SetStatus("Release is syncing, retrying...", "");
+                        await Task.Delay(2000, _cts.Token);
+                        continue;
+                    }
+                    break;
+                }
+                using (response!)
                 {
                     response.EnsureSuccessStatusCode();
                     long total = response.Content.Headers.ContentLength ?? _release.ZipSize;
@@ -403,7 +420,7 @@ namespace FactionCommandLauncher
                     }
                 }
                 if (_release.ZipSize > 0 && new FileInfo(zipPath).Length != _release.ZipSize)
-                    throw new IOException("The download was cut short. Try again.");
+                    throw new IOException("The download was cut short. Click RETRY UPDATE to try again.");
 
                 SetStatus("Installing...", "Unpacking files");
                 SetProgress(0);
@@ -433,9 +450,10 @@ namespace FactionCommandLauncher
             {
                 if (!Directory.Exists(dir) && Directory.Exists(oldDir)) { try { Directory.Move(oldDir, dir); } catch (IOException) { } }
                 SetProgress(0);
+                _updateFailed = true;
                 bool canPlay = File.Exists(ExePath(_release)) || File.Exists(ExePath(null));
                 SetState(canPlay ? State.Play : State.Retry);
-                SetStatus("Update failed", Friendly(ex) + (canPlay ? " You can still play the version you have." : ""));
+                SetStatus("Update failed", Friendly(ex) + (canPlay ? " Click RETRY UPDATE, or PLAY the version you have." : ""));
             }
             finally
             {
@@ -558,9 +576,15 @@ namespace FactionCommandLauncher
                 case State.Busy: PlayButton.Content = "CANCEL"; PlayButton.IsEnabled = true; break;
                 case State.Retry: PlayButton.Content = "RETRY"; PlayButton.IsEnabled = true; break;
             }
-            bool idle = s != State.Busy;
+            bool idle = s != State.Busy && s != State.Checking;
             RepairButton.IsEnabled = idle && _release != null;
             UninstallButton.IsEnabled = idle;
+            if (UpdateCheckButton != null)
+            {
+                UpdateCheckButton.IsEnabled = idle;
+                bool hasPendingUpdate = _release != null && !string.Equals(InstalledVersion(), _release.Version, StringComparison.Ordinal);
+                UpdateCheckButton.Content = _updateFailed ? "RETRY UPDATE" : (hasPendingUpdate && s == State.Play ? "UPDATE NOW" : "CHECK UPDATES");
+            }
         }
 
         private void SetStatus(string status, string detail)
@@ -577,6 +601,15 @@ namespace FactionCommandLauncher
         }
 
         // ------------------------------------------------------------------ buttons
+        private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            _updateFailed = false;
+            await CheckAsync();
+            if (_state == State.Update && _release != null && !_settings.AutoUpdate)
+                await InstallAsync();
+        }
+
         private async void PlayButton_Click(object sender, RoutedEventArgs e)
         {
             switch (_state)
