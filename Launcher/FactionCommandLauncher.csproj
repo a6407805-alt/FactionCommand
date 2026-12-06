@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- FactionCommand Launcher: a Warframe-style installer / updater / PLAY launcher (same pattern as IronFauna & Broken Characters).
+       Built on GitHub's Windows runner by .github/workflows/launcher.yml and published to the "latest" release as
+       FactionCommand-Launcher.exe. Self-contained single file so friends don't need .NET installed.
+       The game build itself is uploaded to the same release from Unity (FactionCommand > Publish Update). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>FactionCommand-Launcher</AssemblyName>
+    <RootNamespace>FactionCommandLauncher</RootNamespace>
+    <ApplicationIcon>Assets\launcher.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>FactionCommand Launcher</Product>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\background.png" />
+    <Resource Include="Assets\emblem.png" />
+  </ItemGroup>
+
+</Project>

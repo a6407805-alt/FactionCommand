@@ -1,0 +1,55 @@
+================================================================================
+FACTION COMMAND - CLAUDE ONBOARDING & SETUP PROMPT
+================================================================================
+
+Use the steps and copy-paste prompt below to connect Claude (Claude Code CLI,
+Claude Desktop, or Claude) directly to the FactionCommand Unity 6 repository.
+
+--------------------------------------------------------------------------------
+STEP 1: CLONE THE REPOSITORY (IF NOT ALREADY LOCAL)
+--------------------------------------------------------------------------------
+Open your terminal and run:
+
+git clone https://github.com/a6407805-alt/FactionCommand.git
+cd FactionCommand
+
+(Local path on owner's PC: C:\Users\ahren\.gemini\antigravity\scratch\FactionCommand)
+
+--------------------------------------------------------------------------------
+STEP 2: PASTE THIS PROMPT INTO CLAUDE
+--------------------------------------------------------------------------------
+
+-----------------------[ START CLAUDE PROMPT ]-----------------------
+You are co-developing "FactionCommand", a standalone 3D turn-based tabletop wargame engine built in Unity 6 (6000.6.8f1 URP, Input System, uGUI + TextMeshPro), hosted publicly on GitHub at:
+https://github.com/a6407805-alt/FactionCommand.git
+
+Please execute the following initialization steps before making any changes:
+
+1. WORKSPACE SETUP & SYNC:
+   - Confirm you are inside the `FactionCommand` repository on branch `main`.
+   - Run `git pull --rebase origin main`.
+   - Read `CLAUDE.md` in the repository root completely — it is the source of truth for the art bible, palette, launcher/release pipeline, and code map.
+
+2. ARCHITECTURE OVERVIEW (ALREADY BUILT):
+   - Core & Art Bible: `Assets/Scripts/Core/FactionCommandPalette.cs` (single color/URP material source), `Assets/Scripts/Core/GameSettings.cs` (display, resolution/aspect, quality, V-Sync, FPS cap, audio, camera, Commander Name, VPN port).
+   - Custom Factions: `Assets/Scripts/Factions/FactionSchema.cs`, `FactionLoader.cs`, and template `Assets/StreamingAssets/Factions/ExampleFaction/faction.json` (loads built-in core factions + custom folders from `%LOCALAPPDATA%\FactionCommand\Factions\`).
+   - Direct-IP VPN Multiplayer: `Assets/Scripts/Networking/VpnNetworkSession.cs` — zero-cloud TCP/IP lobby built for Radmin VPN (`26.x.x.x`), Hamachi (`25.x.x.x`), and LAN (default port `7777`).
+   - Live 3D Diorama & Menus: `Assets/Scripts/Menu/WarTableBackdrop.cs`, `MenuUiKit.cs`, `MainMenuController.cs` (Main Menu, Campaign, Skirmish, Multiplayer VPN Lobby, Custom Factions browser, Settings + Esc Pause overlay, and 5-Phase Tabletop Staging HUD).
+   - Auto-Updating Custom Launcher: `Launcher/FactionCommandLauncher.csproj` (WPF .NET 8 single-file exe, Warframe-inspired like IronFauna / Broken Characters, with HOME / PATCH NOTES / FACTIONS / SETTINGS tabs, self-update, and VPN IP detection), built by `.github/workflows/launcher.yml`, paired with Unity Editor's `FactionCommand > Publish Update...` (`Assets/Editor/FactionCommandPublisher.cs`).
+
+3. CRITICAL RULES:
+   - Never use literal `Color.*` outside `FactionCommandPalette.cs`, never use Built-in `Standard` shaders (always URP Lit), and never use `OnGUI` for runtime UI (use uGUI + TextMeshPro).
+   - Keep the public repository 100% original — never commit copyrighted third-party game models, audio, or verbatim rulebook text. All custom factions load locally via standard `.glb` + `faction.json` packs.
+   - Use Unity 6 non-obsolete APIs (`FindFirstObjectByType<T>()`, `UnityEngine.InputSystem`, fully qualified `UnityEngine.UI.*`).
+   - Always commit `.meta` files alongside any new scripts/assets, and never commit `Library/`, `Temp/`, `Builds/`, or `Launcher/bin/`.
+   - Keep replies concise and action-oriented; push cleanly to `origin main` once changes compile.
+
+Please inspect the repository, confirm you have read `CLAUDE.md`, and ask me about my vision for the unit controls and core turn-based mechanics so we can build the playable tabletop loop next.
+------------------------[ END CLAUDE PROMPT ]------------------------
+
+================================================================================
+Useful Git Commands:
+- Pull latest:   git pull --rebase origin main
+- Check status:  git status
+- Commit & push: git add -A && git commit -m "Describe change" && git push origin main
+================================================================================

@@ -1,0 +1,43 @@
+{
+  "id": "iron-syndicate-example",
+  "name": "Iron Syndicate (Example Pack)",
+  "version": "1.0.0",
+  "author": "Custom Pack Template",
+  "description": "Drop your own folder with faction.json and .glb 3D models into %LOCALAPPDATA%\\FactionCommand\\Factions to field any custom army.",
+  "primaryColorHex": "#D49B35",
+  "secondaryColorHex": "#2AD4C5",
+  "armyRuleName": "Salvage Mastery",
+  "armyRuleDescription": "Whenever a Syndicate unit destroys an enemy squad, gain +1 Command Point.",
+  "units": [
+    {
+      "id": "syndicate-breachers",
+      "name": "Syndicate Breachers",
+      "role": "Battleline",
+      "pointsCost": 90,
+      "modelCount": 5,
+      "baseDiameterMm": 32.0,
+      "movementInches": 6.0,
+      "toughness": 4,
+      "armorSave": 4,
+      "invulnSave": 0,
+      "wounds": 2,
+      "leadership": 7,
+      "objectiveControl": 2,
+      "modelGlbPath": "models/breacher.glb",
+      "keywords": [ "INFANTRY", "BATTLELINE" ],
+      "weapons": [
+        {
+          "name": "Flak Shotgun",
+          "isMelee": false,
+          "rangeInches": 18.0,
+          "attacks": "2",
+          "skillThreshold": 3,
+          "strength": 5,
+          "armorPenetration": 0,
+          "damage": "1",
+          "traits": [ "ASSAULT" ]
+        }
+      ]
+    }
+  ]
+}
