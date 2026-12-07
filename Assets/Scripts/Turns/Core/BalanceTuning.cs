@@ -1,0 +1,129 @@
+using System;
+
+namespace FactionCommand.Turns
+{
+    /// <summary>
+    /// Central repository for all tunable game-design numbers across combat, ballistics,
+    /// veterancy, base building, population cap, and orbital logistics.
+    /// Pure C# (no UnityEngine) so Tools/TurnSimTests and host resolution share the exact defaults.
+    /// </summary>
+    [Serializable]
+    public sealed class BalanceTuning
+    {
+        public static BalanceTuning Default { get; set; } = new BalanceTuning();
+
+        // ---------------- Starting Economy & Population Cap ----------------
+        /// <summary>TUNABLE GUESS: starting Wood stockpile for each side.</summary>
+        public int StartingWood = 120;
+        /// <summary>TUNABLE GUESS: starting Stone stockpile for each side.</summary>
+        public int StartingStone = 60;
+        /// <summary>TUNABLE GUESS: starting Gold stockpile for each side.</summary>
+        public int StartingGold = 20;
+        /// <summary>TUNABLE GUESS: starting Reinforcement Points for each side.</summary>
+        public int StartingRp = 150;
+        /// <summary>TUNABLE GUESS: base population cap provided by the Tier-1 Command Center before Houses.</summary>
+        public int BasePopCap = 6;
+        /// <summary>TUNABLE GUESS: additional pop cap per Tier-1 House (Tent).</summary>
+        public int HouseTentPopBonus = 2;
+        /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-2 Basic House.</summary>
+        public int HouseBasicPopBonus = 5;
+        /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-3 Nicer House.</summary>
+        public int HouseNicerPopBonus = 9;
+        /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-4 Skyscraper.</summary>
+        public int HouseSkyscraperPopBonus = 15;
+
+        // ---------------- Universal Weapon Specialty Multipliers ----------------
+        /// <summary>TUNABLE GUESS: damage multiplier when weapon specialty matches target class (1.50 = +50%).</summary>
+        public float SpecialtyBonusMult = 1.50f;
+        /// <summary>TUNABLE GUESS: neutral damage multiplier for adjacent/non-mismatched classes.</summary>
+        public float NeutralDamageMult = 1.00f;
+        /// <summary>TUNABLE GUESS: reduced damage multiplier outside specialty mismatch (0.60 = -40%).</summary>
+        public float MismatchDamageMult = 0.60f;
+
+        // ---------------- Blast Radius & Grenade Timing ----------------
+        /// <summary>TUNABLE GUESS: full damage multiplier on the target impact hex.</summary>
+        public float BlastCenterMult = 1.00f;
+        /// <summary>TUNABLE GUESS: falloff multiplier on the 6 immediately adjacent hexes.</summary>
+        public float BlastNeighborHexMult = 0.50f;
+        /// <summary>TUNABLE GUESS: 2nd-ring falloff multiplier unlocked by Heavy Artillery Rank-3 perk.</summary>
+        public float BlastOuterRingPerkMult = 0.30f;
+        /// <summary>TUNABLE GUESS: fraction of windup elapsed when grenade pin is pulled (killed after this -> drops live grenade).</summary>
+        public float GrenadePinPullFraction = 0.35f;
+        /// <summary>TUNABLE GUESS: seconds until a dropped live grenade detonates on the thrower's death hex.</summary>
+        public float GrenadeDropFuseSeconds = 0.90f;
+
+        // ---------------- Two-Roll Dice Accuracy & Scatter ----------------
+        /// <summary>TUNABLE GUESS: baseline probability a trained shot connects before range/cover/movement.</summary>
+        public float BaseHitChance = 0.78f;
+        /// <summary>TUNABLE GUESS: hit-chance penalty per hex of distance to target.</summary>
+        public float HitChancePerHexRangePenalty = 0.015f;
+        /// <summary>TUNABLE GUESS: hit-chance penalty when intended target is in cover.</summary>
+        public float CoverHitPenalty = 0.18f;
+        /// <summary>TUNABLE GUESS: hit-chance penalty when shooter moved earlier this turn.</summary>
+        public float MovedHitPenalty = 0.12f;
+        /// <summary>TUNABLE GUESS: hit-chance penalty when shooter is suppressed (took damage earlier this turn).</summary>
+        public float SuppressedHitPenalty = 0.20f;
+        /// <summary>TUNABLE GUESS: flat hit-chance bonus per veterancy star (1..3).</summary>
+        public float VetHitBonusPerStar = 0.06f;
+        /// <summary>TUNABLE GUESS: evasion penalty against shots targeting a Rank-3 Fighter.</summary>
+        public float FighterEvasionPerkPenalty = 0.18f;
+        /// <summary>TUNABLE GUESS: baseline angular scatter cone radius in degrees when hit roll fails.</summary>
+        public float BaseScatterDegrees = 7.5f;
+        /// <summary>TUNABLE GUESS: scatter cone multiplier when shooter moved this turn.</summary>
+        public float MovedScatterMult = 1.35f;
+        /// <summary>TUNABLE GUESS: scatter cone multiplier when shooter is suppressed/hit.</summary>
+        public float SuppressedScatterMult = 1.50f;
+        /// <summary>TUNABLE GUESS: scatter reduction fraction per veterancy star.</summary>
+        public float VetScatterReductionPerStar = 0.18f;
+        /// <summary>TUNABLE GUESS: relative speed jitter (+/-) applied on scattered grenade throws.</summary>
+        public float GrenadeScatterSpeedJitter = 0.18f;
+
+        // ---------------- Veterancy (3 Ranks, Resets Per Match) ----------------
+        /// <summary>TUNABLE GUESS: XP awarded per point of damage dealt to an enemy.</summary>
+        public int XpPerDamageDealt = 10;
+        /// <summary>TUNABLE GUESS: flat bonus XP for finishing off an enemy (independent of victim rank — no farming).</summary>
+        public int XpPerKillBonus = 40;
+        /// <summary>TUNABLE GUESS: Rank 1 XP threshold = unitCostValue * Rank1CostRatio.</summary>
+        public float Rank1CostRatio = 1.0f;
+        /// <summary>TUNABLE GUESS: Rank 2 XP threshold = unitCostValue * Rank2CostRatio.</summary>
+        public float Rank2CostRatio = 2.5f;
+        /// <summary>TUNABLE GUESS: Rank 3 XP threshold = unitCostValue * Rank3CostRatio.</summary>
+        public float Rank3CostRatio = 4.5f;
+        /// <summary>TUNABLE GUESS: damage bonus per veterancy star (+10% per star).</summary>
+        public float VetDamageBonusPerStar = 0.10f;
+        /// <summary>TUNABLE GUESS: incoming damage reduction per veterancy star (+12% toughness per star).</summary>
+        public float VetToughnessBonusPerStar = 0.12f;
+        /// <summary>TUNABLE GUESS: max HP boost multiplier per veterancy star (+15% per star).</summary>
+        public float VetMaxHpBonusPerStar = 0.15f;
+
+        // ---------------- Orbital Fuel & Space Station Resupply ----------------
+        /// <summary>TUNABLE GUESS: turns of orbital fuel for Light/Heavy Orbital Fighters.</summary>
+        public int OrbitalFighterMaxFuel = 4;
+        /// <summary>TUNABLE GUESS: turns of orbital fuel for Orbital Strike Platforms.</summary>
+        public int OrbitalStrikeMaxFuel = 3;
+        /// <summary>TUNABLE GUESS: orbital fuel consumed at the end of each turn while in Orbit.</summary>
+        public int OrbitalFuelBurnPerTurn = 1;
+        /// <summary>TUNABLE GUESS: turns required in Air layer near an Airfield/Orbital Bay to refuel.</summary>
+        public int OrbitalRefuelTurns = 2;
+        /// <summary>TUNABLE GUESS: turns the Space Station stays supplied before deorbit countdown begins.</summary>
+        public int SpaceStationMaxSupply = 5;
+        /// <summary>TUNABLE GUESS: countdown turns after supply runs out before Space Station crashes to surface.</summary>
+        public int SpaceStationDeorbitCountdown = 3;
+        /// <summary>TUNABLE GUESS: blast impact damage dealt to units underneath a crashing Space Station.</summary>
+        public int SpaceStationCrashDamage = 12;
+
+        // ---------------- Command Center Upgrade Costs (Tier 2..5) ----------------
+        public int CcT2WoodCost = 80;
+        public int CcT2StoneCost = 60;
+        public int CcT2GoldCost = 10;
+        public int CcT3WoodCost = 100;
+        public int CcT3StoneCost = 110;
+        public int CcT3GoldCost = 40;
+        public int CcT4WoodCost = 120;
+        public int CcT4StoneCost = 160;
+        public int CcT4GoldCost = 80;
+        public int CcT5WoodCost = 140;
+        public int CcT5StoneCost = 220;
+        public int CcT5GoldCost = 140;
+    }
+}

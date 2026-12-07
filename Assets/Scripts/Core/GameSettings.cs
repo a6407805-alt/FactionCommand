@@ -24,7 +24,8 @@ namespace FactionCommand.Core
         public static readonly string[] CombatRulesNames = { "DETERMINISTIC MATH", "CLASSIC DICE ROLLS" };
         public static readonly int[] PlanningTimerOptions = { 0, 60, 90, 120 }; // 0 = OFF
 
-        public static int CombatRulesMode = 0;       // 0 = Deterministic Tactical Math, 1 = Classic Stat/Dice Rolls
+        public static int CombatRulesMode = 1;       // 0 = Deterministic Tactical Math, 1 = Classic Stat/Dice Rolls (Two-Roll Hit + Scatter)
+        public static bool StartWithBasicInfantry = true; // Spawn 2 Assault Rifle infantry at match start alongside Command HQ + Builder
         public static int PlanningTimerIndex = 0;    // 0 = OFF, 1 = 60s, 2 = 90s, 3 = 120s
         public static int PlanningTimerSeconds => PlanningTimerOptions[Mathf.Clamp(PlanningTimerIndex, 0, PlanningTimerOptions.Length - 1)];
 
@@ -73,7 +74,8 @@ namespace FactionCommand.Core
             CommanderName = PlayerPrefs.GetString(Prefix + "CommanderName", fallbackName);
             DefaultMultiplayerPort = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "DefaultPort", 7777), 1024, 65535);
             LastHostIp = PlayerPrefs.GetString(Prefix + "LastHostIp", "26.0.0.1");
-            CombatRulesMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "CombatRules", 0), 0, CombatRulesNames.Length - 1);
+            CombatRulesMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "CombatRules", 1), 0, CombatRulesNames.Length - 1);
+            StartWithBasicInfantry = PlayerPrefs.GetInt(Prefix + "StartInfantry", 1) == 1;
             PlanningTimerIndex = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "PlanningTimer", 0), 0, PlanningTimerOptions.Length - 1);
 
             _loaded = true;
@@ -97,6 +99,7 @@ namespace FactionCommand.Core
             PlayerPrefs.SetInt(Prefix + "DefaultPort", DefaultMultiplayerPort);
             PlayerPrefs.SetString(Prefix + "LastHostIp", LastHostIp);
             PlayerPrefs.SetInt(Prefix + "CombatRules", CombatRulesMode);
+            PlayerPrefs.SetInt(Prefix + "StartInfantry", StartWithBasicInfantry ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "PlanningTimer", PlanningTimerIndex);
             PlayerPrefs.Save();
         }

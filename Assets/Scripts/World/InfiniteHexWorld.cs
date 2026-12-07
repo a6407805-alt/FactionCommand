@@ -59,6 +59,7 @@ namespace FactionCommand.World
         private InfantryThirdPersonAimSystem _ots;
         private SimultaneousTurnManager _turns;
         private MatchEconomyAndVictorySystem _economy;
+        private BaseBuildingSystem _bases;
         public int MatchPointsBudget { get; set; } = 1000;
         public string PlayerFactionName { get; set; } = "Vanguard Coalition";
         public string EnemyFactionName { get; set; } = "Obsidian Directorate";
@@ -154,7 +155,40 @@ namespace FactionCommand.World
             _economy = FindFirstObjectByType<MatchEconomyAndVictorySystem>();
             if (_economy == null) _economy = new GameObject("MatchEconomyAndVictorySystem").AddComponent<MatchEconomyAndVictorySystem>();
 
+            _bases = FindFirstObjectByType<BaseBuildingSystem>();
+            if (_bases == null) _bases = new GameObject("BaseBuildingSystem").AddComponent<BaseBuildingSystem>();
+            _bases.Bind(this);
+            BaseBuildingSystem.BuildingModelOverride = TryCreateRosterBuildingVisual;
+
             BuildHoverCursor();
+        }
+
+        private GameObject TryCreateRosterBuildingVisual(BaseBuildingType type, int teamId, bool complete)
+        {
+            if (!complete) return null; // Keep procedural construction scaffold until finished
+            BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
+            if (spec == null || string.IsNullOrEmpty(spec.fbxResourcePath)) return null;
+            GameObject prefab = Resources.Load<GameObject>(spec.fbxResourcePath);
+            if (prefab == null) return null;
+            GameObject inst = Instantiate(prefab);
+            inst.name = $"AAA_{type}";
+            foreach (Collider c in inst.GetComponentsInChildren<Collider>(true)) Destroy(c);
+            Material[] mats = new[]
+            {
+                _chunkMaterials[HexChunkBuilder.MatConcrete],
+                _chunkMaterials[HexChunkBuilder.MatSteelDark],
+                _chunkMaterials[HexChunkBuilder.MatBrickRed],
+                _chunkMaterials[HexChunkBuilder.MatWindowGlow]
+            };
+            foreach (MeshRenderer mr in inst.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                MeshFilter mf = mr.GetComponent<MeshFilter>();
+                int sub = (mf != null && mf.sharedMesh != null) ? mf.sharedMesh.subMeshCount : mats.Length;
+                var sm = new Material[Mathf.Max(1, sub)];
+                for (int i = 0; i < sm.Length; i++) sm[i] = mats[Mathf.Clamp(i, 0, mats.Length - 1)];
+                mr.sharedMaterials = sm;
+            }
+            return inst;
         }
 
         public void LoadWorld(string seedText, WorldBiomePreset preset)
@@ -223,6 +257,38 @@ namespace FactionCommand.World
         public InfantryThirdPersonAimSystem OtsAim => _ots;
         public SimultaneousTurnManager Turns => _turns;
         public MatchEconomyAndVictorySystem Economy => _economy;
+        public BaseBuildingSystem Bases => _bases;
+
+        /// <summary>Building the player picked from the BUILD menu; the next map click places it (None = not placing).</summary>
+        public BaseBuildingType PendingBuild { get; private set; } = BaseBuildingType.None;
+
+        public static bool IsBuilder(TacticalUnitController u)
+            => u != null && u.Profile != null && (string.Equals(u.Profile.role, "Builder", StringComparison.OrdinalIgnoreCase)
+                || u.Profile.roleTag == (int)UnitRoleTag.Builder);
+
+        public static bool IsCombatEngineer(TacticalUnitController u)
+            => u != null && u.Profile != null && (string.Equals(u.Profile.role, "CombatEngineer", StringComparison.OrdinalIgnoreCase)
+                || u.Profile.roleTag == (int)UnitRoleTag.CombatEngineer);
+
+        public static bool CanPlaceBuildings(TacticalUnitController u) => IsBuilder(u) || IsCombatEngineer(u);
+
+        public void BeginBuildPlacement(BaseBuildingType type)
+        {
+            if (!CanPlaceBuildings(SelectedUnit) || SelectedUnit.TeamId != LocalTeamId)
+            { NotifyFeedback("Select a Builder or Combat Engineer first."); return; }
+            BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
+            if (spec != null && spec.requiresCombatEngineer && !IsCombatEngineer(SelectedUnit))
+            { NotifyFeedback($"{spec.label} can only be built by a Combat Engineer."); return; }
+            PendingBuild = type;
+            NotifyFeedback($"PLACE {(spec != null ? spec.label : "BUILDING")}: click a hex on or next to {SelectedUnit.DisplayName} (right-click / ESC cancels).");
+        }
+
+        public void CancelBuildPlacement()
+        {
+            if (PendingBuild == BaseBuildingType.None) return;
+            PendingBuild = BaseBuildingType.None;
+            NotifyFeedback("Build placement cancelled.");
+        }
 
         /// <summary>Forces the next frame to re-sample the hovered hex (camera layer, world or seed changed).</summary>
         private void InvalidateHover()
@@ -644,6 +710,7 @@ namespace FactionCommand.World
             if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
 
             Mouse mouse = Mouse.current;
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame && PendingBuild != BaseBuildingType.None) { CancelBuildPlacement(); return; }
             if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
             if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
 
@@ -656,6 +723,22 @@ namespace FactionCommand.World
 
             // Simultaneous turns: while picking a start, a click picks the hovered hex.
             bool inMatch = _turns != null && _turns.IsMatchActive;
+
+            // BUILD placement: the click picks the site for the selected Builder or Combat Engineer.
+            if (PendingBuild != BaseBuildingType.None)
+            {
+                if (HasHoveredTile && CanPlaceBuildings(SelectedUnit))
+                {
+                    Vector2Int site = new Vector2Int(HoveredTile.Q, HoveredTile.R);
+                    if (inMatch && _turns.QueueBuild(SelectedUnit, PendingBuild, site)) PendingBuild = BaseBuildingType.None;
+                    else if (!inMatch && _bases != null && _bases.StartConstruction(SelectedUnit.TeamId, PendingBuild, site, IsCombatEngineer(SelectedUnit), SelectedUnit.VeterancyRank >= 3, out string msg))
+                    {
+                        PendingBuild = BaseBuildingType.None;
+                        NotifyFeedback(msg);
+                    }
+                }
+                return;
+            }
             if (inMatch && _turns.Phase == TurnLoopPhase.PickingStart)
             {
                 if (HasHoveredTile) _turns.TryPickStart(new Vector2Int(HoveredTile.Q, HoveredTile.R));
@@ -983,6 +1066,41 @@ namespace FactionCommand.World
         }
 
         /// <summary>A start hex must be dry, walkable ground (no water, ravine, lava or sheer peak).</summary>
+        /// <summary>
+        /// Clears every prop (trees, rocks, cover, ruins) within radius of a start hex so each commander gets open ground
+        /// for a base. Deterministic, so every machine clears the same hexes when the starts are revealed.
+        /// </summary>
+        public void ClearBaseSite(Vector2Int center, int radius)
+        {
+            var dirty = new HashSet<Vector2Int>();
+            for (int dq = -radius; dq <= radius; dq++)
+            {
+                int rMin = Mathf.Max(-radius, -dq - radius);
+                int rMax = Mathf.Min(radius, -dq + radius);
+                for (int dr = rMin; dr <= rMax; dr++)
+                {
+                    var h = new Vector2Int(center.x + dq, center.y + dr);
+                    HexTileData before = HexMath.SampleTile(ActiveSeed, ActivePreset, h.x, h.y);
+                    if (before.HasBuilding)
+                    {
+                        // Multi-hex buildings sit on their anchor + neighbours: clear the whole footprint, not just this hex.
+                        Vector2Int a = before.BuildingAnchorHex;
+                        HexMath.StampClearedProps(a);
+                        dirty.Add(new Vector2Int(HexMath.FloorDiv(a.x, HexMath.ChunkSize), HexMath.FloorDiv(a.y, HexMath.ChunkSize)));
+                        for (int d = 0; d < 6; d++)
+                        {
+                            Vector2Int n = a + HexMath.AxialDirections[d];
+                            HexMath.StampClearedProps(n);
+                            dirty.Add(new Vector2Int(HexMath.FloorDiv(n.x, HexMath.ChunkSize), HexMath.FloorDiv(n.y, HexMath.ChunkSize)));
+                        }
+                    }
+                    HexMath.StampClearedProps(h);
+                    dirty.Add(new Vector2Int(HexMath.FloorDiv(h.x, HexMath.ChunkSize), HexMath.FloorDiv(h.y, HexMath.ChunkSize)));
+                }
+            }
+            RebuildChunksAndUnits(dirty);
+        }
+
         public bool IsValidStartHex(Vector2Int hex, out string reason)
         {
             HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
@@ -994,9 +1112,12 @@ namespace FactionCommand.World
         }
 
         /// <summary>
-        /// Deploys a team's starting army around its chosen start hex. GUESS v1 roster (same for every team):
-        /// riflemen, a marksman, a heavy tank, a siege walker, a gunship and an orbital lifter.
-        /// Every machine calls this in the same order so unit ids match across the network.
+        /// Match Start (Section 1): Each side begins ONLY with:
+        ///   1. Command Center at Tier 1 on their start hex (base site already cleared)
+        ///   2. One unarmed Builder unit
+        ///   3. Starting wood / stone / gold stockpile (handled by BaseBuildingSystem)
+        ///   4. Optionally two basic Assault Rifle infantry (GameSettings.StartWithBasicInfantry, default ON).
+        /// Everything else must be built and produced by the player.
         /// </summary>
         public List<TacticalUnitController> SpawnStartingArmy(int teamId, Vector2Int center)
         {
@@ -1015,51 +1136,44 @@ namespace FactionCommand.World
                 if (u != null) spawned.Add(u);
             }
 
-            // 1. Fortified Command HQ (20 HP Regicide target + Reinforcement deployment anchor!)
+            // 1. Command Center Tier 1 (20 HP Regicide target + Upgradeable T1..T5 HQ)
             TacticalUnitController hq = SpawnUnitNear(new UnitProfile
             {
-                id = $"{tag}-hq-t{teamId}", name = $"{side} Command HQ", role = "HQ",
+                id = $"{tag}-hq-t{teamId}", name = $"{side} Command Center T1", role = "HQ",
                 unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
-                footprint = UnitFootprint.SingleHex, canFireWeapon = true
+                footprint = UnitFootprint.SingleHex, canFireWeapon = true,
+                wounds = 20, popCost = 0, targetClass = (int)UnitTargetClass.Armor
             }, teamId, center, facing);
             if (hq != null)
             {
                 spawned.Add(hq);
                 _economy?.RegisterTeamHq(teamId, hq);
+                _bases?.RegisterCommandCenter(teamId, hq.AnchorHex);
             }
 
-            // 2. Point-Buy Starting Roster scaled cleanly to MatchPointsBudget (500 / 1000 / 1500 / 2000 PTS)!
-            int budget = Mathf.Max(500, MatchPointsBudget);
-            Add(new UnitProfile { id = $"{tag}-riflemen-t{teamId}", name = $"{side} Riflemen", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, 0));
-            Add(new UnitProfile { id = $"{tag}-marksman-t{teamId}", name = $"{side} Marksman", role = "Sniper", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, -1));
-            Add(new UnitProfile { id = $"{tag}-walker-t{teamId}", name = $"{side} Siege Walker", unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
-                                  footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(0, 1));
-            if (budget >= 800)
+            // 2. One Builder unit (Logistics Bay, unarmed)
+            RosterUnitSpec builderSpec = RosterCatalogRules.GetById("log_builder");
+            UnitProfile builderProfile = builderSpec != null
+                ? UnitProfile.FromRosterSpec(builderSpec, $"{tag}-t{teamId}", side)
+                : new UnitProfile { id = $"{tag}-builder-t{teamId}", rosterId = "log_builder", name = $"{side} Builder", role = "Builder", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex, canTakeCover = true, canFireWeapon = false };
+            Add(builderProfile, new Vector2Int(1, 0));
+
+            // 3. Optional two basic Assault Rifle infantry for early defense (toggleable, default ON)
+            if (GameSettings.StartWithBasicInfantry)
             {
-                Add(new UnitProfile { id = $"{tag}-tank-t{teamId}", name = $"{side} Heavy Tank", unitClass = UnitClass.Tank, domainLayer = UnitDomainLayer.Ground,
-                                      footprint = UnitFootprint.DualHex2, canFireWeapon = true }, new Vector2Int(-2, 1));
-                Add(new UnitProfile { id = $"{tag}-gunship-t{teamId}", name = $"{side} Gunship", unitClass = UnitClass.Air, domainLayer = UnitDomainLayer.Air,
-                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(-1, 0));
-            }
-            if (budget >= 1000)
-            {
-                Add(new UnitProfile { id = $"{tag}-mole-t{teamId}", name = $"{side} Termite Mole", unitClass = UnitClass.Underground, domainLayer = UnitDomainLayer.Subterranean,
-                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true, canBurrow = true }, new Vector2Int(0, -1));
-                Add(new UnitProfile { id = $"{tag}-lifter-t{teamId}", name = $"{side} Orbital Lifter", role = "Orbital", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Ground,
-                                      footprint = UnitFootprint.SingleHex, canFireWeapon = true, canTransitLayers = true }, new Vector2Int(-1, 2));
-            }
-            if (budget >= 1500)
-            {
-                Add(new UnitProfile { id = $"{tag}-riflemen2-t{teamId}", name = $"{side} Vanguard Guard", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
-                                      footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(2, -1));
-                Add(new UnitProfile { id = $"{tag}-cruiser-t{teamId}", name = $"{side} Sovereign Cruiser", unitClass = UnitClass.Space, domainLayer = UnitDomainLayer.Space,
-                                      footprint = UnitFootprint.TriangleHex3, canFireWeapon = true }, new Vector2Int(-2, 0));
+                RosterUnitSpec rifleSpec = RosterCatalogRules.GetById("inf_assault_rifle");
+                Vector2Int[] offsets = { new Vector2Int(0, 1), new Vector2Int(-1, 1) };
+                for (int i = 0; i < offsets.Length; i++)
+                {
+                    UnitProfile infProfile = rifleSpec != null
+                        ? UnitProfile.FromRosterSpec(rifleSpec, $"{tag}-t{teamId}-{i + 1}", side)
+                        : new UnitProfile { id = $"{tag}-rifle-{i + 1}-t{teamId}", rosterId = "inf_assault_rifle", name = $"{side} Assault Rifleman", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground, footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true };
+                    Add(infProfile, offsets[i]);
+                }
             }
 
             if (teamId == LocalTeamId && spawned.Count > 1)
-                SelectUnit(spawned[1], $"{side.ToUpperInvariant()} ARMY ({budget} PTS) + COMMAND HQ DEPLOYED AT ({center.x}, {center.y})!");
+                SelectUnit(spawned[1], $"{side.ToUpperInvariant()} COMMAND CENTER T1 + BUILDER{(GameSettings.StartWithBasicInfantry ? " + 2 RIFLEMEN" : "")} DEPLOYED AT ({center.x}, {center.y})!");
             RefreshFogOfWar();
             return spawned;
         }

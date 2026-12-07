@@ -93,11 +93,58 @@ namespace FactionCommand.Factions
 
         // Relative path to a standard .glb/.gltf model inside the faction folder (optional)
         public string modelGlbPath = "";
+        public string rosterId = "";
+        public int targetClass;       // FactionCommand.Turns.UnitTargetClass
+        public int weaponSpecialty;   // FactionCommand.Turns.UnitTargetClass
+        public int roleTag;           // FactionCommand.Turns.UnitRoleTag
+        public int producerBuilding;  // FactionCommand.Turns.BaseBuildingType
+        public int popCost = 1;
+        public int unitCostValue = 100;
+        public int cargoCapacity = 0;
+        public int rank3Perk = 0;     // FactionCommand.Turns.Rank3Perk
         public List<string> keywords = new List<string>();
         public List<WeaponProfile> weapons = new List<WeaponProfile>();
 
         /// <summary>Per-unit copy so a unit can change its own domainLayer without touching a shared faction datasheet.</summary>
         public UnitProfile CloneForUnit() => (UnitProfile)MemberwiseClone();
+
+        /// <summary>Builds a full UnitProfile from a pure-C# RosterUnitSpec (matching 101 AAA Blender assets).</summary>
+        public static UnitProfile FromRosterSpec(FactionCommand.Turns.RosterUnitSpec spec, string idPrefix = "", string factionPrefix = "")
+        {
+            if (spec == null) return new UnitProfile();
+            string name = string.IsNullOrEmpty(factionPrefix) ? spec.displayName : $"{factionPrefix} {spec.displayName}";
+            string uid = string.IsNullOrEmpty(idPrefix) ? spec.id : $"{idPrefix}-{spec.id}";
+            string role = spec.roleTag == FactionCommand.Turns.UnitRoleTag.Builder ? "Builder"
+                        : (spec.roleTag == FactionCommand.Turns.UnitRoleTag.CombatEngineer ? "CombatEngineer"
+                        : (spec.roleTag == FactionCommand.Turns.UnitRoleTag.Logistics ? "Logistics"
+                        : (spec.roleTag == FactionCommand.Turns.UnitRoleTag.Support ? "Support" : "Combat")));
+            return new UnitProfile
+            {
+                id = uid,
+                rosterId = spec.id,
+                name = name,
+                role = role,
+                unitClass = (UnitClass)spec.unitClass,
+                domainLayer = (UnitDomainLayer)spec.domainLayer,
+                footprint = (UnitFootprint)spec.footprint,
+                canTakeCover = spec.canTakeCover,
+                canGoProne = spec.canGoProne,
+                canFireWeapon = spec.canFireWeapon,
+                canBurrow = spec.canBurrow,
+                canTransitLayers = spec.canTransitLayers,
+                pointsCost = spec.costRp,
+                wounds = spec.maxHp,
+                movementHexes = spec.moveHexes,
+                targetClass = (int)spec.targetClass,
+                weaponSpecialty = (int)spec.weaponSpecialty,
+                roleTag = (int)spec.roleTag,
+                producerBuilding = (int)spec.producerBuilding,
+                popCost = spec.popCost,
+                unitCostValue = spec.costRp + spec.woodCost + spec.stoneCost + spec.goldCost * 2,
+                cargoCapacity = spec.cargoCapacity,
+                rank3Perk = (int)spec.rank3Perk,
+            };
+        }
     }
 
     [Serializable]

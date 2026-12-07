@@ -1,5 +1,7 @@
 using UnityEngine;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
+using FactionCommand.World;
 
 namespace FactionCommand.Units
 {
@@ -32,6 +34,7 @@ namespace FactionCommand.Units
             reason = "";
             if (attacker == null || target == null) { reason = "NO TARGET"; return false; }
             if (attacker == target) { reason = "CANNOT TARGET SELF"; return false; }
+            if (attacker.Profile != null && !attacker.Profile.canFireWeapon) { reason = "UNARMED (LOGISTICS / BUILDER UNIT)"; return false; }
             if (attacker.TeamId == target.TeamId) { reason = "FRIENDLY UNIT"; return false; }
             if (attacker.IsTransiting) { reason = "WEAPONS OFFLINE DURING LAYER TRANSIT"; return false; }
 
@@ -43,11 +46,15 @@ namespace FactionCommand.Units
             if (to == UnitDomainLayer.Subterranean && target.Stance == UnitStance.Burrowed)
             { reason = "TARGET IS BURROWED UNDERGROUND"; return false; }
 
-            if (to == UnitDomainLayer.Space && from != UnitDomainLayer.Space)
-            { reason = "ORBIT OUT OF REACH — ONLY ORBITAL UNITS CAN HIT ORBIT"; return false; }
+            bool antiOrbital = attacker.Profile != null && attacker.Profile.weaponSpecialty == (int)UnitTargetClass.Orbital;
+            if (to == UnitDomainLayer.Space && from != UnitDomainLayer.Space && !antiOrbital)
+            { reason = "ORBIT OUT OF REACH — REQUIRES ORBITAL OR ANTI-ORBITAL WEAPON"; return false; }
 
             return true;
         }
+
+        public static float GetDamageMultiplier(UnitTargetClass weaponSpecialty, UnitTargetClass targetClass)
+            => CombatBalanceRules.DamageMultiplier(weaponSpecialty, targetClass, BalanceTuning.Default);
 
         public static bool CanAttack(TacticalUnitController attacker, TacticalUnitController target)
             => CanAttack(attacker, target, out _);
@@ -65,8 +72,78 @@ namespace FactionCommand.Units
         }
 
         /// <summary>DESIGN GUESS v1 numbers until the 5-phase rules engine and faction weapon profiles drive damage.</summary>
+        /// <summary>
+        /// Weather debuff for an air unit on its current hex. 0 = none, 1 = flying through fair cloud,
+        /// 2 = dark cloud (rain / snow / sand / smog) or an active Hurricane / Tornado within 2 hexes.
+        /// Non-air units always return 0. Air units can always fly through clouds; they just fight worse there.
+        /// </summary>
+        public static int AirWeatherSeverity(TacticalUnitController unit)
+        {
+            if (unit == null || unit.Profile == null || unit.Profile.domainLayer != UnitDomainLayer.Air) return 0;
+            Vector2Int hex = unit.AnchorHex;
+            int sev = 0;
+            WeatherAndWindSystem w = WeatherAndWindSystem.Instance;
+            if (w != null && w.IsActive) sev = w.GetAirCloudSeverity(hex.x, hex.y);
+            NaturalDisasterSystem d = NaturalDisasterSystem.Instance;
+            if (d != null && d.IsStormNear(hex, AirStormRadius)) sev = 2;
+            return sev;
+        }
+
+        public const int AirStormRadius = 2; // GUESS: hexes around a Hurricane / Tornado that count as storm air
+
+        public static string AirWeatherLabel(int severity)
+            => severity >= 2 ? "STORM CLOUD: -1 DMG, -1 SHOT, -40% RANGE, SLOWER AIM"
+             : severity == 1 ? "IN CLOUD: -20% RANGE, SLOWER AIM" : "";
+
         public static ManualWeaponSpec GetManualWeapon(TacticalUnitController unit)
         {
+            ManualWeaponSpec spec = GetBaseManualWeapon(unit);
+            int sev = AirWeatherSeverity(unit);
+            if (sev >= 1)
+            {
+                // GUESS v1: fair cloud = range x0.8 and slower trigger; dark cloud / storm = also -1 damage and -1 shot.
+                spec.MaxRange *= sev >= 2 ? 0.6f : 0.8f;
+                spec.Cooldown += sev >= 2 ? 0.4f : 0.2f;
+                if (sev >= 2)
+                {
+                    spec.Damage = Mathf.Max(1, spec.Damage - 1);
+                    spec.ShotsPerRound = Mathf.Max(1, spec.ShotsPerRound - 1);
+                }
+                spec.Label += sev >= 2 ? " (STORM CLOUD)" : " (IN CLOUD)";
+            }
+            return spec;
+        }
+
+        private static ManualWeaponSpec GetBaseManualWeapon(TacticalUnitController unit)
+        {
+            if (unit != null && unit.Profile != null && !string.IsNullOrEmpty(unit.Profile.rosterId))
+            {
+                RosterUnitSpec spec = RosterCatalogRules.GetById(unit.Profile.rosterId);
+                if (spec != null)
+                {
+                    if (!spec.canFireWeapon)
+                        return new ManualWeaponSpec { Label = spec.weaponLabel, Damage = 0, ShotsPerRound = 0, Cooldown = 1f, MaxRange = 0f };
+                    float range = spec.weaponMaxRange;
+                    if (unit.VeterancyRank >= 3 && (spec.rank3Perk == Rank3Perk.LongerRange || spec.rank3Perk == Rank3Perk.LongerLockOnRange))
+                        range *= 1.25f;
+                    int shots = spec.weaponShotsPerTurn;
+                    if (unit.VeterancyRank >= 3 && (spec.rank3Perk == Rank3Perk.FasterReload || spec.rank3Perk == Rank3Perk.FasterMountedReload))
+                        shots += 1;
+                    if (unit.VeterancyRank >= 3 && spec.rank3Perk == Rank3Perk.FasterFireRate)
+                        shots += 2;
+                    return new ManualWeaponSpec
+                    {
+                        Label = spec.weaponLabel,
+                        Damage = Mathf.Max(1, Mathf.RoundToInt(spec.weaponDamage * VeterancyRules.DamageMultiplier(unit.VeterancyRank))),
+                        SplashRadius = spec.weaponSplashRadius,
+                        SplashDamage = spec.weaponSplashDamage,
+                        Cooldown = spec.weaponWindup,
+                        ShotsPerRound = Mathf.Max(1, shots),
+                        MaxRange = range
+                    };
+                }
+            }
+
             UnitClass cls = unit != null && unit.Profile != null ? unit.Profile.unitClass : UnitClass.Infantry;
             UnitDomainLayer layer = unit != null && unit.Profile != null ? unit.Profile.domainLayer : UnitDomainLayer.Ground;
 

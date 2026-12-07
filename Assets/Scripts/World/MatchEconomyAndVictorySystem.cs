@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 
 namespace FactionCommand.World
@@ -27,6 +28,8 @@ namespace FactionCommand.World
         public bool CanGoProne;
         public bool CanBurrow;
         public bool CanTransitLayers;
+        public string Role;          // e.g. "Builder" (unarmed, builds base buildings)
+        public bool Unarmed;
     }
 
     /// <summary>
@@ -52,6 +55,7 @@ namespace FactionCommand.World
 
         public static readonly ReinforcementCatalogEntry[] Catalog =
         {
+            new ReinforcementCatalogEntry { Id = "builder",   DisplayName = "BUILDER",         CostRp = 60,  UnitClass = UnitClass.Infantry,    DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex, CanTakeCover = true, Role = "Builder", Unarmed = true },
             new ReinforcementCatalogEntry { Id = "riflemen",  DisplayName = "RIFLEMEN SQUAD",  CostRp = 100, UnitClass = UnitClass.Infantry,    DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex, CanTakeCover = true,  CanGoProne = true },
             new ReinforcementCatalogEntry { Id = "walker",    DisplayName = "SIEGE WALKER",    CostRp = 180, UnitClass = UnitClass.Walker,      DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex },
             new ReinforcementCatalogEntry { Id = "mole",      DisplayName = "TERMITE MOLE",    CostRp = 200, UnitClass = UnitClass.Underground, DomainLayer = UnitDomainLayer.Subterranean, Footprint = UnitFootprint.SingleHex, CanBurrow = true },
@@ -135,6 +139,22 @@ namespace FactionCommand.World
             if (!_teamRp.ContainsKey(teamId)) _teamRp[teamId] = StartingRp;
             if (!_teamLastIncome.ContainsKey(teamId)) _teamLastIncome[teamId] = BaseRpPerTurn;
             OnEconomyOrScoreChanged?.Invoke();
+        }
+
+        /// <summary>Adds RP (e.g. Workshop production from the base-building system).</summary>
+        public void AddRp(int teamId, int amount)
+        {
+            if (amount == 0) return;
+            _teamRp[teamId] = GetRp(teamId) + amount;
+            OnEconomyOrScoreChanged?.Invoke();
+        }
+
+        /// <summary>Hex of a team's living Command HQ.</summary>
+        public bool TryGetHqHex(int teamId, out Vector2Int hex)
+        {
+            if (_teamHq.TryGetValue(teamId, out TacticalUnitController hq) && hq != null && hq.CurrentWounds > 0) { hex = hq.AnchorHex; return true; }
+            hex = default;
+            return false;
         }
 
         public int GetVp(int teamId) => _teamVp.TryGetValue(teamId, out int v) ? v : 0;
@@ -361,6 +381,65 @@ namespace FactionCommand.World
             return false;
         }
 
+        /// <summary>
+        /// Produces any unit from the full 62-unit RosterCatalogRules, strictly gated by its required
+        /// production building (Barracks, Vehicle Factory, Airfield, Shipyard, Orbital Bay, Logistics Bay, Support Bay),
+        /// RP + resource costs, and House-driven Population Cap!
+        /// </summary>
+        public bool TryProduceUnit(InfiniteHexWorld world, int teamId, string rosterId, out string feedback)
+        {
+            feedback = "";
+            if (world == null || MatchEnded) { feedback = "Match is not active."; return false; }
+            RosterUnitSpec spec = RosterCatalogRules.GetById(rosterId);
+            if (spec == null) { feedback = $"Unknown roster unit '{rosterId}'."; return false; }
+
+            BaseBuildingSystem bases = world.Bases ?? BaseBuildingSystem.Instance;
+            if (bases == null) { feedback = "Base building system unavailable."; return false; }
+
+            if (!bases.HasCompletedBuilding(teamId, spec.producerBuilding, out Vector2Int spawnOrigin))
+            {
+                BaseBuildingSpec bSpec = BaseBuildingRules.Spec(spec.producerBuilding);
+                feedback = $"REQUIRES COMPLETED {(bSpec != null ? bSpec.label : spec.producerBuilding.ToString().ToUpperInvariant())} TO PRODUCE {spec.displayName}!";
+                return false;
+            }
+
+            int popUsed = bases.GetCurrentPop(teamId, world.Units);
+            int popCap = bases.GetPopCap(teamId);
+            if (popUsed + spec.popCost > popCap)
+            {
+                feedback = $"POPULATION CAP FULL ({popUsed}/{popCap} — {spec.displayName} needs {spec.popCost}). Build or upgrade Houses!";
+                return false;
+            }
+
+            int rp = GetRp(teamId);
+            if (rp < spec.costRp)
+            {
+                feedback = $"NEED {spec.costRp} RP FOR {spec.displayName} (HAVE {rp} RP).";
+                return false;
+            }
+            ResourceStock stock = bases.GetStock(teamId);
+            if (!stock.CanAfford(spec.woodCost, spec.stoneCost, spec.goldCost))
+            {
+                feedback = $"NEED {spec.woodCost}W {spec.stoneCost}S {spec.goldCost}G FOR {spec.displayName} (HAVE {stock}).";
+                return false;
+            }
+
+            string side = teamId % 2 == 0 ? "Vanguard" : "Obsidian";
+            UnitProfile profile = UnitProfile.FromRosterSpec(spec, $"prod-{Time.frameCount}", side);
+            TacticalUnitController spawned = world.SpawnReinforcementUnit(profile, teamId, spawnOrigin, teamId % 2 == 0 ? 0 : 3);
+            if (spawned == null)
+            {
+                feedback = $"NO OPEN HEX NEAR {spec.producerBuilding} ({spawnOrigin.x},{spawnOrigin.y}) TO DEPLOY {spec.displayName}!";
+                return false;
+            }
+
+            _teamRp[teamId] = rp - spec.costRp;
+            bases.TrySpendResources(teamId, spec.woodCost, spec.stoneCost, spec.goldCost);
+            OnEconomyOrScoreChanged?.Invoke();
+            feedback = $"PRODUCED {spec.displayName} AT ({spawned.AnchorHex.x},{spawned.AnchorHex.y}) (-{spec.costRp} RP · POP {popUsed + spec.popCost}/{popCap})!";
+            return true;
+        }
+
         /// <summary>Spends Reinforcement Points to deploy a fresh unit at the team's Command HQ or a controlled Building!</summary>
         public bool TryDeployReinforcement(InfiniteHexWorld world, int teamId, int catalogIndex, out string feedback)
         {
@@ -376,9 +455,15 @@ namespace FactionCommand.World
                 return false;
             }
 
-            // Find valid deployment anchor: prefer a controlled Barracks/Factory/Citadel/PowerPlant, fallback to Command HQ!
+            // Find valid deployment anchor: a player-built Barracks first, then a controlled map building, then the Command HQ.
             Vector2Int spawnOrigin = Vector2Int.zero;
             bool foundAnchor = false;
+            if (BaseBuildingSystem.Instance != null && BaseBuildingSystem.Instance.TryGetBarracks(teamId, out Vector2Int barracksHex))
+            {
+                spawnOrigin = barracksHex;
+                foundAnchor = true;
+            }
+            if (!foundAnchor)
             foreach (KeyValuePair<Vector2Int, int> kvp in _capturedBuildings)
             {
                 if (kvp.Value == teamId)
@@ -404,12 +489,13 @@ namespace FactionCommand.World
             {
                 id = $"reinf-{entry.Id}-{Time.frameCount}",
                 name = $"{side} {entry.DisplayName}",
+                role = string.IsNullOrEmpty(entry.Role) ? "Battleline" : entry.Role,
                 unitClass = entry.UnitClass,
                 domainLayer = entry.DomainLayer,
                 footprint = entry.Footprint,
                 canTakeCover = entry.CanTakeCover,
                 canGoProne = entry.CanGoProne,
-                canFireWeapon = true,
+                canFireWeapon = !entry.Unarmed,
                 canBurrow = entry.CanBurrow,
                 canTransitLayers = entry.CanTransitLayers
             };
@@ -432,9 +518,16 @@ namespace FactionCommand.World
             int enemyTeam = localTeamId == 0 ? 1 : 0;
             int myHq = GetHqHp(localTeamId, out int myHqMax);
             int enHq = GetHqHp(enemyTeam, out int enHqMax);
-            string rulesTag = GameSettings.CombatRulesMode == 1 ? "DICE ROLLS" : "DETERMINISTIC";
+            string rulesTag = GameSettings.CombatRulesMode == 1 ? "2-ROLL DICE" : "DETERMINISTIC";
             int bldCount = CountControlledBuildings(localTeamId);
-            return $"VP: YOU {GetVp(localTeamId)}/{TargetVp} · ENEMY {GetVp(enemyTeam)}/{TargetVp}   |   HQ: {myHq}/{myHqMax} vs {enHq}/{enHqMax}   |   RP: {GetRp(localTeamId)} (+{GetLastIncome(localTeamId)}/T · {bldCount} BLD)   |   COMBAT: {rulesTag}";
+            string popStr = "";
+            if (BaseBuildingSystem.Instance != null && InfiniteHexWorld.Instance != null)
+            {
+                int used = BaseBuildingSystem.Instance.GetCurrentPop(localTeamId, InfiniteHexWorld.Instance.Units);
+                int cap = BaseBuildingSystem.Instance.GetPopCap(localTeamId);
+                popStr = $"   |   POP: {used}/{cap}";
+            }
+            return $"VP: YOU {GetVp(localTeamId)}/{TargetVp} · ENEMY {GetVp(enemyTeam)}/{TargetVp}   |   HQ: {myHq}/{myHqMax} vs {enHq}/{enHqMax}   |   RP: {GetRp(localTeamId)} (+{GetLastIncome(localTeamId)}/T · {bldCount} BLD){popStr}   |   COMBAT: {rulesTag}";
         }
 
         private void DeclareVictory(int winTeam, MatchVictoryReason reason, string summary)

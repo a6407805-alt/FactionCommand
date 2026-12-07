@@ -77,6 +77,25 @@ namespace FactionCommand.Turns
                 shotsPerTurn = Mathf.Max(1, spec.ShotsPerRound),
             };
 
+            if (u != null && u.Profile != null && !string.IsNullOrEmpty(u.Profile.rosterId))
+            {
+                RosterUnitSpec rSpec = RosterCatalogRules.GetById(u.Profile.rosterId);
+                if (rSpec != null)
+                {
+                    w.specialty = rSpec.weaponSpecialty;
+                    w.muzzleSpeed = rSpec.weaponMuzzleSpeed > 0f ? rSpec.weaponMuzzleSpeed : 140f;
+                    w.drag = rSpec.weaponDrag;
+                    w.windupSeconds = Mathf.Max(0.2f, rSpec.weaponWindup);
+                    w.isBeam = rSpec.isBeam;
+                    w.gravityScale = rSpec.isBeam ? 0f : 1f;
+                    w.burnTurns = rSpec.burnTurns;
+                    if (!rSpec.canFireWeapon) { w.damage = 0; w.shotsPerTurn = 0; }
+                    int airWxRoster = LayerCombatRules.AirWeatherSeverity(u);
+                    if (airWxRoster > 0) w.windupSeconds += airWxRoster >= 2 ? 0.6f : 0.3f;
+                    return w;
+                }
+            }
+
             if (IsMarksman(u))
             {
                 w.label = "SNIPER RIFLE";
@@ -101,18 +120,29 @@ namespace FactionCommand.Turns
                 case UnitClass.Underground: w.muzzleSpeed = 60f;  w.drag = 0.10f; w.windupSeconds = 1.0f; break;
                 default:                    w.muzzleSpeed = 140f; w.drag = 0.08f; w.windupSeconds = 0.6f; break; // rifle burst
             }
+
+            // Air units aim slower inside cloud (GUESS: +0.3 s fair cloud, +0.6 s dark cloud or storm), so they fire later in the timeline.
+            int airWeather = LayerCombatRules.AirWeatherSeverity(u);
+            if (airWeather > 0) w.windupSeconds += airWeather >= 2 ? 0.6f : 0.3f;
             return w;
         }
 
-        /// <summary>Frag grenade (infantry only). Matches the existing manual throw: 4 damage in a 2.2 m blast.</summary>
+        /// <summary>Frag grenade (infantry with grenade capability). Matches existing 4 damage / 2.2m blast.</summary>
         public static WeaponBallistics GrenadeBallistics(TacticalUnitController u)
         {
             if (u == null || u.Profile == null || u.Profile.unitClass != UnitClass.Infantry) return null;
+            if (!u.Profile.canFireWeapon) return null;
+            if (!string.IsNullOrEmpty(u.Profile.rosterId))
+            {
+                RosterUnitSpec rSpec = RosterCatalogRules.GetById(u.Profile.rosterId);
+                if (rSpec != null && !rSpec.canThrowGrenade) return null;
+            }
             return new WeaponBallistics
             {
                 label = "FRAG GRENADE", damage = 4, splashRadius = 2.2f, splashDamage = 4,
                 muzzleSpeed = GrenadeThrowSpeed, gravityScale = 11.4f / 9.81f, drag = 0.25f,
-                windupSeconds = 0.8f, maxRange = 40f, maxFlightSeconds = 4f, shotsPerTurn = 3
+                windupSeconds = 0.8f, maxRange = 40f, maxFlightSeconds = 4f, shotsPerTurn = 3,
+                isGrenade = true, specialty = UnitTargetClass.Infantry
             };
         }
 
@@ -126,8 +156,19 @@ namespace FactionCommand.Turns
                 teamId = u.TeamId,
                 ownerPlayerId = ownerPlayerId,
                 name = u.DisplayName,
+                rosterId = u.Profile.rosterId ?? "",
                 unitClass = (int)u.Profile.unitClass,
                 layer = (int)u.Profile.domainLayer,
+                targetClass = u.Profile.targetClass,
+                weaponSpecialty = u.Profile.weaponSpecialty,
+                unitCostValue = u.Profile.unitCostValue > 0 ? u.Profile.unitCostValue : (u.Profile.pointsCost > 0 ? u.Profile.pointsCost : 100),
+                veterancyXp = u.VeterancyXp,
+                veterancyRank = u.VeterancyRank,
+                rank3Perk = u.Profile.rank3Perk,
+                firstHitResistUsed = u.FirstHitResistUsed,
+                burnTurnsRemaining = u.BurnTurnsRemaining,
+                canFireWeapon = u.Profile.canFireWeapon,
+                isCombatEngineer = u.Profile.roleTag == (int)UnitRoleTag.CombatEngineer,
                 burrowed = u.Stance == UnitStance.Burrowed,
                 hex = ToKey(u.AnchorHex),
                 position = ToSim(BodyCentre(u)),
@@ -140,8 +181,8 @@ namespace FactionCommand.Turns
         }
 
         /// <summary>
-        /// Weather and jet streams from the live weather system. Wind only exists inside the jet-stream lanes
-        /// (owner's rework): outside them the air is still.
+        /// Weather, global breeze vector, and jet streams from the live weather system.
+        /// Wind strength from WeatherAndWindSystem bends shells and grenades while jet streams carve high-speed air lanes.
         /// </summary>
         public static BattleEnvironment CurrentEnvironment()
         {
@@ -149,6 +190,9 @@ namespace FactionCommand.Turns
             WeatherAndWindSystem w = WeatherAndWindSystem.Instance;
             if (w == null) return env;
             env.weather = (int)w.CurrentWeather;
+            Vector3 windVec = w.WindVector * Mathf.Lerp(1.5f, 8.5f, Mathf.Clamp01(w.WindStrength));
+            env.windX = windVec.x;
+            env.windZ = windVec.z;
             env.jetStream = w.JetStream != null ? w.JetStream.Clone() : new JetStreamField();
             return env;
         }
@@ -176,7 +220,7 @@ namespace FactionCommand.Turns
     }
 
     /// <summary>World position of a unit's body centre on a hex and layer.</summary>
-    public sealed class WorldHexPositioner : IHexPositioner
+    public sealed class WorldHexPositioner : IHexPositioner, IHexCoordinateLookup
     {
         private readonly long _seed;
         private readonly WorldBiomePreset _preset;
@@ -186,6 +230,8 @@ namespace FactionCommand.Turns
         {
             _seed = seed; _preset = preset; _units = units;
         }
+
+        public HexKey HexAt(SimVec3 worldPos) => TurnUnitAdapter.ToKey(HexMath.WorldToHex(TurnUnitAdapter.ToUnity(worldPos)));
 
         public SimVec3 PositionFor(SimUnit unit, HexKey hex, int layer)
         {

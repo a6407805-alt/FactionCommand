@@ -33,6 +33,19 @@ namespace FactionCommand.World
 
         public string ActiveDisasterBanner { get; private set; } = "";
         public int ActiveDisasterCount => _activeDisasters.Count;
+
+        /// <summary>True when an active Hurricane or Tornado sits within <paramref name="radius"/> hexes (air units are debuffed there).</summary>
+        public bool IsStormNear(Vector2Int hex, int radius)
+        {
+            for (int i = 0; i < _activeDisasters.Count; i++)
+            {
+                ActiveBoardDisaster d = _activeDisasters[i];
+                if (d == null) continue;
+                if (d.Type != NaturalDisasterType.Hurricane && d.Type != NaturalDisasterType.Tornado) continue;
+                if (HexMath.HexDistance(d.CurrentHex, hex) <= radius) return true;
+            }
+            return false;
+        }
         public event Action<string> OnDisasterEvent;
 
         private sealed class ActiveBoardDisaster

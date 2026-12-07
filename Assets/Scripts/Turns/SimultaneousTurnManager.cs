@@ -62,6 +62,16 @@ namespace FactionCommand.Turns
 
         /// <summary>Raised whenever the phase, status text or order list changes (the HUD listens).</summary>
         public event Action OnStatusChanged;
+        public event Action<List<string>> OnCombatLogUpdated;
+
+        public List<string> LastTurnCombatLog { get; } = new List<string>();
+        public bool IsReplaying => Phase == TurnLoopPhase.Resolving && _playbackRoutine != null;
+
+        public void SkipReplay()
+        {
+            if (Phase == TurnLoopPhase.Resolving)
+                _skipReplayRequested = true;
+        }
 
         private InfiniteHexWorld _world;
         private VpnNetworkSession _net;
@@ -80,9 +90,11 @@ namespace FactionCommand.Turns
 
         // Playback state (every machine)
         private readonly Queue<ResolutionEvent> _playback = new Queue<ResolutionEvent>();
+        private readonly List<ResolutionEvent> _turnEventsHistory = new List<ResolutionEvent>();
         private ConflictInfo _incomingConflict;
         private List<UnitFinalState> _incomingFinals;
         private bool _turnCompleteReceived;
+        private bool _skipReplayRequested;
         private Coroutine _playbackRoutine;
         private float _lastPlaybackTime;
         private readonly HashSet<int> _readyPlayers = new HashSet<int>();
@@ -147,6 +159,7 @@ namespace FactionCommand.Turns
 
             _world?.ClearUnitsForMatch();
             _world?.Economy?.ResetForMatch(MatchEconomyAndVictorySystem.DefaultTargetVp);
+            _world?.Bases?.ResetForMatch();
             // With no units yet, fog of war would hide the whole map: lift it while everyone picks.
             _restoreFogAfterPick = _world != null && _world.IsFogEnabled;
             if (_restoreFogAfterPick) _world.ToggleFogOfWar();
@@ -295,6 +308,9 @@ namespace FactionCommand.Turns
 
             if (_startMarker != null) _startMarker.gameObject.SetActive(false);
             RestoreFog();
+            // Clear open ground for each commander's base first (same hexes on every machine).
+            foreach (StartPick sp in reveal.picks)
+                _world.ClearBaseSite(TurnUnitAdapter.ToHex(sp.hex), BaseBuildingRules.HqTerritoryRadius);
             // Every machine spawns armies in the same order (by player id) so unit ids match everywhere.
             foreach (StartPick sp in reveal.picks)
             {
@@ -302,6 +318,7 @@ namespace FactionCommand.Turns
                 if (p == null) continue;
                 _world.SpawnStartingArmy(p.teamId, TurnUnitAdapter.ToHex(sp.hex));
             }
+            _world.Bases?.RecomputeTerritory(_world.Economy); // HQs now exist: draw starting territory
             StartPicked(reveal.picks.Find(x => x.playerId == LocalPlayerId));
             BeginPlanning();
         }
@@ -320,6 +337,8 @@ namespace FactionCommand.Turns
             LocalConflict = null;
             _readyPlayers.Clear();
             _plans.Clear();
+            _turnEventsHistory.Clear();
+            _skipReplayRequested = false;
             _turnCompleteReceived = false;
             _incomingFinals = null;
             _incomingConflict = null;
@@ -376,6 +395,27 @@ namespace FactionCommand.Turns
             _myOrders.RemoveAll(o => o.unitId == u.UnitId && o.kind == TurnOrderKind.Stance);
             var order = new TurnOrder { orderId = NextOrderId(), playerId = LocalPlayerId, unitId = u.UnitId, kind = TurnOrderKind.Stance, stance = (int)stance };
             return AddOrder(order, $"{u.DisplayName}: {stance.ToString().ToUpperInvariant()}");
+        }
+
+        /// <summary>A Builder or Combat Engineer starts a base building/defense on a hex next to it.</summary>
+        public bool QueueBuild(TacticalUnitController builder, BaseBuildingType type, Vector2Int site)
+        {
+            if (!CanOrder(builder, out string why)) { Feedback(why); return false; }
+            if (Phase == TurnLoopPhase.RedoPrompt) { Feedback("Redo with a move or an attack, or HOLD."); return false; }
+            if (!InfiniteHexWorld.CanPlaceBuildings(builder)) { Feedback($"{builder.DisplayName} isn't a Builder or Combat Engineer."); return false; }
+            BaseBuildingSystem bases = _world != null ? _world.Bases : null;
+            if (bases == null) return false;
+
+            Vector2Int from = builder.AnchorHex;
+            TurnOrder plannedMove = _myOrders.Find(o => o.unitId == builder.UnitId && o.kind == TurnOrderKind.Move && o.path != null && o.path.Count > 0);
+            if (plannedMove != null) from = TurnUnitAdapter.ToHex(plannedMove.path[plannedMove.path.Count - 1]);
+
+            if (!bases.CanPlace(builder.TeamId, type, site, from, InfiniteHexWorld.IsCombatEngineer(builder), out string reason))
+            { Feedback($"CAN'T BUILD THERE: {reason}"); return false; }
+            BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
+            _myOrders.RemoveAll(o => o.unitId == builder.UnitId && o.kind == TurnOrderKind.Build);
+            var order = new TurnOrder { orderId = NextOrderId(), playerId = LocalPlayerId, unitId = builder.UnitId, kind = TurnOrderKind.Build, buildingType = (int)type, buildSite = TurnUnitAdapter.ToKey(site) };
+            return AddOrder(order, $"{builder.DisplayName}: BUILD {spec.label} at ({site.x}, {site.y})  ·  {spec.woodCost}W {spec.stoneCost}S {spec.goldCost}G  ·  {spec.buildTurns} turns");
         }
 
         /// <summary>Click-to-fire on an enemy: aim assist accounts for drop in still air; the wind still pushes the round.</summary>
@@ -581,6 +621,8 @@ namespace FactionCommand.Turns
             int seed = unchecked((int)(_world.ActiveSeed ^ (_world.ActiveSeed >> 32)) * 31 + TurnNumber);
             _resolver = new SimultaneousTurnResolver(units, _plans.Values, env, terrain, positioner, seed);
             _resolver.UseDiceRolls = (GameSettings.CombatRulesMode == 1);
+            _resolver.Tuning = FactionCommandBalanceConfig.Active;
+            _resolver.FriendlyFireOnAllWeapons = true;
             // Fog of war feeds the resolver: a shot whose target nobody on the shooter's team can see becomes a conflict.
             // The host's map and weather decide (host-authoritative), so every PC gets the same result.
             _resolver.Vision = new HexVisionMap(_world.ActiveSeed, _world.ActivePreset);
@@ -659,6 +701,12 @@ namespace FactionCommand.Turns
             foreach (TacticalUnitController u in _world.Units)
             {
                 if (u == null || u.TeamId != ai.teamId) continue;
+                if (InfiniteHexWorld.IsBuilder(u))
+                {
+                    TurnOrder build = PlanAiBuild(ai, u, ref counter);
+                    if (build != null) plan.orders.Add(build);
+                    continue;
+                }
                 WeaponBallistics w = TurnUnitAdapter.PrimaryBallistics(u);
                 TacticalUnitController best = null;
                 float bestD = float.MaxValue;
@@ -685,6 +733,35 @@ namespace FactionCommand.Turns
                 });
             }
             return plan;
+        }
+
+        /// <summary>Simple AI economy: its Builder puts down the first affordable resource building that fits a tile in reach.</summary>
+        private TurnOrder PlanAiBuild(TurnPlayer ai, TacticalUnitController builder, ref int counter)
+        {
+            BaseBuildingSystem bases = _world.Bases;
+            if (bases == null) return null;
+            BaseBuildingType[] wishList = { BaseBuildingType.LumberCamp, BaseBuildingType.Quarry, BaseBuildingType.Workshop, BaseBuildingType.GoldMine, BaseBuildingType.Barracks, BaseBuildingType.Outpost };
+            var sites = new List<Vector2Int> { builder.AnchorHex };
+            for (int d = 0; d < 6; d++) sites.Add(builder.AnchorHex + HexMath.AxialDirections[d]);
+            foreach (BaseBuildingType type in wishList)
+            {
+                BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
+                foreach (Vector2Int site in sites)
+                {
+                    if (spec.works != ResourceKind.None && bases.ResourceAt(site) != spec.works) continue;
+                    if (!bases.CanPlace(ai.teamId, type, site, builder.AnchorHex, out _)) continue;
+                    return new TurnOrder
+                    {
+                        orderId = ai.playerId * 100000 + TurnNumber * 100 + (++counter),
+                        playerId = ai.playerId,
+                        unitId = builder.UnitId,
+                        kind = TurnOrderKind.Build,
+                        buildingType = (int)type,
+                        buildSite = TurnUnitAdapter.ToKey(site)
+                    };
+                }
+            }
+            return null;
         }
 
         // ================================================================== Redo
@@ -761,10 +838,33 @@ namespace FactionCommand.Turns
             {
                 SetPhase(TurnLoopPhase.Resolving, $"TURN {TurnNumber}: RESOLVING ALL ORDERS", "Redo received: resolution carries on.");
             }
-            foreach (ResolutionEvent ev in msg.events) _playback.Enqueue(ev);
+            foreach (ResolutionEvent ev in msg.events)
+            {
+                _playback.Enqueue(ev);
+                _turnEventsHistory.Add(ev);
+            }
             if (msg.hasConflict) _incomingConflict = msg.conflict;
             if (msg.complete) { _turnCompleteReceived = true; _incomingFinals = msg.finals; }
             if (_playbackRoutine == null) _playbackRoutine = StartCoroutine(PlaybackRoutine());
+        }
+
+        private bool IsEventVisibleToLocalPlayer(ResolutionEvent ev)
+        {
+            if (ev == null) return false;
+            return ReplayFilterRules.IsEventVisibleToTeam(
+                ev,
+                LocalTeamId,
+                id =>
+                {
+                    TacticalUnitController unit = _world != null ? _world.FindUnitById(id) : null;
+                    return unit != null ? unit.TeamId : -1;
+                },
+                hk =>
+                {
+                    HexFogOfWarSystem fog = HexFogOfWarSystem.Instance;
+                    if (fog == null || !fog.FogEnabled) return true;
+                    return fog.GetVisibility(hk.q, hk.r) == HexVisibilityState.Visible;
+                });
         }
 
         private IEnumerator PlaybackRoutine()
@@ -774,14 +874,34 @@ namespace FactionCommand.Turns
                 while (_playback.Count > 0)
                 {
                     ResolutionEvent ev = _playback.Dequeue();
-                    float gap = Mathf.Clamp(ev.time - _lastPlaybackTime, 0f, 1.2f);
+                    if (_skipReplayRequested)
+                    {
+                        ApplyEventImmediate(ev);
+                        continue;
+                    }
+                    bool visible = IsEventVisibleToLocalPlayer(ev);
+                    if (!visible)
+                    {
+                        ApplyEventImmediate(ev);
+                        continue;
+                    }
+                    EventPriority prio = ReplayFilterRules.ClassifyPriority(ev);
+                    float maxGap = prio == EventPriority.High ? 0.55f : (prio == EventPriority.Medium ? 0.35f : 0.10f);
+                    float gap = Mathf.Clamp(ev.time - _lastPlaybackTime, 0f, maxGap);
                     if (gap > 0.01f) yield return new WaitForSeconds(gap);
                     _lastPlaybackTime = Mathf.Max(_lastPlaybackTime, ev.time);
+                    if (prio == EventPriority.High && _world != null)
+                    {
+                        TacticalUnitController focusU = _world.FindUnitById(ev.unitId);
+                        Vector3 camTarget = focusU != null ? focusU.transform.position : TurnUnitAdapter.ToUnity(ev.point);
+                        if (camTarget.sqrMagnitude > 0.01f) _world.FocusCameraOn(camTarget);
+                    }
                     yield return PlayEvent(ev);
                 }
 
                 if (_incomingConflict != null)
                 {
+                    _skipReplayRequested = false;
                     ConflictInfo c = _incomingConflict;
                     _incomingConflict = null;
                     if (c.playerId == LocalPlayerId)
@@ -803,6 +923,7 @@ namespace FactionCommand.Turns
 
                 if (_turnCompleteReceived)
                 {
+                    _skipReplayRequested = false;
                     FinishTurn();
                     _playbackRoutine = null;
                     yield break;
@@ -810,6 +931,26 @@ namespace FactionCommand.Turns
 
                 _playbackRoutine = null;
                 yield break;
+            }
+        }
+
+        private void ApplyEventImmediate(ResolutionEvent ev)
+        {
+            TacticalUnitController u = _world != null ? _world.FindUnitById(ev.unitId) : null;
+            if (ev.kind == ResolutionEventKind.Impact)
+            {
+                Vector3 p = TurnUnitAdapter.ToUnity(ev.point);
+                bool grenade = (TurnOrderKind)ev.intValue == TurnOrderKind.Grenade;
+                if (grenade || ev.splashRadius > 0f)
+                {
+                    BlastTier tier = grenade ? BlastTier.Grenade : ExplosionTerraform.TierForSplash(ev.splashRadius);
+                    ExplosionTerraform.ApplyImpact(p, tier, TurnNumber * 1000 + ev.seq, _world.ActiveSeed, _world.ActivePreset, _world);
+                }
+            }
+            else if (ev.kind == ResolutionEventKind.BuildStarted && u != null && _world.Bases != null)
+            {
+                _world.Bases.StartConstruction(u.TeamId, (BaseBuildingType)ev.intValue, TurnUnitAdapter.ToHex(ev.hex),
+                    InfiniteHexWorld.IsCombatEngineer(u), u.VeterancyRank >= 3, out _);
             }
         }
 
@@ -891,8 +1032,20 @@ namespace FactionCommand.Turns
                     break;
                 case ResolutionEventKind.OrderCancelled:
                 case ResolutionEventKind.RedoApplied:
+                case ResolutionEventKind.VeterancyUp:
+                case ResolutionEventKind.Captured:
+                case ResolutionEventKind.OrbitalCrash:
+                case ResolutionEventKind.BurnDamage:
                     if (!string.IsNullOrEmpty(ev.text)) Feedback(ev.text);
                     break;
+                case ResolutionEventKind.BuildStarted:
+                {
+                    if (u == null || _world.Bases == null) break;
+                    _world.Bases.StartConstruction(u.TeamId, (BaseBuildingType)ev.intValue, TurnUnitAdapter.ToHex(ev.hex),
+                        InfiniteHexWorld.IsCombatEngineer(u), u.VeterancyRank >= 3, out string msg);
+                    if (u.TeamId == LocalTeamId) Feedback(msg);
+                    break;
+                }
             }
         }
 
@@ -900,7 +1053,7 @@ namespace FactionCommand.Turns
 
         private void FinishTurn()
         {
-            // Snap any drift between the playback and the host's final state (hp, hex, deaths).
+            // Snap any drift between the playback and the host's final state (hp, hex, deaths, veterancy, burn).
             if (_incomingFinals != null)
             {
                 foreach (UnitFinalState f in _incomingFinals)
@@ -908,7 +1061,7 @@ namespace FactionCommand.Turns
                     TacticalUnitController u = _world.FindUnitById(f.unitId);
                     if (u == null) continue;
                     if (!f.alive) { _world.DestroyUnit(u); continue; }
-                    if (u.CurrentWounds != f.hp) u.SetWoundsFromTurn(f.hp);
+                    u.SyncFromFinalState(f);
                     Vector2Int hex = TurnUnitAdapter.ToHex(f.hex);
                     if (u.AnchorHex != hex && !u.IsMoving)
                     {
@@ -918,6 +1071,34 @@ namespace FactionCommand.Turns
                 }
             }
             _world.RefreshFogOfWar();
+
+            // End-of-turn Flamethrower burn ticks + Orbital Fuel / Refuel / Space Station Crash loop!
+            ProcessEndOfTurnStatusAndOrbital();
+
+            // Base buildings: finish construction, recompute territory, pay wood/stone/gold (+ production RP).
+            if (_world.Bases != null)
+            {
+                string baseReport = _world.Bases.EndOfTurn(_world.Economy, LocalTeamId);
+                if (!string.IsNullOrEmpty(baseReport)) Feedback(baseReport);
+            }
+
+            // Build strictly fog-limited end-of-turn combat log (shown whether replay was watched or skipped).
+            LastTurnCombatLog.Clear();
+            LastTurnCombatLog.AddRange(ReplayFilterRules.BuildEndOfTurnLog(
+                _turnEventsHistory,
+                LocalTeamId,
+                id =>
+                {
+                    TacticalUnitController unit = _world != null ? _world.FindUnitById(id) : null;
+                    return unit != null ? unit.TeamId : -1;
+                },
+                hk =>
+                {
+                    HexFogOfWarSystem fog = HexFogOfWarSystem.Instance;
+                    if (fog == null || !fog.FogEnabled) return true;
+                    return fog.GetVisibility(hk.q, hk.r) == HexVisibilityState.Visible;
+                }));
+            OnCombatLogUpdated?.Invoke(LastTurnCombatLog);
 
             // Score captured Buildings (RP income), Objective Beacons (+3 VP), Command HQ Regicide & Total Annihilation!
             if (_world.Economy != null)
@@ -936,6 +1117,123 @@ namespace FactionCommand.Turns
             TurnNumber++;
             _world.AdvanceBattleTurn(TurnNumber);
             BeginPlanning();
+        }
+
+        private void ProcessEndOfTurnStatusAndOrbital()
+        {
+            if (_world == null) return;
+            BalanceTuning tuning = FactionCommandBalanceConfig.Active;
+            var snapshot = new List<TacticalUnitController>(_world.Units);
+            foreach (TacticalUnitController u in snapshot)
+            {
+                if (u == null) continue;
+                // 1. Flamethrower burn-over-time tick
+                if (u.BurnTurnsRemaining > 0)
+                {
+                    u.BurnTurnsRemaining--;
+                    int burnDmg = 2;
+                    int nextHp = Mathf.Max(0, u.CurrentWounds - burnDmg);
+                    u.SetWoundsFromTurn(nextHp);
+                    string bMsg = $"{u.DisplayName} takes {burnDmg} BURN damage ({nextHp}/{u.MaxWounds})";
+                    _turnEventsHistory.Add(new ResolutionEvent
+                    {
+                        kind = ResolutionEventKind.BurnDamage,
+                        unitId = u.UnitId,
+                        hex = TurnUnitAdapter.ToKey(u.AnchorHex),
+                        amount = burnDmg,
+                        hpAfter = nextHp,
+                        text = bMsg
+                    });
+                    if (nextHp <= 0)
+                    {
+                        _turnEventsHistory.Add(new ResolutionEvent
+                        {
+                            kind = ResolutionEventKind.Killed,
+                            unitId = u.UnitId,
+                            hex = TurnUnitAdapter.ToKey(u.AnchorHex),
+                            text = $"{u.DisplayName} succumbed to burn injuries!"
+                        });
+                        _world.DestroyUnit(u);
+                        continue;
+                    }
+                }
+
+                // 2. Orbital fuel / Airfield-Bay refuel / Space Station Shuttle resupply & deorbit crash loop
+                if (!u.OrbitalState.requiresFuel && !u.OrbitalState.isSpaceStation && !u.OrbitalState.isPermanentSatellite) continue;
+
+                bool atRefuel = _world.Bases != null && _world.Bases.HasRefuelFacilityNear(u.TeamId, u.AnchorHex, 2);
+                bool shuttleNearby = false;
+                if (u.OrbitalState.isSpaceStation)
+                {
+                    foreach (TacticalUnitController other in snapshot)
+                    {
+                        if (other == null || other.TeamId != u.TeamId || other.Profile == null) continue;
+                        if (other.Profile.domainLayer != UnitDomainLayer.Space) continue;
+                        if (string.Equals(other.Profile.rosterId, "log_orbital_cargo_shuttle", StringComparison.OrdinalIgnoreCase)
+                            && HexMath.HexDistance(u.AnchorHex, other.AnchorHex) <= 1)
+                        { shuttleNearby = true; break; }
+                    }
+                }
+
+                bool fasterRefuel = u.VeterancyRank >= 3 && u.Profile.rank3Perk == (int)Rank3Perk.FasterRefuelTurnaround;
+                OrbitalLogisticsRules.StepEndOfTurn(
+                    ref u.OrbitalState,
+                    (int)u.Profile.domainLayer,
+                    atRefuel,
+                    shuttleNearby,
+                    fasterRefuel,
+                    tuning,
+                    out string orbMsg,
+                    out bool mustReturnToAir,
+                    out bool crashedThisTurn);
+
+                if (mustReturnToAir && u.Profile.domainLayer == UnitDomainLayer.Space)
+                    u.TryShiftLayer(-1, _world.Occupancy, out _);
+
+                if (!string.IsNullOrEmpty(orbMsg))
+                {
+                    string prefixed = $"{u.DisplayName}: {orbMsg}";
+                    if (u.TeamId == LocalTeamId || crashedThisTurn) Feedback(prefixed);
+                    if (crashedThisTurn)
+                    {
+                        HexTileData groundTile = HexMath.SampleTile(_world.ActiveSeed, _world.ActivePreset, u.AnchorHex.x, u.AnchorHex.y);
+                        Vector3 crashWorld = HexMath.HexToWorld(u.AnchorHex.x, u.AnchorHex.y, groundTile.TopY);
+                        ExplosionTerraform.ApplyImpact(crashWorld, BlastTier.Orbital, TurnNumber * 777 + u.UnitId, _world.ActiveSeed, _world.ActivePreset, _world);
+                        SpawnBlast(crashWorld, 3.2f);
+                        foreach (TacticalUnitController victim in new List<TacticalUnitController>(_world.Units))
+                        {
+                            if (victim == null || victim == u) continue;
+                            if (victim.Profile.domainLayer == UnitDomainLayer.Space || victim.Profile.domainLayer == UnitDomainLayer.Subterranean) continue;
+                            int dist = HexMath.HexDistance(victim.AnchorHex, u.AnchorHex);
+                            if (dist > 1) continue;
+                            int dmg = Mathf.Max(1, Mathf.RoundToInt(tuning.SpaceStationCrashDamage * (dist == 0 ? 1f : tuning.BlastNeighborHexMult)));
+                            int rem = Mathf.Max(0, victim.CurrentWounds - dmg);
+                            victim.SetWoundsFromTurn(rem);
+                            if (rem <= 0) _world.DestroyUnit(victim);
+                        }
+                        _turnEventsHistory.Add(new ResolutionEvent
+                        {
+                            kind = ResolutionEventKind.OrbitalCrash,
+                            unitId = u.UnitId,
+                            hex = TurnUnitAdapter.ToKey(u.AnchorHex),
+                            point = TurnUnitAdapter.ToSim(crashWorld),
+                            splashRadius = 3.2f,
+                            text = prefixed
+                        });
+                        _world.DestroyUnit(u);
+                    }
+                    else if (u.TeamId == LocalTeamId && orbMsg.Contains("WARNING"))
+                    {
+                        _turnEventsHistory.Add(new ResolutionEvent
+                        {
+                            kind = ResolutionEventKind.OrbitalCrash,
+                            unitId = u.UnitId,
+                            hex = TurnUnitAdapter.ToKey(u.AnchorHex),
+                            text = prefixed
+                        });
+                    }
+                }
+            }
         }
 
         private bool CheckForWinner()

@@ -118,13 +118,38 @@ namespace FactionCommand.Menu
         // v0.1.15 Match Economy, Planning Timer, Reinforcements & Victory HUD
         private TextMeshProUGUI _stageEconomyText;
         private GameObject _reinforcePanel;
-        private GameObject _scenarioPanel;      // sandbox / dev tools drawer (season, weather, disasters, artillery, fog, new seed)
-        private GameObject _unitActionRow;      // FIRE / COVER / PRONE / READY / NEXT — hidden while no unit is selected
+        private GameObject _scenarioPanel;
+        private GameObject _buildPanel;         // BUILD drawer (Builder / Combat Engineer selected)
+        private GameObject _unitActionRow;      // FIRE / COVER / PRONE / READY / NEXT
+        private GameObject _combatLogPanel;     // End-of-turn fog-limited combat log
+        private TextMeshProUGUI _combatLogText;
+        private TextMeshProUGUI _prodFacilityLabel;
+        private TextMeshProUGUI _buildFilterLabel;
+        private Transform _prodListRoot;
+        private Transform _buildListRoot;
+        private int _selectedProdFacilityIdx;
+        private int _selectedBuildGroupIdx;
+        private int _selectedHqCornerIdx;
+        private bool _wasBuiltForEngineer;
+        private UnityEngine.UI.Button _btnSkipReplay;
+        private UnityEngine.UI.Button _btnCombatLog;
+        private UnityEngine.UI.Button _btnHqUpgrade;
         private string _stageMatchupBase = "";  // "A vs B · N PTS" without the seed, so NEW SEED can refresh the banner
         private UnityEngine.UI.Button _btnReinforce;
         private GameObject _victoryOverlay;
         private TextMeshProUGUI _victoryTitleText;
         private TextMeshProUGUI _victoryBodyText;
+
+        private static readonly BaseBuildingType[] ProductionFacilities =
+        {
+            BaseBuildingType.Barracks,
+            BaseBuildingType.VehicleFactory,
+            BaseBuildingType.Airfield,
+            BaseBuildingType.Shipyard,
+            BaseBuildingType.OrbitalBay,
+            BaseBuildingType.LogisticsBay,
+            BaseBuildingType.SupportBay
+        };
 
         // Settings refs
         private TextMeshProUGUI _setDisplayVal;
@@ -367,6 +392,9 @@ namespace FactionCommand.Menu
 
             if (ActiveScreen == MenuScreen.TabletopStaging)
             {
+                // ESC first backs out of BUILD placement / the build drawer, then opens the pause menu.
+                if (!IsPaused && _hexWorld != null && _hexWorld.PendingBuild != BaseBuildingType.None) { _hexWorld.CancelBuildPlacement(); return; }
+                if (!IsPaused && _buildPanel != null && _buildPanel.activeSelf) { _buildPanel.SetActive(false); return; }
                 TogglePause(!IsPaused);
                 return;
             }
@@ -602,7 +630,7 @@ namespace FactionCommand.Menu
         private MenuUiKit.MenuPageAnimator BuildSkirmishScreen(Transform parent)
         {
             RectTransform card = CreateSubMenuCard("SkirmishScreen", parent, "SKIRMISH — INFINITE HEX WORLD",
-                "Enter any Minecraft-style seed to generate an infinite Heroscape-style 3D hex battlefield.", 1000f, 840f);
+                "Enter any Minecraft-style seed to generate an infinite Heroscape-style 3D hex battlefield.", 1000f, 890f);
 
             MenuUiKit.CreateSettingCycler(card, "YOUR FACTION",
                 () => GetFactionName(_skirmishPlayerFactionIndex),
@@ -656,6 +684,14 @@ namespace FactionCommand.Menu
                 d =>
                 {
                     GameSettings.PlanningTimerIndex = Wrap(GameSettings.PlanningTimerIndex + d, GameSettings.PlanningTimerOptions.Length);
+                    GameSettings.Save();
+                });
+
+            MenuUiKit.CreateSettingCycler(card, "STARTING INFANTRY (2)",
+                () => GameSettings.StartWithBasicInfantry ? "ON (HQ + BUILDER + 2 RIFLEMEN)" : "OFF (HQ + BUILDER ONLY)",
+                d =>
+                {
+                    GameSettings.StartWithBasicInfantry = !GameSettings.StartWithBasicInfantry;
                     GameSettings.Save();
                 });
 
@@ -1186,14 +1222,29 @@ namespace FactionCommand.Menu
                 le.preferredWidth = w;
             }
 
-            _btnReinforce = MenuUiKit.CreateButton("ReinforceBtn", botBar.transform, "REINFORCE", () =>
+            _btnReinforce = MenuUiKit.CreateButton("ReinforceBtn", botBar.transform, "PRODUCE", () =>
             {
                 if (_reinforcePanel == null) return;
                 bool open = !_reinforcePanel.activeSelf;
                 _reinforcePanel.SetActive(open);
+                if (open) RefreshProductionDrawer();
                 if (open && _scenarioPanel != null) _scenarioPanel.SetActive(false);
             }, primary: false, height: 46f, fontSize: 10.5f);
-            SizeBtn(_btnReinforce, 98f);
+            SizeBtn(_btnReinforce, 96f);
+
+            _btnCombatLog = MenuUiKit.CreateButton("CombatLogBtn", botBar.transform, "LOG", () =>
+            {
+                if (_combatLogPanel == null) return;
+                _combatLogPanel.SetActive(!_combatLogPanel.activeSelf);
+            }, primary: false, height: 46f, fontSize: 10.5f);
+            SizeBtn(_btnCombatLog, 62f);
+
+            _btnSkipReplay = MenuUiKit.CreateButton("SkipReplayBtn", botBar.transform, "SKIP REPLAY", () =>
+            {
+                _hexWorld?.Turns?.SkipReplay();
+            }, primary: true, height: 46f, fontSize: 10.5f);
+            SizeBtn(_btnSkipReplay, 108f);
+            _btnSkipReplay.gameObject.SetActive(false);
 
             _btnFogView = MenuUiKit.CreateButton("FogViewBtn", botBar.transform, "FOG VIEW: UNIT", () =>
             {
@@ -1286,41 +1337,93 @@ namespace FactionCommand.Menu
             _scenarioPanel = scenCard.gameObject;
             _scenarioPanel.SetActive(false);
 
-            // Right-side Reinforcements Deployment Drawer (spend RP earned from captured Factories / Silos / Power Plants / Citadels!)
+            // BUILD drawer (opens from a selected Builder or Combat Engineer): filtered cleanly by unit role & category!
+            UnityEngine.UI.Image buildCard = MenuUiKit.CreatePanel("BuildDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
+            buildCard.rectTransform.anchorMin = new Vector2(1f, 0f);
+            buildCard.rectTransform.anchorMax = new Vector2(1f, 0f);
+            buildCard.rectTransform.pivot = new Vector2(1f, 0f);
+            buildCard.rectTransform.anchoredPosition = new Vector2(-20f, 280f);
+            buildCard.rectTransform.sizeDelta = new Vector2(540f, 380f);
+            UnityEngine.UI.VerticalLayoutGroup bvlg = buildCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            bvlg.padding = new RectOffset(14, 14, 10, 10);
+            bvlg.spacing = 4f;
+            bvlg.childControlWidth = true;
+            bvlg.childControlHeight = true;
+            bvlg.childForceExpandHeight = false;
+            TextMeshProUGUI bHdr = MenuUiKit.CreateText("BuildHdr", buildCard.transform, "BUILD  ·  WOOD / STONE / GOLD  ·  TURNS", 12.5f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            bHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
+            RectTransform bFilterRow = CreateRow(buildCard.transform, 32f, 6f);
+            MenuUiKit.CreateButton("BuildPrevCat", bFilterRow, "< PREV", () => { _selectedBuildGroupIdx--; RebuildBuildDrawerItems(); }, primary: false, height: 30f, fontSize: 11f).GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 86f;
+            _buildFilterLabel = MenuUiKit.CreateText("BuildFilterLbl", bFilterRow, "EXTRACTORS & HOUSES", 12f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _buildFilterLabel.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            MenuUiKit.CreateButton("BuildNextCat", bFilterRow, "NEXT >", () => { _selectedBuildGroupIdx++; RebuildBuildDrawerItems(); }, primary: false, height: 30f, fontSize: 11f).GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 86f;
+            RectTransform buildListRect = MenuUiKit.CreateRect("BuildListRoot", buildCard.transform);
+            buildListRect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleHeight = 1f;
+            UnityEngine.UI.VerticalLayoutGroup blVlg = buildListRect.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            blVlg.spacing = 4f;
+            blVlg.childControlWidth = true;
+            blVlg.childControlHeight = true;
+            blVlg.childForceExpandHeight = false;
+            _buildListRoot = buildListRect;
+            _buildPanel = buildCard.gameObject;
+            RebuildBuildDrawerItems();
+            _buildPanel.SetActive(false);
+
+            // Right-side Production Drawer grouped by built Production Facilities (Barracks / Vehicle Factory / Airfield / Shipyard / Orbital / Logistics / Support)
             UnityEngine.UI.Image reinfCard = MenuUiKit.CreatePanel("ReinforcementsDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
             reinfCard.rectTransform.anchorMin = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.anchorMax = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.pivot = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.anchoredPosition = new Vector2(-18f, 40f);
-            reinfCard.rectTransform.sizeDelta = new Vector2(286f, 360f);
+            reinfCard.rectTransform.sizeDelta = new Vector2(360f, 460f);
             UnityEngine.UI.VerticalLayoutGroup rvlg = reinfCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            rvlg.padding = new RectOffset(14, 14, 12, 12);
-            rvlg.spacing = 6f;
+            rvlg.padding = new RectOffset(12, 12, 10, 10);
+            rvlg.spacing = 4f;
             rvlg.childControlWidth = true;
             rvlg.childControlHeight = true;
             rvlg.childForceExpandHeight = false;
 
-            TextMeshProUGUI rHdr = MenuUiKit.CreateText("ReinforceHdr", reinfCard.transform, "DEPLOY REINFORCEMENTS", 14f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
-            rHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 24f;
-            TextMeshProUGUI rSub = MenuUiKit.CreateText("ReinforceSub", reinfCard.transform, "Deploys at Controlled Building or HQ", 11f, FactionCommandPalette.MutedAsh, FontStyles.Normal, TextAlignmentOptions.Center);
-            rSub.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 18f;
+            TextMeshProUGUI rHdr = MenuUiKit.CreateText("ReinforceHdr", reinfCard.transform, "PRODUCE UNITS BY FACILITY", 13.5f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            rHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 20f;
+            RectTransform pRow = CreateRow(reinfCard.transform, 32f, 6f);
+            MenuUiKit.CreateButton("ProdPrevBtn", pRow, "<", () => { _selectedProdFacilityIdx = Wrap(_selectedProdFacilityIdx - 1, ProductionFacilities.Length); RefreshProductionDrawer(); }, primary: false, height: 30f, fontSize: 12f).GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 42f;
+            _prodFacilityLabel = MenuUiKit.CreateText("ProdFacLbl", pRow, "BARRACKS", 11.5f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.Center);
+            _prodFacilityLabel.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            MenuUiKit.CreateButton("ProdNextBtn", pRow, ">", () => { _selectedProdFacilityIdx = Wrap(_selectedProdFacilityIdx + 1, ProductionFacilities.Length); RefreshProductionDrawer(); }, primary: false, height: 30f, fontSize: 12f).GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 42f;
 
-            for (int c = 0; c < MatchEconomyAndVictorySystem.Catalog.Length; c++)
-            {
-                int idx = c;
-                ReinforcementCatalogEntry entry = MatchEconomyAndVictorySystem.Catalog[c];
-                MenuUiKit.CreateButton($"DeployReinf_{entry.Id}", reinfCard.transform, $"{entry.DisplayName}  ({entry.CostRp} RP)", () =>
-                {
-                    if (_hexWorld?.Economy != null)
-                    {
-                        _hexWorld.Economy.TryDeployReinforcement(_hexWorld, InfiniteHexWorld.LocalTeamId, idx, out string msg);
-                        _hexWorld.PostFeedback(msg);
-                        RefreshMatchEconomyAndVictoryHud();
-                    }
-                }, primary: false, height: 38f, fontSize: 12f);
-            }
+            RectTransform prodListRect = MenuUiKit.CreateRect("ProdListRoot", reinfCard.transform);
+            prodListRect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleHeight = 1f;
+            UnityEngine.UI.VerticalLayoutGroup plVlg = prodListRect.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            plVlg.spacing = 4f;
+            plVlg.childControlWidth = true;
+            plVlg.childControlHeight = true;
+            plVlg.childForceExpandHeight = false;
+            _prodListRoot = prodListRect;
             _reinforcePanel = reinfCard.gameObject;
+            RefreshProductionDrawer();
             _reinforcePanel.SetActive(false);
+
+            // End-of-Turn Fog-Limited Combat Log Panel
+            UnityEngine.UI.Image logCard = MenuUiKit.CreatePanel("CombatLogPanel", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
+            logCard.rectTransform.anchorMin = new Vector2(0f, 1f);
+            logCard.rectTransform.anchorMax = new Vector2(0f, 1f);
+            logCard.rectTransform.pivot = new Vector2(0f, 1f);
+            logCard.rectTransform.anchoredPosition = new Vector2(20f, -148f);
+            logCard.rectTransform.sizeDelta = new Vector2(430f, 220f);
+            UnityEngine.UI.VerticalLayoutGroup logVlg = logCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            logVlg.padding = new RectOffset(12, 12, 8, 8);
+            logVlg.spacing = 4f;
+            logVlg.childControlWidth = true;
+            logVlg.childControlHeight = true;
+            logVlg.childForceExpandHeight = false;
+            RectTransform logHdrRow = CreateRow(logCard.transform, 24f, 6f);
+            TextMeshProUGUI logHdr = MenuUiKit.CreateText("CombatLogHdr", logHdrRow, "COMBAT LOG (FOG-LIMITED)", 12f, FactionCommandPalette.BrassBright, FontStyles.Bold);
+            logHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
+            MenuUiKit.CreateButton("CloseLogBtn", logHdrRow, "X", () => _combatLogPanel?.SetActive(false), primary: false, height: 22f, fontSize: 11f).GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 34f;
+            _combatLogText = MenuUiKit.CreateText("CombatLogText", logCard.transform, "No observed combat events yet this match.", 11.5f, FactionCommandPalette.IvoryLight, FontStyles.Normal, TextAlignmentOptions.TopLeft);
+            _combatLogText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().flexibleHeight = 1f;
+            _combatLogPanel = logCard.gameObject;
+            _combatLogPanel.SetActive(false);
 
             // Victory / Defeat Modal Overlay (Objective Dominance / Regicide HQ Destroyed / Total Annihilation!)
             UnityEngine.UI.Image vScrim = MenuUiKit.CreatePanel("VictoryOverlay", root, FactionCommandPalette.UiOverlayDim);
@@ -1458,7 +1561,7 @@ namespace FactionCommand.Menu
             hexCard.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexCard.rectTransform.pivot = new Vector2(0f, 0f);
             hexCard.rectTransform.anchoredPosition = new Vector2(20f, 96f);
-            hexCard.rectTransform.sizeDelta = new Vector2(510f, 154f);
+            hexCard.rectTransform.sizeDelta = new Vector2(510f, 176f);
 
             _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
                 "Hover a hex to inspect it.", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
@@ -1490,13 +1593,47 @@ namespace FactionCommand.Menu
 
             RectTransform actRow = CreateRow(unitCard.transform, 42f, 8f);
             _unitActionRow = actRow.gameObject;
-            _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () => _hexWorld?.ExecuteSelectedUnitAction("FIRE"), primary: true, height: 38f, fontSize: 13f);
+            _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () =>
+            {
+                // Builders & Combat Engineers can open BUILD; HQ can open HQ UPGRADE; combat units fire.
+                if (_hexWorld != null && _hexWorld.SelectedUnit != null && InfiniteHexWorld.CanPlaceBuildings(_hexWorld.SelectedUnit))
+                {
+                    if (_buildPanel == null) return;
+                    bool open = !_buildPanel.activeSelf;
+                    if (open) RebuildBuildDrawerItems();
+                    _buildPanel.SetActive(open);
+                    if (open && _scenarioPanel != null) _scenarioPanel.SetActive(false);
+                    if (open && _reinforcePanel != null) _reinforcePanel.SetActive(false);
+                    return;
+                }
+                if (_hexWorld != null && _hexWorld.SelectedUnit != null && string.Equals(_hexWorld.SelectedUnit.Profile?.role, "HQ", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_hexWorld.Bases != null && _hexWorld.Bases.TryUpgradeCommandCenter(InfiniteHexWorld.LocalTeamId, out string upgMsg))
+                    {
+                        _hexWorld.PostFeedback(upgMsg);
+                        RefreshMatchEconomyAndVictoryHud();
+                    }
+                    else if (_hexWorld.Bases != null && _hexWorld.Bases.GetCommandCenter(InfiniteHexWorld.LocalTeamId) is CommandCenterState cc)
+                    {
+                        var (w, s, g) = CommandCenterState.UpgradeCostForTier(cc.tier + 1, FactionCommandBalanceConfig.Active);
+                        _hexWorld.PostFeedback(cc.tier >= 5 ? "Command Center is Tier 5 (MAX)." : $"HQ Upgrade to T{cc.tier + 1} needs {w}W {s}S {g}G.");
+                    }
+                    return;
+                }
+                _hexWorld?.ExecuteSelectedUnitAction("FIRE");
+            }, primary: true, height: 38f, fontSize: 13f);
             _btnUnitFire.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             _btnUnitCover = MenuUiKit.CreateButton("BtnCover", actRow, "COVER", () =>
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
                 if (u == null) return;
+                if (string.Equals(u.Profile?.role, "HQ", StringComparison.OrdinalIgnoreCase))
+                {
+                    _selectedHqCornerIdx = (_selectedHqCornerIdx + 1) % 4;
+                    UpdateUnitCommandCard(u, $"Selected Command Center Corner {_selectedHqCornerIdx + 1}/4 for customization.");
+                    return;
+                }
                 if (u.Profile.canTransitLayers)
                     _hexWorld.ExecuteSelectedUnitAction("ASCEND");
                 else if (u.Profile.domainLayer == UnitDomainLayer.Subterranean)
@@ -1512,6 +1649,18 @@ namespace FactionCommand.Menu
             _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () =>
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
+                if (u != null && string.Equals(u.Profile?.role, "HQ", StringComparison.OrdinalIgnoreCase))
+                {
+                    CommandCenterState cc = _hexWorld?.Bases?.GetCommandCenter(u.TeamId);
+                    if (cc != null && cc.tier >= 3)
+                    {
+                        UnitTargetClass next = (UnitTargetClass)(((int)cc.cornerTurrets[_selectedHqCornerIdx] + 1) % 5);
+                        if (_hexWorld.Bases.SetCommandCenterCornerTurret(u.TeamId, _selectedHqCornerIdx, next, out string cMsg))
+                            UpdateUnitCommandCard(u, cMsg);
+                    }
+                    else _hexWorld.PostFeedback("Upgrade Command Center to Tier 3 to customize corner turrets.");
+                    return;
+                }
                 if (u != null && u.Profile.canTransitLayers)
                     _hexWorld.ExecuteSelectedUnitAction("DESCEND");
                 else if (u != null && u.Profile.domainLayer == UnitDomainLayer.Subterranean)
@@ -1590,7 +1739,31 @@ namespace FactionCommand.Menu
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. STATUS: {overlayLine}\n" +
-                $"5. {stratumLine}{bldEcoNote}{disasterLine}";
+                $"5. {stratumLine}{bldEcoNote}{disasterLine}" +
+                BaseLine(tile);
+        }
+
+        /// <summary>Tile resource, who owns the territory, and any player-built building on it.</summary>
+        private string BaseLine(HexTileData tile)
+        {
+            BaseBuildingSystem bases = _hexWorld != null ? _hexWorld.Bases : null;
+            if (bases == null) return "";
+            var hex = new Vector2Int(tile.Q, tile.R);
+            int owner = bases.OwnerOf(hex);
+            string own = owner < 0 ? "UNCLAIMED" : (owner == InfiniteHexWorld.LocalTeamId ? "YOUR TERRITORY" : "ENEMY TERRITORY");
+            string line = $"\n6. RESOURCE: {BaseBuildingSystem.ResourceLabel(bases.ResourceAt(hex))}  ·  {own}";
+            PlacedBuilding b = bases.BuildingAt(hex);
+            if (b != null)
+            {
+                BaseBuildingSpec spec = BaseBuildingRules.Spec(b.type);
+                line += $"  ·  {(spec != null ? spec.label : "BUILDING")} {(b.Complete ? "(DONE)" : $"({b.turnsLeft} TURN(S) LEFT)")}";
+            }
+            if (_hexWorld.PendingBuild != BaseBuildingType.None && _hexWorld.SelectedUnit != null)
+            {
+                bool ok = bases.CanPlace(_hexWorld.SelectedUnit.TeamId, _hexWorld.PendingBuild, hex, _hexWorld.SelectedUnit.AnchorHex, out string why);
+                line += ok ? "  ·  CAN BUILD HERE" : $"  ·  CAN'T BUILD: {why}";
+            }
+            return line;
         }
 
         private void SwitchBattleCameraLayer(BattlefieldCameraLayer layer)
@@ -1706,29 +1879,53 @@ namespace FactionCommand.Menu
             if (_unitActionRow != null && _unitActionRow.activeSelf != (unit != null)) _unitActionRow.SetActive(unit != null);
             if (unit == null)
             {
+                if (_buildPanel != null && _buildPanel.activeSelf) _buildPanel.SetActive(false);
                 if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED";
                 if (_unitMetaText != null) _unitMetaText.text = "Click a unit or press TAB to select one.";
                 return;
             }
             string apTag = unit.CanActThisTurn ? $"AP: {unit.ActionsRemaining}/1" : "AP: 0/1 (ACTED)";
-            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}   [{apTag} · {unit.CurrentWounds}/{unit.MaxWounds} HP]";
+            bool isBuilder = InfiniteHexWorld.CanPlaceBuildings(unit);
+            bool isHq = string.Equals(unit.Profile?.role, "HQ", StringComparison.OrdinalIgnoreCase);
+            if (!isBuilder && _buildPanel != null && _buildPanel.activeSelf) _buildPanel.SetActive(false);
+
+            string star = string.IsNullOrEmpty(unit.StarBadgeText) ? "" : $"  {unit.StarBadgeText}";
+            if (_unitTitleText != null) _unitTitleText.text = $"{unit.DisplayName.ToUpperInvariant()}{star}   [{apTag} · {unit.CurrentWounds}/{unit.MaxWounds} HP]";
             if (_unitMetaText != null)
             {
                 string extra = unit.Profile.domainLayer == UnitDomainLayer.Subterranean ? $" · {unit.BurrowDepthLabel}" : "";
+                string airWx = LayerCombatRules.AirWeatherLabel(LayerCombatRules.AirWeatherSeverity(unit));
+                if (!string.IsNullOrEmpty(airWx)) extra += $" · {airWx}";
+                if (unit.OrbitalState.requiresFuel)
+                    extra += $" · FUEL {unit.OrbitalState.fuel}/{unit.OrbitalState.maxFuel}";
+                else if (unit.OrbitalState.isSpaceStation)
+                    extra += unit.OrbitalState.deorbitCountdown > 0 ? $" · DEORBIT {unit.OrbitalState.deorbitCountdown}T!" : $" · SUPPLY {unit.OrbitalState.supplyTurnsRemaining}T";
+                if (unit.VeterancyRank >= 3 && unit.Profile.rank3Perk > 0)
+                    extra += $" · {VeterancyRules.PerkDisplayName((Rank3Perk)unit.Profile.rank3Perk)}";
+                if (isHq && _hexWorld?.Bases?.GetCommandCenter(unit.TeamId) is CommandCenterState cc)
+                    extra = cc.tier >= 3
+                        ? $" · {cc.TierSummary} [{cc.cornerTurrets[0]}/{cc.cornerTurrets[1]}/{cc.cornerTurrets[2]}/{cc.cornerTurrets[3]}]"
+                        : $" · {cc.TierSummary}";
                 _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}{extra}";
             }
             if (_btnUnitFire != null)
             {
                 TextMeshProUGUI lbl = _btnUnitFire.GetComponentInChildren<TextMeshProUGUI>();
-                if (lbl != null) lbl.text = unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE";
+                if (lbl != null)
+                    lbl.text = isHq ? "UPGRADE HQ"
+                             : (InfiniteHexWorld.IsCombatEngineer(unit) ? "DEFENSES"
+                             : (isBuilder ? "BUILD"
+                             : (unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE")));
             }
             if (_btnUnitCover != null)
             {
-                _btnUnitCover.interactable = !(unit.Profile.canTransitLayers && unit.Profile.domainLayer == UnitDomainLayer.Space);
+                _btnUnitCover.interactable = isHq || !(unit.Profile.canTransitLayers && unit.Profile.domainLayer == UnitDomainLayer.Space);
                 TextMeshProUGUI lbl = _btnUnitCover.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null)
                 {
-                    if (unit.Profile.canTransitLayers)
+                    if (isHq)
+                        lbl.text = $"CORNER {_selectedHqCornerIdx + 1}/4";
+                    else if (unit.Profile.canTransitLayers)
                         lbl.text = unit.Profile.domainLayer == UnitDomainLayer.Air ? "TO ORBIT" : "LIFT OFF";
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
                         lbl.text = unit.Stance == UnitStance.Burrowed ? unit.DigSlopeLabel : "ENTER TILE";
@@ -1747,11 +1944,17 @@ namespace FactionCommand.Menu
             {
                 bool isMole = unit.Profile.domainLayer == UnitDomainLayer.Subterranean;
                 bool isLifter = unit.Profile.canTransitLayers;
-                _btnUnitProne.interactable = isMole || isLifter || unit.Profile.canGoProne;
+                CommandCenterState ccHq = isHq ? _hexWorld?.Bases?.GetCommandCenter(unit.TeamId) : null;
+                _btnUnitProne.interactable = (isHq && ccHq != null && ccHq.tier >= 3) || isMole || isLifter || unit.Profile.canGoProne;
                 TextMeshProUGUI pLbl = _btnUnitProne.GetComponentInChildren<TextMeshProUGUI>();
                 if (pLbl != null)
-                    pLbl.text = isLifter ? (unit.Profile.domainLayer == UnitDomainLayer.Space ? "DE-ORBIT" : "LAND")
-                              : (isMole ? "45° ANGLE" : "PRONE");
+                {
+                    if (isHq)
+                        pLbl.text = ccHq != null && ccHq.tier >= 3 ? $"C{_selectedHqCornerIdx + 1}: {ccHq.cornerTurrets[_selectedHqCornerIdx]}" : "TURRETS T3+";
+                    else
+                        pLbl.text = isLifter ? (unit.Profile.domainLayer == UnitDomainLayer.Space ? "DE-ORBIT" : "LAND")
+                                  : (isMole ? "45° ANGLE" : "PRONE");
+                }
             }
             UpdatePhaseDisplay();
         }
@@ -1895,8 +2098,13 @@ namespace FactionCommand.Menu
             if (turns == null) return;
             if (_turnsHooked != turns)
             {
-                if (_turnsHooked != null) _turnsHooked.OnStatusChanged -= UpdatePhaseDisplay;
+                if (_turnsHooked != null)
+                {
+                    _turnsHooked.OnStatusChanged -= UpdatePhaseDisplay;
+                    _turnsHooked.OnCombatLogUpdated -= HandleCombatLogUpdated;
+                }
                 turns.OnStatusChanged += UpdatePhaseDisplay;
+                turns.OnCombatLogUpdated += HandleCombatLogUpdated;
                 _turnsHooked = turns;
             }
 
@@ -1936,9 +2144,11 @@ namespace FactionCommand.Menu
                 bool redo = turns.Phase == TurnLoopPhase.RedoPrompt;
                 if (_redoPanel != null && _redoPanel.activeSelf != redo) _redoPanel.SetActive(redo);
                 if (redo && _redoText != null) _redoText.text = turns.DetailLine;
+                if (_btnSkipReplay != null) _btnSkipReplay.gameObject.SetActive(turns.Phase == TurnLoopPhase.Resolving);
                 UpdateWeatherAndFogHud();
                 return;
             }
+            if (_btnSkipReplay != null && _btnSkipReplay.gameObject.activeSelf) _btnSkipReplay.gameObject.SetActive(false);
             if (_redoPanel != null && _redoPanel.activeSelf) _redoPanel.SetActive(false);
 
             string[] labels = { "COMMAND", "MOVEMENT", "SHOOTING", "CHARGE", "FIGHT" };
@@ -2001,6 +2211,13 @@ namespace FactionCommand.Menu
             if (_stageEconomyText != null && eco != null)
             {
                 string line = eco.BuildScoreboardSummary(InfiniteHexWorld.LocalTeamId);
+                BaseBuildingSystem bases = _hexWorld != null ? _hexWorld.Bases : BaseBuildingSystem.Instance;
+                if (bases != null)
+                {
+                    ResourceStock st = bases.GetStock(InfiniteHexWorld.LocalTeamId);
+                    ResourceIncome inc = bases.GetLastIncome(InfiniteHexWorld.LocalTeamId);
+                    line += $"   |   WOOD {st.wood} (+{inc.wood})  STONE {st.stone} (+{inc.stone})  GOLD {st.gold} (+{inc.gold})";
+                }
                 if (turns != null && turns.HasActivePlanningTimer)
                 {
                     int sec = Mathf.CeilToInt(turns.PlanningSecondsRemaining);
@@ -2049,6 +2266,109 @@ namespace FactionCommand.Menu
             bool open = !_scenarioPanel.activeSelf;
             _scenarioPanel.SetActive(open);
             if (open && _reinforcePanel != null) _reinforcePanel.SetActive(false);
+        }
+
+        private void HandleCombatLogUpdated(List<string> lines)
+        {
+            if (_combatLogText == null) return;
+            if (lines == null || lines.Count == 0)
+            {
+                _combatLogText.text = "Turn resolved — no observed combat incidents.";
+                return;
+            }
+            var sb = new StringBuilder();
+            int start = Math.Max(0, lines.Count - 10);
+            for (int i = start; i < lines.Count; i++) sb.Append("• ").AppendLine(lines[i]);
+            _combatLogText.text = sb.ToString();
+            if (_combatLogPanel != null) _combatLogPanel.SetActive(true);
+        }
+
+        private void RebuildBuildDrawerItems()
+        {
+            if (_buildListRoot == null) return;
+            for (int i = _buildListRoot.childCount - 1; i >= 0; i--) Destroy(_buildListRoot.GetChild(i).gameObject);
+
+            bool eng = InfiniteHexWorld.IsCombatEngineer(_hexWorld?.SelectedUnit);
+            if (eng != _wasBuiltForEngineer) { _selectedBuildGroupIdx = 0; _wasBuiltForEngineer = eng; }
+
+            var items = new List<BaseBuildingSpec>();
+            if (!eng)
+            {
+                string[] titles = { "EXTRACTORS & HOUSES (BUILDER)", "PRODUCTION BUILDINGS (BUILDER)" };
+                int g = Wrap(_selectedBuildGroupIdx, titles.Length);
+                if (_buildFilterLabel != null) _buildFilterLabel.text = titles[g];
+                foreach (BaseBuildingSpec s in BaseBuildingRules.AllSpecs)
+                {
+                    if (s.requiresCombatEngineer) continue;
+                    bool isProd = s.category == BuildingCategory.Production;
+                    if ((g == 0 && !isProd) || (g == 1 && isProd)) items.Add(s);
+                }
+            }
+            else
+            {
+                string[] titles = { "FIELD DEFENSES (ENGINEER)", "LIGHT TURRETS (ENGINEER)", "MEDIUM TURRETS (ENGINEER)", "HEAVY TURRETS (ENGINEER)" };
+                int g = Wrap(_selectedBuildGroupIdx, titles.Length);
+                if (_buildFilterLabel != null) _buildFilterLabel.text = titles[g];
+                foreach (BaseBuildingSpec s in BaseBuildingRules.AllSpecs)
+                {
+                    if (!s.requiresCombatEngineer) continue;
+                    if ((g == 0 && s.category == BuildingCategory.FieldDefense)
+                        || (g == 1 && s.turretTier == 1)
+                        || (g == 2 && s.turretTier == 2)
+                        || (g == 3 && s.turretTier == 3))
+                        items.Add(s);
+                }
+            }
+
+            int shown = 0;
+            foreach (BaseBuildingSpec spec in items)
+            {
+                if (shown++ >= 9) break;
+                BaseBuildingType t = spec.type;
+                MenuUiKit.CreateButton($"Build_{t}", _buildListRoot,
+                    $"{spec.label}  ({spec.woodCost}W {spec.stoneCost}S {spec.goldCost}G · {spec.buildTurns}T) — {spec.blurb}", () =>
+                    {
+                        _hexWorld?.BeginBuildPlacement(t);
+                        if (_buildPanel != null) _buildPanel.SetActive(false);
+                    }, primary: false, height: 30f, fontSize: 10.5f);
+            }
+        }
+
+        private void RefreshProductionDrawer()
+        {
+            if (_prodListRoot == null) return;
+            for (int i = _prodListRoot.childCount - 1; i >= 0; i--) Destroy(_prodListRoot.GetChild(i).gameObject);
+
+            BaseBuildingType fac = ProductionFacilities[Wrap(_selectedProdFacilityIdx, ProductionFacilities.Length)];
+            BaseBuildingSpec facSpec = BaseBuildingRules.Spec(fac);
+            BaseBuildingSystem bases = _hexWorld?.Bases ?? BaseBuildingSystem.Instance;
+            bool built = bases != null && bases.HasCompletedBuilding(InfiniteHexWorld.LocalTeamId, fac, out _);
+            if (_prodFacilityLabel != null)
+            {
+                string status = built ? "BUILT" : "NOT BUILT";
+                _prodFacilityLabel.text = $"{(facSpec != null ? facSpec.label : fac.ToString().ToUpperInvariant())} [{status}]";
+            }
+
+            List<RosterUnitSpec> list = RosterCatalogRules.UnitsForBuilding(fac);
+            int maxRows = Mathf.Min(list.Count, 12);
+            float btnH = maxRows > 8 ? 26f : 31f;
+            for (int i = 0; i < maxRows; i++)
+            {
+                RosterUnitSpec spec = list[i];
+                string rid = spec.id;
+                string costStr = $"{spec.costRp}RP" + (spec.woodCost > 0 ? $" {spec.woodCost}W" : "") + (spec.stoneCost > 0 ? $" {spec.stoneCost}S" : "") + (spec.goldCost > 0 ? $" {spec.goldCost}G" : "");
+                UnityEngine.UI.Button btn = MenuUiKit.CreateButton($"Prod_{rid}", _prodListRoot, $"{spec.displayName}  [{costStr} · POP {spec.popCost}]", () =>
+                {
+                    if (_hexWorld?.Economy != null)
+                    {
+                        _hexWorld.Economy.TryProduceUnit(_hexWorld, InfiniteHexWorld.LocalTeamId, rid, out string msg);
+                        _hexWorld.PostFeedback(msg);
+                        RefreshMatchEconomyAndVictoryHud();
+                        RefreshProductionDrawer();
+                    }
+                }, primary: false, height: btnH, fontSize: 10f);
+                btn.interactable = built;
+            }
         }
 
         private void TogglePause(bool pause)

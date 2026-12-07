@@ -8,13 +8,16 @@ internal static class Program
 {
     private static int _failures;
 
-    private sealed class FlatPositioner : IHexPositioner
+    private sealed class FlatPositioner : IHexPositioner, IHexCoordinateLookup
     {
         public SimVec3 PositionFor(SimUnit unit, HexKey hex, int layer)
         {
             float y = layer == SimLayer.Air ? 9f : layer == SimLayer.Space ? 17f : 0.9f;
             return new SimVec3(hex.q * 2f, y, hex.r * 2f);
         }
+
+        public HexKey HexAt(SimVec3 pos)
+            => new HexKey((int)Math.Round(pos.x * 0.5f), (int)Math.Round(pos.z * 0.5f));
     }
 
     private static readonly FlatPositioner Pos = new FlatPositioner();
@@ -33,7 +36,7 @@ internal static class Program
         Run("Ground units can't hit orbit", OrbitRule);
         Run("Still-air aim assist lands on target with no wind", AimAssist);
         Run("Start picks too close must re-pick", StartPicks);
-        Run("Vision radius: infantry 4, tank 1.5x, air 2x, orbit 5x, burrowed blind", VisionRadii);
+        Run("Vision radius: infantry 6, tank 1.5x, air 2x, orbit 5x, burrowed blind", VisionRadii);
         Run("Higher ground sees further", VisionHeight);
         Run("A ridge blocks a ground unit's line of sight but not an air unit's", VisionRidge);
         Run("Sonar hears burrowed units; eyes don't", VisionSonar);
@@ -41,6 +44,21 @@ internal static class Program
         Run("Jet streams repeat across the map as lanes", JetLanes);
         Run("Bullets fired down a jet stream fly faster; not against it", JetBullets);
         Run("Aircraft moving with a jet stream get carried an extra hex", JetAircraft);
+        Run("Tile resources come from terrain (forest wood, rock stone, rare gold, plains production)", TileResources);
+        Run("Territory: HQ + finished buildings claim hexes; overlapping claims are contested", Territory);
+        Run("Income: buildings work their resource tiles inside your territory", Income);
+        Run("Placement rules: reach, terrain, enemy land, gold veins, cost", Placement);
+        Run("Build order: builder walks next to the site and builds the same turn; one build per hex", BuildOrder);
+        Run("Roster catalog: all 7 branches present, Logistics Bay unarmed, cut underground omitted", RosterGroupingAndLogistics);
+        Run("Terrain extractors, 4-tier house pop cap, 5-tier Command Center & 15 turrets", BuildingsHousesAndCommandCenter);
+        Run("Universal bonus-damage table favors specialty and never locks out targets", UniversalDamageTable);
+        Run("Friendly fire applies to direct-fire rifles and tank shells", DirectFireFriendlyFire);
+        Run("Direct-fire missed/scattered shots overshoot to units behind the target", DirectFireOvershoot);
+        Run("Two-roll dice accuracy tightens with veterancy and widens on move/suppression", TwoRollAccuracyAndScatter);
+        Run("Grenade dead-thrower timing drops live grenade at death hex + 1-hex blast falloff", GrenadeTimingAndHexFalloff);
+        Run("Veterancy 3 ranks: cost-scaled thresholds, no rank farming, Rank-3 perks", VeterancyProgressionAndPerks);
+        Run("Fog-limited replay filter & end-of-turn combat log hide unseen enemy actions", ReplayAndCombatLogFiltering);
+        Run("Orbital fuel burn, Airfield refuel, permanent satellite & Space Station crash countdown", OrbitalFuelAndStationCrash);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -325,25 +343,25 @@ internal static class Program
     private static void VisionRadii()
     {
         var map = new FlatVisionMap();
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 4, "infantry should see 4");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 1), map) == 6, "tank should see 6 (1.5x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air should see 8 (2x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit should see 20 (5x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0, layer: SimLayer.Space), map) == 20, "a lifter in orbit sees like orbit");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 6, "infantry should see 6");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 1), map) == 9, "tank should see 9 (1.5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 12, "air should see 12 (2x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 30, "orbit should see 30 (5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0, layer: SimLayer.Space), map) == 30, "a lifter in orbit sees like orbit");
         Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map) == 0, "burrowed should be blind");
         Check(VisionRules.VisibleHexes(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map).Count == 0, "burrowed sees no hexes");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: false), map) == 4, "surfaced mole sees like infantry");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: false), map) == 6, "surfaced mole sees like infantry");
         map.WeatherPenalty = 2;
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 2, "weather cuts infantry to 2");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit ignores weather");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 4, "weather cuts infantry to 4");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 30, "orbit ignores weather");
     }
 
     private static void VisionHeight()
     {
         var map = new FlatVisionMap();
         map.Elevation[new HexKey(0, 0)] = 6;
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0), map) == 7, "infantry on Lv 6 should see 4 + 3");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air gets no extra from the ground under it");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0), map) == 9, "infantry on Lv 6 should see 6 + 3");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 12, "air gets no extra from the ground under it");
     }
 
     private static void VisionRidge()
@@ -360,6 +378,9 @@ internal static class Program
         var forest = new FlatVisionMap();
         forest.Blocks[new HexKey(2, 0)] = 2;
         Check(!VisionRules.HasLineOfSight(new HexKey(0, 0), target, forest), "a building blocks sight on flat ground");
+        var wall = new FlatVisionMap();
+        wall.Elevation[new HexKey(1, 0)] = 9;
+        Check(VisionRules.VisibleHexes(Eye(3, 0, 0, 0), wall).Contains(new HexKey(2, 0)), "hexes within 2 are always visible, even behind a cliff");
     }
 
     private static void VisionSonar()
@@ -380,7 +401,7 @@ internal static class Program
     {
         var env = new BattleEnvironment();
         var map = new FlatVisionMap();
-        // Sniper at (0,0), target at (8,0): beyond the sniper's own 4-hex sight.
+        // Sniper at (0,0), target at (8,0): beyond the sniper's own 6-hex sight.
         SimUnit sniper = Unit(1, 0, 0, 0, SniperRifle(), name: "Sniper");
         SimUnit target = Unit(10, 1, 8, 0, Rifle(), name: "Target");
         var r = new SimultaneousTurnResolver(new[] { sniper, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };
@@ -392,5 +413,263 @@ internal static class Program
         var r2 = new SimultaneousTurnResolver(new[] { sniper, spotter, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };
         Check(r2.Run() == ResolveStatus.Complete, "spotted target should resolve without conflict");
         Check(r2.Events.Any(e => e.kind == ResolutionEventKind.Fired), "sniper should fire");
+    }
+
+    // ------------------------------------------------------------------ base building
+    private static void TileResources()
+    {
+        Check(BaseBuildingRules.ResourceForTerrain(2, true, 0.5f) == ResourceKind.Wood, "forest tile gives wood");
+        Check(BaseBuildingRules.ResourceForTerrain(4, false, 0.5f) == ResourceKind.Stone, "highland gives stone");
+        Check(BaseBuildingRules.ResourceForTerrain(4, false, 0.01f) == ResourceKind.Gold, "low roll on rock is a gold vein");
+        Check(BaseBuildingRules.ResourceForTerrain(2, false, 0.01f) == ResourceKind.Production, "grass is production, never gold");
+        Check(BaseBuildingRules.ResourceForTerrain(0, false, 0.5f) == ResourceKind.None, "water yields nothing");
+    }
+
+    private static void Territory()
+    {
+        var hqs = new List<(int, HexKey)> { (0, new HexKey(0, 0)), (1, new HexKey(6, 0)) };
+        var t = BaseBuildingRules.ComputeTerritory(hqs, null);
+        Check(!t.ContainsKey(new HexKey(3, 0)), "(3,0) is 3 hexes from both HQs: contested, nobody owns it");
+        Check(t[new HexKey(2, 0)] == 0 && t[new HexKey(4, 0)] == 1, "each side owns its own half");
+        var outpost = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Outpost, hex = new HexKey(-3, 0), turnsLeft = 0 };
+        var unfinished = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Outpost, hex = new HexKey(0, -6), turnsLeft = 2 };
+        t = BaseBuildingRules.ComputeTerritory(hqs, new[] { outpost, unfinished });
+        Check(t.TryGetValue(new HexKey(-7, 0), out int o7) && o7 == 0, "a finished outpost claims 4 rings out");
+        Check(!t.ContainsKey(new HexKey(0, -6)), "an unfinished building claims nothing yet");
+    }
+
+    private static void Income()
+    {
+        var hqs = new List<(int, HexKey)> { (0, new HexKey(0, 0)) };
+        var camp = new PlacedBuilding { teamId = 0, type = BaseBuildingType.LumberCamp, hex = new HexKey(1, 0), turnsLeft = 0 };
+        var building = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Quarry, hex = new HexKey(-1, 0), turnsLeft = 2 };
+        var list = new List<PlacedBuilding> { camp, building };
+        var terr = BaseBuildingRules.ComputeTerritory(hqs, list);
+        // Forest on (2,0) and (3,0): (2,0) is in our territory, (3,0) is in camp's work radius and inside the camp's own territory too.
+        Func<HexKey, ResourceKind> res = h => (h == new HexKey(2, 0) || h == new HexKey(3, 0)) ? ResourceKind.Wood : ResourceKind.Production;
+        ResourceIncome inc = BaseBuildingRules.ComputeIncome(0, list, terr, res);
+        Check(inc.wood == 2 + 2, "lumber camp: flat 2 + 2 forest tiles, got " + inc.wood);
+        Check(inc.stone == 0, "an unfinished quarry yields nothing");
+        Check(inc.production == 0, "no workshop, no production");
+        var finished = BaseBuildingRules.AdvanceConstruction(list);
+        Check(finished.Count == 0 && building.turnsLeft == 1, "quarry needs one more turn");
+        finished = BaseBuildingRules.AdvanceConstruction(list);
+        Check(finished.Count == 1 && finished[0] == building, "quarry finishes");
+    }
+
+    private static void Placement()
+    {
+        var terr = new Dictionary<HexKey, int> { { new HexKey(0, 0), 0 }, { new HexKey(1, 0), 1 } };
+        var stock = BaseBuildingRules.StartingStock;
+        var none = new List<PlacedBuilding>();
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 0), new HexKey(0, 1), stock, true, ResourceKind.Wood, none, terr, out _), "next to the builder, own land: ok");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 3), new HexKey(0, 0), stock, true, ResourceKind.Wood, none, terr, out _), "too far");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(1, 0), new HexKey(0, 0), stock, true, ResourceKind.Wood, none, terr, out _), "enemy land");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.GoldMine, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Stone, none, terr, out _), "gold mine off a vein");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.Workshop, new HexKey(0, 0), new HexKey(0, 0), stock, false, ResourceKind.Production, none, terr, out _), "unbuildable terrain");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.Barracks, new HexKey(0, 0), new HexKey(0, 0), new ResourceStock(10, 10, 0), true, ResourceKind.Production, none, terr, out _), "can't afford");
+    }
+
+    private static void BuildOrder()
+    {
+        var env = new BattleEnvironment();
+        SimUnit builder = Unit(1, 0, 0, 0, Rifle(), name: "Builder");
+        SimUnit builder2 = Unit(2, 0, 5, 0, Rifle(), name: "Builder2");
+        var move = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(1, 0), new HexKey(2, 0) } };
+        var build = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Quarry, buildSite = new HexKey(3, 0) };
+        var build2 = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 2, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.LumberCamp, buildSite = new HexKey(4, 0) };
+        SimUnit builder3 = Unit(3, 0, 0, 4, Rifle(), name: "Builder3");
+        var far = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 3, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Workshop, buildSite = new HexKey(9, 0) };
+        var r = new SimultaneousTurnResolver(new[] { builder, builder2, builder3 }, new[] { Plan(1, move, build, build2, far) }, env, Ground, Pos, 3);
+        Check(r.Run() == ResolveStatus.Complete, "build turn resolves");
+        var starts = r.Events.Where(e => e.kind == ResolutionEventKind.BuildStarted).ToList();
+        Check(starts.Count == 2, "two builds start, got " + starts.Count);
+        Check(starts.Any(e => e.hex == new HexKey(3, 0) && e.intValue == (int)BaseBuildingType.Quarry), "builder walked to (2,0) then built at (3,0)");
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.OrderCancelled && e.orderId == far.orderId), "out-of-reach build cancels");
+        var same = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 2, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Workshop, buildSite = new HexKey(4, 1) };
+        var same2 = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Outpost, buildSite = new HexKey(4, 1) };
+        SimUnit b1 = Unit(1, 0, 4, 0, Rifle()); SimUnit b2 = Unit(2, 0, 5, 1, Rifle());
+        var r2 = new SimultaneousTurnResolver(new[] { b1, b2 }, new[] { Plan(1, same, same2) }, env, Ground, Pos, 3);
+        r2.Run();
+        Check(r2.Events.Count(e => e.kind == ResolutionEventKind.BuildStarted) == 1, "only one build per hex per turn");
+    }
+
+    // ------------------------------------------------------------------ v0.1.21 Design Spec Tests
+    private static void RosterGroupingAndLogistics()
+    {
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.Barracks).Count == 6, "6 Barracks infantry");
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.VehicleFactory).Count == 13, "13 Vehicle Factory units");
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.Airfield).Count == 10, "10 Airfield units");
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.Shipyard).Count == 7, "7 Shipyard ships");
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.OrbitalBay).Count == 6, "6 Orbital Bay units");
+        var logistics = RosterCatalogRules.UnitsForBuilding(BaseBuildingType.LogisticsBay);
+        Check(logistics.Count == 12, "12 Logistics Bay unarmed haulers");
+        Check(logistics.All(u => !u.canFireWeapon), "ALL Logistics Bay units must have canFireWeapon = false");
+        Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.SupportBay).Count == 8, "8 Support Bay units");
+        Check(RosterCatalogRules.All.All(u => !u.id.Contains("sapper") && !u.id.Contains("tunnel_guard")), "cut underground roles omitted");
+    }
+
+    private static void BuildingsHousesAndCommandCenter()
+    {
+        var terr = new Dictionary<HexKey, int> { { new HexKey(0, 0), 0 } };
+        var stock = new ResourceStock(1000, 1000, 1000);
+        var list = new List<PlacedBuilding>();
+
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Production, list, terr, false, out _), "Lumber Mill gated to Wood");
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Wood, list, terr, false, out _), "Lumber Mill allowed on Wood");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.FieldWall, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Production, list, terr, false, out _), "Builder cannot place Engineer defense");
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.FieldWall, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Production, list, terr, true, out _), "Combat Engineer places defense");
+
+        // 4-tier house upgrade & pop cap progression
+        int basePop = BaseBuildingRules.ComputePopCap(0, list);
+        list.Add(new PlacedBuilding { teamId = 0, type = BaseBuildingType.HouseTent, hex = new HexKey(1, 0), turnsLeft = 0 });
+        int p1 = BaseBuildingRules.ComputePopCap(0, list);
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.HouseBasic, new HexKey(1, 0), new HexKey(0, 0), stock, true, ResourceKind.Production, list, terr, false, out _), "Tent upgrades to Basic");
+        list[0].type = BaseBuildingType.HouseSkyscraper;
+        int p4 = BaseBuildingRules.ComputePopCap(0, list);
+        Check(p1 > basePop && p4 > p1, $"House pop cap scales up cleanly ({basePop} -> {p1} -> {p4})");
+
+        // 5-tier Command Center & corner turrets
+        var cc = new CommandCenterState { teamId = 0 };
+        for (int t = 2; t <= 5; t++) Check(cc.TryUpgrade(ref stock, BalanceTuning.Default, out _), $"upgrade HQ to T{t}");
+        Check(cc.tier == 5 && !cc.TryUpgrade(ref stock, BalanceTuning.Default, out _), "caps at Tier 5");
+        cc.SetCornerTurret(2, UnitTargetClass.Orbital);
+        Check(cc.cornerTurrets[2] == UnitTargetClass.Orbital, "corner turret customizable");
+        Check(BaseBuildingRules.AllSpecs.Count(s => s.category == BuildingCategory.Turret) == 15, "all 15 standard turrets present");
+    }
+
+    private static void UniversalDamageTable()
+    {
+        float same = CombatBalanceRules.DamageMultiplier(UnitTargetClass.Armor, UnitTargetClass.Armor);
+        float mismatch = CombatBalanceRules.DamageMultiplier(UnitTargetClass.Infantry, UnitTargetClass.Armor);
+        Check(same > 1.2f, "specialty match grants bonus multiplier");
+        Check(mismatch > 0f && mismatch < 1.0f, "mismatch reduces damage but never locks out (never 0)");
+        Check(CombatBalanceRules.ApplyDamageMultiplier(5, UnitTargetClass.Infantry, UnitTargetClass.Orbital) >= 1, "at least 1 damage dealt");
+    }
+
+    private static void DirectFireFriendlyFire()
+    {
+        var env = new BattleEnvironment();
+        SimUnit shooter = Unit(1, 0, 0, 0, Rifle(), name: "Rifleman");
+        SimUnit ally = Unit(2, 0, 2, 0, Rifle(), name: "UnluckyAlly");
+        SimUnit enemy = Unit(10, 1, 4, 0, Rifle(), name: "Enemy");
+        var order = ShootAt(shooter, enemy, env);
+        var r = new SimultaneousTurnResolver(new[] { shooter, ally, enemy }, new[] { Plan(1, order) }, env, Ground, Pos, 42);
+        r.Run();
+        Check(r.GetUnit(2).hp < 10 && r.GetUnit(10).hp == 10, "ally blocking the line of fire gets hit by friendly fire");
+    }
+
+    private static void DirectFireOvershoot()
+    {
+        var env = new BattleEnvironment();
+        SimUnit shooter = Unit(1, 0, 0, 0, Rifle(), name: "Shooter");
+        SimUnit front = Unit(10, 1, 2, 0, Rifle(), name: "Front"); front.hitRadius = 0.35f;
+        SimUnit behind = Unit(11, 1, 4, 0, Rifle(), name: "Behind");
+        behind.position = new SimVec3(behind.position.x, behind.position.y, 1.0f); // line passes z=0.50 at Front (missing 0.35f radius) -> hits Behind!
+        SimVec3 overAim = BallisticsSolver.SolveStillAirAim(shooter.position + new SimVec3(0f, 0.3f, 0f), behind.position, shooter.primary, env);
+        var order = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Shoot, muzzleOffset = new SimVec3(0f, 0.3f, 0f), aimDirection = overAim };
+        var r = new SimultaneousTurnResolver(new[] { shooter, front, behind }, new[] { Plan(1, order) }, env, Ground, Pos, 11) { FriendlyFireOnAllWeapons = true };
+        r.Run();
+        Check(r.GetUnit(10).hp == 10 && r.GetUnit(11).hp < 10, $"direct-fire shot past front unit continues along ray and hits unit behind (front={r.GetUnit(10).hp}, behind={r.GetUnit(11).hp})");
+    }
+
+    private static void TwoRollAccuracyAndScatter()
+    {
+        var rookie = Unit(1, 0, 0, 0, Rifle()); rookie.veterancyRank = 0; rookie.movedThisTurn = true; rookie.firstDamagedAt = 0.2f;
+        var vet = Unit(2, 0, 0, 0, Rifle()); vet.veterancyRank = 3;
+        var tgt = Unit(10, 1, 8, 0, Rifle());
+        float rookieMissSpread = 0f, vetMissSpread = 0f;
+        int rookieMisses = 0, vetMisses = 0;
+        var rng1 = new Random(100);
+        var rng2 = new Random(100);
+        for (int i = 0; i < 200; i++)
+        {
+            var r1 = CombatBalanceRules.EvaluateTwoRollAccuracy(rookie, tgt, 16f, true, false, rng1);
+            if (!r1.hitRollPassed) { rookieMisses++; rookieMissSpread += Math.Abs(r1.scatterYawDeg); }
+            var r2 = CombatBalanceRules.EvaluateTwoRollAccuracy(vet, tgt, 16f, true, false, rng2);
+            if (!r2.hitRollPassed) { vetMisses++; vetMissSpread += Math.Abs(r2.scatterYawDeg); }
+        }
+        Check(vetMisses < rookieMisses, $"veteran should hit more often (vet misses {vetMisses} vs rookie {rookieMisses})");
+        Check((vetMissSpread / Math.Max(1, vetMisses)) < (rookieMissSpread / Math.Max(1, rookieMisses)), "veteran scatter cone should be tighter on misses");
+    }
+
+    private static void GrenadeTimingAndHexFalloff()
+    {
+        var env = new BattleEnvironment();
+        // Grenadier at (0,0) pulls pin (0.8s windup -> pin pulled at ~0.28s) and is killed at ~0.68s by Sniper (0.6s windup)
+        WeaponBallistics fastRifle = new WeaponBallistics { label = "FAST RIFLE", damage = 10, muzzleSpeed = 200f, drag = 0.04f, windupSeconds = 0.6f, maxRange = 100f, shotsPerTurn = 1 };
+        WeaponBallistics grenade = new WeaponBallistics { label = "FRAG GRENADE", damage = 8, splashRadius = 2.5f, splashDamage = 8, muzzleSpeed = 12f, drag = 0.25f, windupSeconds = 1.1f, maxRange = 40f, shotsPerTurn = 1, isGrenade = true };
+        SimUnit thrower = Unit(1, 0, 0, 0, Rifle(), hp: 8, grenade: grenade, name: "Grenadier");
+        SimUnit throwerBuddy = Unit(2, 0, 0, 1, Rifle(), hp: 10, name: "Squadmate"); // neighbor at (0,1), off the sniper's line
+        SimUnit farAlly = Unit(3, 0, 0, 2, Rifle(), hp: 10, name: "FarAlly");
+        SimUnit sniper = Unit(10, 1, 4, 0, fastRifle, hp: 10, name: "Sniper");
+
+        TurnOrder gOrder = ShootAt(thrower, sniper, env, TurnOrderKind.Grenade);
+        TurnOrder sOrder = ShootAt(sniper, thrower, env, TurnOrderKind.Shoot);
+        var r = new SimultaneousTurnResolver(new[] { thrower, throwerBuddy, farAlly, sniper }, new[] { Plan(1, gOrder), Plan(2, sOrder) }, env, Ground, Pos, 9);
+        ResolveStatus st = r.Run();
+        while (st == ResolveStatus.AwaitingRedo)
+        {
+            r.SubmitRedo(r.PendingConflict.conflictId, null, out _);
+            st = r.Run();
+        }
+        Check(!r.GetUnit(1).alive, "sniper kills grenadier mid-throw");
+        Check(r.GetUnit(2).hp < 10 && r.GetUnit(2).hp >= 4, $"neighboring squadmate takes falloff blast from dropped grenade (hp={r.GetUnit(2).hp})");
+        Check(r.GetUnit(3).hp == 10, "unit 2 hexes away takes zero blast damage");
+    }
+
+    private static void VeterancyProgressionAndPerks()
+    {
+        var cheap = new VeterancyState { unitCostValue = 80, perk = Rank3Perk.NoSelfSplash };
+        var costly = new VeterancyState { unitCostValue = 300, perk = Rank3Perk.ExtraToughness };
+        for (int i = 0; i < 4; i++)
+        {
+            VeterancyRules.AwardCombatXp(ref cheap, 5, true);
+            VeterancyRules.AwardCombatXp(ref costly, 5, true);
+        }
+        Check(cheap.rank == 3 && costly.rank < cheap.rank, $"expensive unit levels slower (cheap={cheap.rank}, costly={costly.rank})");
+        Check(VeterancyRules.DamageMultiplier(3) > VeterancyRules.DamageMultiplier(0), "rank 3 deals more damage");
+        Check(VeterancyRules.IncomingDamageScale(3, Rank3Perk.ExtraToughness, true) < VeterancyRules.IncomingDamageScale(0, Rank3Perk.None, true), "rank 3 reduces incoming damage");
+    }
+
+    private static void ReplayAndCombatLogFiltering()
+    {
+        var map = new Dictionary<int, int> { { 1, 0 }, { 10, 1 }, { 11, 1 } };
+        var visibleHexes = new HashSet<HexKey> { new HexKey(0, 0), new HexKey(2, 0) };
+        var evs = new[]
+        {
+            new ResolutionEvent { kind = ResolutionEventKind.Moved, unitId = 10, hex = new HexKey(10, 10), text = "Hidden enemy moved" },
+            new ResolutionEvent { kind = ResolutionEventKind.Killed, unitId = 10, targetUnitId = 1, hex = new HexKey(2, 0), text = "Visible kill" }
+        };
+        var visible = ReplayFilterRules.FilterEventsForTeam(evs, 0, id => map.TryGetValue(id, out int t) ? t : -1, h => visibleHexes.Contains(h));
+        Check(visible.Count == 1 && visible[0].kind == ResolutionEventKind.Killed, "fog-hidden enemy move must be filtered out of replay");
+        var log = ReplayFilterRules.BuildEndOfTurnLog(evs, 0, id => map.TryGetValue(id, out int t) ? t : -1, h => visibleHexes.Contains(h));
+        Check(log.Count == 1 && log[0] == "Visible kill", "combat log is also strictly fog-limited");
+    }
+
+    private static void OrbitalFuelAndStationCrash()
+    {
+        var fighter = OrbitalUnitState.FromRosterSpec(RosterCatalogRules.GetById("orb_fighter_light"));
+        for (int i = 0; i < 3; i++)
+            OrbitalLogisticsRules.StepEndOfTurn(ref fighter, SimLayer.Space, false, false, false, BalanceTuning.Default, out _, out bool ret, out _);
+        Check(fighter.fuel == 1, "fighter burns 1 fuel/turn in orbit");
+        OrbitalLogisticsRules.StepEndOfTurn(ref fighter, SimLayer.Space, false, false, false, BalanceTuning.Default, out _, out bool mustReturn, out _);
+        Check(mustReturn && fighter.fuel == 0, "empty fuel forces return to air");
+        OrbitalLogisticsRules.StepEndOfTurn(ref fighter, SimLayer.Air, true, false, false, BalanceTuning.Default, out _, out _, out _);
+        OrbitalLogisticsRules.StepEndOfTurn(ref fighter, SimLayer.Air, true, false, false, BalanceTuning.Default, out _, out _, out _);
+        Check(fighter.fuel == fighter.maxFuel, "fighter refuels in Air near Airfield/Orbital Bay");
+
+        var sat = OrbitalUnitState.FromRosterSpec(RosterCatalogRules.GetById("orb_recon_satellite"));
+        OrbitalLogisticsRules.StepEndOfTurn(ref sat, SimLayer.Space, false, false, false, BalanceTuning.Default, out _, out bool satRet, out bool satCrash);
+        Check(!satRet && !satCrash, "Recon Satellite stays in orbit permanently with zero fuel");
+
+        var station = OrbitalUnitState.FromRosterSpec(RosterCatalogRules.GetById("orb_space_station"));
+        bool crashed = false;
+        for (int t = 0; t < 12; t++)
+        {
+            OrbitalLogisticsRules.StepEndOfTurn(ref station, SimLayer.Space, false, false, false, BalanceTuning.Default, out _, out _, out bool cNow);
+            if (cNow) { crashed = true; break; }
+        }
+        Check(crashed && station.crashed, "unsupplied Space Station counts down and crashes onto terrain");
     }
 }

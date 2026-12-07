@@ -17,6 +17,10 @@ namespace FactionCommand.Turns
         public int layer;
         public int hp;
         public bool alive;
+        public int veterancyXp;
+        public int veterancyRank;
+        public int burnTurnsRemaining;
+        public bool firstHitResistUsed;
     }
 
     /// <summary>
@@ -54,8 +58,17 @@ namespace FactionCommand.Turns
         /// </summary>
         public IVisionMap Vision { get; set; }
 
-        /// <summary>False = Deterministic Tactical Math (no RNG); True = Classic Stat/Dice Rolls (d6 hit/save with High Ground & Cover modifiers).</summary>
+        /// <summary>False = Deterministic Tactical Math (no RNG); True = Classic Stat/Dice Rolls (Two-Roll Hit + Scatter).</summary>
         public bool UseDiceRolls { get; set; }
+
+        /// <summary>Universal Friendly Fire across ALL weapons (rifles, shells, grenades, artillery). True per finalized spec.</summary>
+        public bool FriendlyFireOnAllWeapons { get; set; } = true;
+
+        /// <summary>Tunable balance parameters (universal damage multipliers, blast falloff, two-roll scatter, veterancy XP).</summary>
+        public BalanceTuning Tuning { get; set; } = BalanceTuning.Default;
+
+        /// <summary>Map of unitId -> (x, z) drop grenade scheduled at fire-pull timing if thrower dies mid-windup.</summary>
+        private readonly HashSet<int> _droppedLiveGrenadeUnitIds = new HashSet<int>();
 
         private static readonly HexKey[] AxialDirs =
         {
@@ -68,7 +81,9 @@ namespace FactionCommand.Turns
         private sealed class Scheduled
         {
             public bool isImpact;
+            public bool isDroppedGrenade;
             public float time;
+            public float pinPullTime;
             public double tiebreak;
             public int seq;
             public TurnOrder order;
@@ -85,6 +100,7 @@ namespace FactionCommand.Turns
         private readonly List<TurnOrder> _movementOrders = new List<TurnOrder>();
         private readonly List<Scheduled> _queue = new List<Scheduled>();
         private readonly Dictionary<(int plane, HexKey hex), int> _claims = new Dictionary<(int, HexKey), int>();
+        private readonly HashSet<HexKey> _buildSitesThisTurn = new HashSet<HexKey>();
         private readonly Dictionary<int, int> _redosUsed = new Dictionary<int, int>();
         private readonly Dictionary<int, int> _shotsCommitted = new Dictionary<int, int>(); // unitId -> shots fired or scheduled
         private readonly Dictionary<int, double> _tiebreaks = new Dictionary<int, double>();
@@ -174,6 +190,7 @@ namespace FactionCommand.Turns
             {
                 case TurnOrderKind.Stance: return 0;
                 case TurnOrderKind.ShiftLayer: return 1;
+                case TurnOrderKind.Build: return 3; // after every move, so a builder can walk to the site and build the same turn
                 default: return 2;
             }
         }
@@ -254,6 +271,19 @@ namespace FactionCommand.Turns
                 }
                 case TurnOrderKind.Move:
                     return TryMove(u, o);
+                case TurnOrderKind.Build:
+                {
+                    // Terrain, territory and cost are checked when the order is given and again on playback;
+                    // here: the builder must still be in reach, and only the first build on a hex this turn goes ahead.
+                    if (HexKey.Distance(u.hex, o.buildSite) > BaseBuildingRules.BuilderReach) { Cancel(o, u, "builder is out of reach of the site"); return true; }
+                    if (!_buildSitesThisTurn.Add(o.buildSite)) { Cancel(o, u, "another builder took that hex first"); return true; }
+                    var ev = Add(ResolutionEventKind.BuildStarted, u, o);
+                    ev.hex = o.buildSite;
+                    ev.intValue = o.buildingType;
+                    BaseBuildingSpec spec = BaseBuildingRules.Spec((BaseBuildingType)o.buildingType);
+                    ev.text = $"{u.name} starts a {(spec != null ? spec.label : "BUILDING")} at {o.buildSite}";
+                    return true;
+                }
             }
             return true;
         }
@@ -312,17 +342,27 @@ namespace FactionCommand.Turns
             foreach (TurnOrder o in _pendingAttackOrders)
             {
                 SimUnit u = GetUnit(o.unitId);
-                if (u == null || !u.alive) continue;
+                if (u == null || !u.alive || !u.canFireWeapon) continue;
                 WeaponBallistics w = WeaponFor(u, o.kind);
                 if (w == null) continue;
+                int maxShots = Math.Max(1, w.shotsPerTurn);
+                if (u.veterancyRank >= 3 && (u.rank3Perk == (int)Rank3Perk.FasterReload || u.rank3Perk == (int)Rank3Perk.FasterMountedReload))
+                    maxShots += 1;
+                if (u.veterancyRank >= 3 && u.rank3Perk == (int)Rank3Perk.FasterFireRate)
+                    maxShots += 2;
                 int used = _shotsCommitted.TryGetValue(u.unitId, out int n) ? n : 0;
-                if (used >= Math.Max(1, u.primary?.shotsPerTurn ?? 1)) continue; // over the per-turn shot budget
+                if (used >= maxShots) continue; // over the per-turn shot budget
                 _shotsCommitted[u.unitId] = used + 1;
 
                 float clock = perUnitClock.TryGetValue(u.unitId, out float c) ? c : 0f;
-                clock += Math.Max(0.05f, w.windupSeconds);
+                float windup = Math.Max(0.05f, w.windupSeconds);
+                clock += windup;
                 perUnitClock[u.unitId] = clock;
-                Enqueue(new Scheduled { isImpact = false, time = clock, order = o, shooter = u, weapon = w,
+                float pinFraction = Tuning != null ? Tuning.GrenadePinPullFraction : 0.35f;
+                float pinTime = (o.kind == TurnOrderKind.Grenade || w.isGrenade)
+                    ? clock - windup * (1f - pinFraction)
+                    : float.MaxValue;
+                Enqueue(new Scheduled { isImpact = false, time = clock, pinPullTime = pinTime, order = o, shooter = u, weapon = w,
                                         tiebreak = _tiebreaks.TryGetValue(o.orderId, out double tb) ? tb : 0.5 });
             }
             _pendingAttackOrders.Clear();
@@ -336,14 +376,25 @@ namespace FactionCommand.Turns
             SimUnit u = s.shooter;
             TurnOrder o = s.order;
 
+            if (!u.canFireWeapon)
+            {
+                Cancel(o, u, $"{u.name} is unarmed and cannot fire.");
+                return true;
+            }
             if (!u.alive)
+            {
+                // Section 7: If thrower pulled the grenade pin before dying, the live grenade still detonates at death pos!
+                if ((o.kind == TurnOrderKind.Grenade || s.weapon.isGrenade) && _now >= s.pinPullTime && _droppedLiveGrenadeUnitIds.Add(u.unitId))
+                    ScheduleDroppedGrenade(u, o, s.weapon, s.tiebreak);
                 return ShooterKnockedOut(s, ConflictReason.ShooterDown, $"{u.name} was destroyed before its {s.weapon.label} could fire.");
+            }
             if (u.firstDamagedAt >= 0f && u.firstDamagedAt <= s.time)
                 return ShooterKnockedOut(s, ConflictReason.ShooterHit, $"{u.name} was hit before its {s.weapon.label} shot and lost its aim.");
 
+            SimUnit target = null;
             if (o.intendedTargetUnitId >= 0)
             {
-                SimUnit target = GetUnit(o.intendedTargetUnitId);
+                target = GetUnit(o.intendedTargetUnitId);
                 if (target == null || !target.alive)
                     return TargetConflict(s, ConflictReason.TargetDown, $"{u.name}'s target {(target != null ? target.name : "")} is already destroyed.");
                 if (target.hex != o.intendedTargetHex)
@@ -353,12 +404,37 @@ namespace FactionCommand.Turns
             }
 
             SimVec3 origin = u.position + o.muzzleOffset;
-            float speed = (o.kind == TurnOrderKind.Grenade && o.launchSpeed > 0f) ? o.launchSpeed : s.weapon.muzzleSpeed;
+            bool isGrenade = o.kind == TurnOrderKind.Grenade || s.weapon.isGrenade;
+            float speed = (isGrenade && o.launchSpeed > 0f) ? o.launchSpeed : s.weapon.muzzleSpeed;
             SimVec3 dir = o.aimDirection.Normalized;
             if (dir.SqrLength < 0.5f) dir = new SimVec3(0f, 0f, 1f);
+
+            // Section 9: Two-roll dice accuracy (Hit Roll -> Scatter Roll if miss) feeds overshoot & friendly fire!
+            string scatterNote = "";
+            if (UseDiceRolls && !s.weapon.isBeam)
+            {
+                float rangeM = target != null ? SimVec3.Distance(origin, target.position) : s.weapon.maxRange * 0.5f;
+                bool inCover = target != null && Vision != null && Vision.SightBlockAt(target.hex) > 0;
+                AccuracyRollResult acc = CombatBalanceRules.EvaluateTwoRollAccuracy(u, target, rangeM, inCover, isGrenade, _rng, Tuning);
+                if (!acc.hitRollPassed)
+                {
+                    dir = CombatBalanceRules.ApplyAngularScatter(dir, acc.scatterYawDeg, acc.scatterPitchDeg);
+                    if (isGrenade) speed *= (1f + acc.speedJitter);
+                    scatterNote = $" [SCATTER {acc.scatterYawDeg:+0.0;-0.0}°]";
+                }
+            }
+
             SimUnit shooter = u;
-            BallisticResult flight = BallisticsSolver.Fly(origin, dir * speed, s.weapon, _env, Units, u.unitId,
-                c => c.teamId != shooter.teamId && SimCombatRules.CanAttack(shooter, c), _terrain);
+            WeaponBallistics effectiveW = s.weapon.Clone();
+            if (u.veterancyRank >= 3 && (u.rank3Perk == (int)Rank3Perk.LongerRange || u.rank3Perk == (int)Rank3Perk.LongerLockOnRange))
+                effectiveW.maxRange *= 1.25f;
+
+            // Section 6 & 8: Direct-fire shots can overshoot and hit anyone (friend or foe) along the ballistic line!
+            BallisticsSolver.TargetFilter hitFilter = FriendlyFireOnAllWeapons
+                ? (BallisticsSolver.TargetFilter)(c => SimCombatRules.CanPhysicallyReach(shooter, c))
+                : (c => c.teamId != shooter.teamId && SimCombatRules.CanAttack(shooter, c));
+
+            BallisticResult flight = BallisticsSolver.Fly(origin, dir * speed, effectiveW, _env, Units, u.unitId, hitFilter, _terrain);
 
             var ev = Add(ResolutionEventKind.Fired, u, o);
             ev.point = flight.impactPoint;
@@ -366,13 +442,45 @@ namespace FactionCommand.Turns
             ev.flightSeconds = flight.flightSeconds;
             ev.targetUnitId = flight.hitUnit ? flight.hitUnitId : -1;
             ev.intValue = (int)o.kind;
-            ev.splashRadius = s.weapon.splashRadius;
+            ev.splashRadius = effectiveW.splashRadius;
             string boost = flight.launchMultiplier > 1.001f ? $", jet stream +{(flight.launchMultiplier - 1f) * 100f:0}% speed" : "";
-            ev.text = $"{u.name} fires {s.weapon.label}{boost} (drop {flight.dropMetres:0.0} m, drift {FormatSigned(flight.driftMetres)} m)";
+            ev.text = $"{u.name} fires {effectiveW.label}{boost}{scatterNote} (drop {flight.dropMetres:0.0} m, drift {FormatSigned(flight.driftMetres)} m)";
 
             Enqueue(new Scheduled { isImpact = true, time = s.time + flight.flightSeconds, order = o, shooter = u,
-                                    weapon = s.weapon, flight = flight, tiebreak = s.tiebreak });
+                                    weapon = effectiveW, flight = flight, tiebreak = s.tiebreak });
             return true;
+        }
+
+        private void ScheduleDroppedGrenade(SimUnit thrower, TurnOrder o, WeaponBallistics weapon, double tiebreak)
+        {
+            float fuse = Tuning != null ? Tuning.GrenadeDropFuseSeconds : 0.90f;
+            var flight = new BallisticResult
+            {
+                hitUnit = false,
+                hitUnitId = -1,
+                hitGround = true,
+                impactPoint = thrower.position,
+                flightSeconds = fuse,
+                trajectory = new List<SimVec3> { thrower.position }
+            };
+            var droppedEv = Add(ResolutionEventKind.Fired, thrower, o);
+            droppedEv.point = thrower.position;
+            droppedEv.flightSeconds = fuse;
+            droppedEv.intValue = (int)TurnOrderKind.Grenade;
+            droppedEv.splashRadius = weapon.splashRadius;
+            droppedEv.text = $"{thrower.name} dropped a live {weapon.label} at {thrower.hex}!";
+
+            Enqueue(new Scheduled
+            {
+                isImpact = true,
+                isDroppedGrenade = true,
+                time = _now + fuse,
+                order = o,
+                shooter = thrower,
+                weapon = weapon,
+                flight = flight,
+                tiebreak = tiebreak
+            });
         }
 
         private void ApplyImpact(Scheduled s)
@@ -382,15 +490,24 @@ namespace FactionCommand.Turns
             ev.targetUnitId = s.flight.hitUnit ? s.flight.hitUnitId : -1;
             ev.intValue = (int)s.order.kind;
             ev.splashRadius = s.weapon.splashRadius;
+            ev.hex = ResolveImpactHex(s.flight.impactPoint, s.flight.hitUnit ? GetUnit(s.flight.hitUnitId) : null);
 
-            bool isExplosive = s.weapon.splashRadius > 0f && s.weapon.splashDamage > 0;
+            bool isExplosive = s.weapon.splashRadius > 0f && (s.weapon.splashDamage > 0 || s.isDroppedGrenade);
             SimUnit direct = s.flight.hitUnit ? GetUnit(s.flight.hitUnitId) : null;
-            if (direct != null && direct.alive)
+            UnitTargetClass specialty = (UnitTargetClass)s.shooter.weaponSpecialty;
+            if ((int)s.weapon.specialty != 0 || specialty == UnitTargetClass.Infantry)
+                specialty = s.weapon.specialty;
+
+            if (direct != null && direct.alive && !s.isDroppedGrenade)
             {
-                int dmg = ComputeTacticalDamage(s.shooter, direct, s.weapon.damage, isSplash: isExplosive, out string modNote);
+                bool isFriendly = direct.teamId == s.shooter.teamId;
+                int dmg = ComputeTacticalDamage(s.shooter, direct, s.weapon.damage, specialty, isSplash: isExplosive, out string modNote);
                 if (dmg > 0)
                 {
+                    if (isFriendly) modNote = "FRIENDLY FIRE · " + modNote;
                     Damage(direct, dmg, s, modNote);
+                    if (s.weapon.burnTurns > 0 && direct.alive)
+                        direct.burnTurnsRemaining = Math.Max(direct.burnTurnsRemaining, s.weapon.burnTurns + (s.shooter.rank3Perk == (int)Rank3Perk.ExtraBurnTurn ? 1 : 0));
                     if (isExplosive && direct.alive)
                         ApplyBlastKnockback(direct, s.flight.impactPoint, s);
                 }
@@ -403,26 +520,60 @@ namespace FactionCommand.Turns
 
             if (isExplosive)
             {
+                BalanceTuning tuning = Tuning ?? BalanceTuning.Default;
+                int maxBlastHexRing = (s.shooter.veterancyRank >= 3 && s.shooter.rank3Perk == (int)Rank3Perk.LargerBlastRadius) ? 2 : 1;
+                float baseSplash = s.weapon.splashDamage > 0 ? s.weapon.splashDamage : s.weapon.damage;
+
                 for (int i = 0; i < Units.Count; i++)
                 {
                     SimUnit v = Units[i];
-                    if (!v.alive || v == direct) continue;
-                    // Friendly Fire enabled on explosive blasts (grenades / artillery / orbital)!
+                    if (!v.alive || (v == direct && !s.isDroppedGrenade)) continue;
+                    // Launcher Rank-3 NoSelfSplash perk prevents damaging self with own splash
+                    if (v == s.shooter && s.shooter.veterancyRank >= 3 && s.shooter.rank3Perk == (int)Rank3Perk.NoSelfSplash) continue;
+
                     bool friendlyFire = v.teamId == s.shooter.teamId;
-                    if (!friendlyFire && !SimCombatRules.CanAttack(s.shooter, v)) continue;
+                    if (!FriendlyFireOnAllWeapons && !friendlyFire && !SimCombatRules.CanAttack(s.shooter, v)) continue;
                     if (friendlyFire && v.layer != SimLayer.Ground && v.layer != SimLayer.Naval) continue;
-                    if (SimVec3.Distance(v.position, s.flight.impactPoint) <= s.weapon.splashRadius + v.hitRadius * 0.5f)
-                    {
-                        string ffTag = friendlyFire ? "FRIENDLY FIRE!" : "BLAST SPLASH";
-                        Damage(v, s.weapon.splashDamage, s, ffTag);
-                        if (v.alive)
-                            ApplyBlastKnockback(v, s.flight.impactPoint, s);
-                    }
+
+                    int hexDist = HexKey.Distance(v.hex, ev.hex);
+                    float worldDist = SimVec3.Distance(v.position, s.flight.impactPoint);
+                    if (hexDist > maxBlastHexRing && worldDist > s.weapon.splashRadius + v.hitRadius * 0.5f) continue;
+
+                    // Section 7: Full damage on target hex (dist 0), falloff on 6 neighboring hexes (dist 1), none beyond (unless LargeBlast perk ring 2)
+                    float ringMult = hexDist == 0 ? tuning.BlastCenterMult
+                                   : (hexDist == 1 ? tuning.BlastNeighborHexMult
+                                   : (maxBlastHexRing >= 2 ? tuning.BlastOuterRingPerkMult : 0f));
+                    if (ringMult <= 0f) continue;
+
+                    int rawSplash = Math.Max(1, (int)Math.Round(baseSplash * ringMult, MidpointRounding.AwayFromZero));
+                    int scaledSplash = ComputeScaledHitDamage(s.shooter, v, rawSplash, specialty);
+                    string tag = friendlyFire ? "FRIENDLY FIRE!" : (hexDist == 0 ? "BLAST CENTER" : "BLAST FALLOFF");
+                    Damage(v, scaledSplash, s, tag);
+                    if (s.weapon.burnTurns > 0 && v.alive)
+                        v.burnTurnsRemaining = Math.Max(v.burnTurnsRemaining, s.weapon.burnTurns);
+                    if (v.alive)
+                        ApplyBlastKnockback(v, s.flight.impactPoint, s);
                 }
             }
         }
 
-        private int ComputeTacticalDamage(SimUnit shooter, SimUnit target, int baseDamage, bool isSplash, out string modNote)
+        private HexKey ResolveImpactHex(SimVec3 impactPoint, SimUnit direct)
+        {
+            if (direct != null) return direct.hex;
+            if (_positioner is IHexCoordinateLookup lookup) return lookup.HexAt(impactPoint);
+            // Pointy-top HexRadius = 1 fallback
+            const float sqrt3 = 1.7320508f;
+            float fq = (sqrt3 / 3f * impactPoint.x - (1f / 3f) * impactPoint.z);
+            float fr = (2f / 3f) * impactPoint.z;
+            float fs = -fq - fr;
+            int rq = (int)Math.Round(fq), rr = (int)Math.Round(fr), rs = (int)Math.Round(fs);
+            float dq = Math.Abs(rq - fq), dr = Math.Abs(rr - fr), ds = Math.Abs(rs - fs);
+            if (dq > dr && dq > ds) rq = -rr - rs;
+            else if (dr > ds) rr = -rq - rs;
+            return new HexKey(rq, rr);
+        }
+
+        private int ComputeTacticalDamage(SimUnit shooter, SimUnit target, int baseDamage, UnitTargetClass specialty, bool isSplash, out string modNote)
         {
             int dmg = Math.Max(1, baseDamage);
             bool highGround = (shooter.position.y - target.position.y) >= 1.15f;
@@ -430,32 +581,47 @@ namespace FactionCommand.Turns
 
             if (UseDiceRolls)
             {
-                int hitRoll = _rng.Next(1, 7) + (highGround ? 1 : 0);
-                int saveRoll = inCover ? _rng.Next(1, 7) : 0;
-                if (hitRoll <= 2)
+                // Two-Roll accuracy already evaluated miss/scatter at firing time; still apply cover save + universal multipliers + veterancy!
+                if (inCover && _rng.Next(1, 7) >= 5)
                 {
-                    modNote = $"DICE MISS (rolled {hitRoll})";
-                    return 0;
-                }
-                if (inCover && saveRoll >= 5)
-                {
-                    modNote = $"COVER SAVE {saveRoll}+";
+                    modNote = "COVER SAVE";
                     return 0;
                 }
                 if (highGround) dmg += 1;
-                modNote = highGround ? $"DICE HIT {hitRoll}+ · HIGH GROUND +1" : $"DICE HIT {hitRoll}+";
+                dmg = ComputeScaledHitDamage(shooter, target, dmg, specialty);
+                float mult = CombatBalanceRules.DamageMultiplier(specialty, (UnitTargetClass)target.targetClass, Tuning);
+                string specTag = mult > 1.05f ? " · SPECIALTY +50%" : (mult < 0.95f ? " · MISMATCH -40%" : "");
+                modNote = (highGround ? "HIGH GROUND +1" : "DIRECT HIT") + specTag;
                 return dmg;
             }
             else
             {
-                // Deterministic Tactical Math: exact range/high-ground/cover modifiers, zero RNG!
                 if (highGround) dmg += 1;
                 if (inCover && dmg > 1) dmg -= 1;
-                modNote = highGround && inCover ? "HIGH GROUND +1 · COVER -1"
+                dmg = ComputeScaledHitDamage(shooter, target, dmg, specialty);
+                float mult = CombatBalanceRules.DamageMultiplier(specialty, (UnitTargetClass)target.targetClass, Tuning);
+                string specTag = mult > 1.05f ? " · SPECIALTY +50%" : (mult < 0.95f ? " · MISMATCH -40%" : "");
+                modNote = (highGround && inCover ? "HIGH GROUND +1 · COVER -1"
                         : (highGround ? "HIGH GROUND +1"
-                        : (inCover ? "COVER -1" : "DIRECT HIT"));
+                        : (inCover ? "COVER -1" : "DIRECT HIT"))) + specTag;
                 return dmg;
             }
+        }
+
+        private int ComputeScaledHitDamage(SimUnit shooter, SimUnit target, int dmg, UnitTargetClass specialty)
+        {
+            BalanceTuning tuning = Tuning ?? BalanceTuning.Default;
+            float bonusExtra = 1f;
+            if (shooter.veterancyRank >= 3 && shooter.rank3Perk == (int)Rank3Perk.BonusArmorDamage && target.targetClass == (int)UnitTargetClass.Armor)
+                bonusExtra = 1.35f;
+            bonusExtra *= VeterancyRules.DamageMultiplier(shooter.veterancyRank, tuning);
+
+            int afterSpec = CombatBalanceRules.ApplyDamageMultiplier(dmg, specialty, (UnitTargetClass)target.targetClass, tuning, bonusExtra);
+            bool firstHit = !target.firstHitResistUsed;
+            float incomingScale = VeterancyRules.IncomingDamageScale(target.veterancyRank, (Rank3Perk)target.rank3Perk, firstHit, tuning);
+            if (firstHit && target.veterancyRank >= 3 && target.rank3Perk == (int)Rank3Perk.FirstHitResistance)
+                target.firstHitResistUsed = true;
+            return Math.Max(1, (int)Math.Round(afterSpec * incomingScale, MidpointRounding.AwayFromZero));
         }
 
         private void ApplyBlastKnockback(SimUnit v, SimVec3 blastCenter, Scheduled s)
@@ -508,7 +674,8 @@ namespace FactionCommand.Turns
             ev.hpAfter = v.hp;
             string tag = string.IsNullOrEmpty(note) ? "" : $" [{note}]";
             ev.text = $"{v.name} takes {amount} from {s.weapon.label}{tag} ({v.hp}/{v.maxHp})";
-            if (v.hp <= 0)
+            bool killed = v.hp <= 0;
+            if (killed)
             {
                 v.alive = false;
                 foreach (var key in new List<(int, HexKey)>(_claims.Keys))
@@ -516,6 +683,28 @@ namespace FactionCommand.Turns
                 var k = Add(ResolutionEventKind.Killed, v, s.order);
                 k.targetUnitId = s.shooter.unitId;
                 k.text = $"{v.name} destroyed by {s.shooter.name}";
+            }
+
+            // Section 10: Award combat XP against enemies (no XP for friendly fire; independent of victim rank).
+            if (s.shooter != null && s.shooter.unitId != v.unitId && s.shooter.teamId != v.teamId)
+            {
+                var vs = new VeterancyState
+                {
+                    xp = s.shooter.veterancyXp,
+                    rank = s.shooter.veterancyRank,
+                    unitCostValue = s.shooter.unitCostValue,
+                    perk = (Rank3Perk)s.shooter.rank3Perk
+                };
+                bool leveled = VeterancyRules.AwardCombatXp(ref vs, amount, killed, Tuning);
+                s.shooter.veterancyXp = vs.xp;
+                if (leveled)
+                {
+                    s.shooter.veterancyRank = vs.rank;
+                    var vev = Add(ResolutionEventKind.VeterancyUp, s.shooter, s.order);
+                    vev.intValue = vs.rank;
+                    string perkNote = vs.rank >= 3 ? $" — UNLOCKED {VeterancyRules.PerkDisplayName(vs.perk)}" : "";
+                    vev.text = $"{s.shooter.name} promoted to RANK {vs.rank}{perkNote}!";
+                }
             }
         }
 
@@ -654,7 +843,12 @@ namespace FactionCommand.Turns
         {
             var list = new List<UnitFinalState>(Units.Count);
             foreach (SimUnit u in Units)
-                list.Add(new UnitFinalState { unitId = u.unitId, hex = u.hex, layer = u.layer, hp = u.hp, alive = u.alive });
+                list.Add(new UnitFinalState
+                {
+                    unitId = u.unitId, hex = u.hex, layer = u.layer, hp = u.hp, alive = u.alive,
+                    veterancyXp = u.veterancyXp, veterancyRank = u.veterancyRank,
+                    burnTurnsRemaining = u.burnTurnsRemaining, firstHitResistUsed = u.firstHitResistUsed
+                });
             return list;
         }
 
@@ -713,10 +907,20 @@ namespace FactionCommand.Turns
         public static bool CanAttack(SimUnit attacker, SimUnit target)
         {
             if (attacker == null || target == null || attacker == target) return false;
+            if (!attacker.canFireWeapon) return false;
             if (attacker.teamId == target.teamId) return false;
+            return CanPhysicallyReach(attacker, target);
+        }
+
+        /// <summary>Reachability check ignoring team so physical projectiles / friendly fire hit friend or foe along the ray.</summary>
+        public static bool CanPhysicallyReach(SimUnit attacker, SimUnit target)
+        {
+            if (attacker == null || target == null || attacker == target) return false;
+            if (!attacker.canFireWeapon) return false;
             if (attacker.layer == SimLayer.Subterranean && attacker.burrowed) return false;
             if (target.layer == SimLayer.Subterranean && target.burrowed) return false;
-            if (target.layer == SimLayer.Space && attacker.layer != SimLayer.Space) return false;
+            bool antiOrbital = attacker.weaponSpecialty == (int)UnitTargetClass.Orbital;
+            if (target.layer == SimLayer.Space && attacker.layer != SimLayer.Space && !antiOrbital) return false;
             return true;
         }
     }

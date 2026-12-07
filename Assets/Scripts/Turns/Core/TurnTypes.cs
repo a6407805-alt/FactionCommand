@@ -71,7 +71,8 @@ namespace FactionCommand.Turns
         Stance = 2,
         Shoot = 3,
         Grenade = 4,
-        Hold = 5
+        Hold = 5,
+        Build = 6   // a Builder starts a base building on buildSite (resolved after moves)
     }
 
     /// <summary>One planned action. Nothing happens when it's queued: it runs when every player is READY.</summary>
@@ -89,6 +90,9 @@ namespace FactionCommand.Turns
         public int layerDirection;
         // Stance: FactionCommand.Units.UnitStance value.
         public int stance;
+        // Build: BaseBuildingType value and the hex to build on (must be within BaseBuildingRules.BuilderReach after moves).
+        public int buildingType;
+        public HexKey buildSite;
 
         // Shoot / Grenade (manual aim): launch point relative to the unit's position, and launch direction.
         // The resolver flies the round from wherever the unit is when it fires, so a unit that moved first
@@ -112,7 +116,7 @@ namespace FactionCommand.Turns
         }
 
         public bool IsAttack => kind == TurnOrderKind.Shoot || kind == TurnOrderKind.Grenade;
-        public bool IsMovementPhase => kind == TurnOrderKind.Move || kind == TurnOrderKind.ShiftLayer || kind == TurnOrderKind.Stance;
+        public bool IsMovementPhase => kind == TurnOrderKind.Move || kind == TurnOrderKind.ShiftLayer || kind == TurnOrderKind.Stance || kind == TurnOrderKind.Build;
     }
 
     [Serializable]
@@ -150,6 +154,13 @@ namespace FactionCommand.Turns
         public bool isBeam;
         public int shotsPerTurn = 3;
 
+        /// <summary>Which target class this weapon is specialized against (universal damage-table bonus).</summary>
+        public UnitTargetClass specialty;
+        /// <summary>True for hand grenades and thrown explosives.</summary>
+        public bool isGrenade;
+        /// <summary>Turns of burn-over-time inflicted on hit (Flamethrower).</summary>
+        public int burnTurns;
+
         public WeaponBallistics Clone() => (WeaponBallistics)MemberwiseClone();
     }
 
@@ -161,8 +172,20 @@ namespace FactionCommand.Turns
         public int teamId;
         public int ownerPlayerId;
         public string name = "";
+        public string rosterId = "";
         public int unitClass;   // FactionCommand.Factions.UnitClass value
         public int layer;       // SimLayer value
+        public int targetClass; // UnitTargetClass value
+        public int weaponSpecialty; // UnitTargetClass value
+        public int unitCostValue = 100;
+        public int veterancyXp;
+        public int veterancyRank; // 0..3
+        public int rank3Perk;     // Rank3Perk value
+        public float skillModifier;
+        public bool firstHitResistUsed;
+        public int burnTurnsRemaining;
+        public bool canFireWeapon = true;
+        public bool isCombatEngineer;
         public bool burrowed;
         public HexKey hex;
         public SimVec3 position;
@@ -258,7 +281,12 @@ namespace FactionCommand.Turns
         Killed = 6,
         OrderCancelled = 7,
         Conflict = 8,
-        RedoApplied = 9
+        RedoApplied = 9,
+        BuildStarted = 10, // hex = site, intValue = BaseBuildingType, playerId = who ordered it
+        VeterancyUp = 11,  // intValue = new rank (1..3)
+        OrbitalCrash = 12,
+        BurnDamage = 13,
+        Captured = 14
     }
 
     /// <summary>One thing that happened while resolving. Clients play these back in order as animation.</summary>
@@ -324,6 +352,12 @@ namespace FactionCommand.Turns
     public interface IHexPositioner
     {
         SimVec3 PositionFor(SimUnit unit, HexKey hex, int layer);
+    }
+
+    /// <summary>Optional reverse lookup from world point to axial hex for exact hex-ring blast resolution.</summary>
+    public interface IHexCoordinateLookup
+    {
+        HexKey HexAt(SimVec3 worldPos);
     }
 
     public sealed class FlatTerrain : ITerrainQuery

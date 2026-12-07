@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.World;
 
 namespace FactionCommand.Units
@@ -46,6 +47,49 @@ namespace FactionCommand.Units
         public int BurrowDepthTiles { get; private set; } = 0;
         public int PreferredDigSlope { get; set; } = -1; // -1 = 45 deg DOWN, 0 = FLAT 0 deg, +1 = 45 deg UP
         public string DigSlopeLabel => PreferredDigSlope > 0 ? "45° UP (+1 LV)" : (PreferredDigSlope < 0 ? "45° DOWN (-1 LV)" : "FLAT (0°)");
+        // ---- Veterancy, Burn-Over-Time & Orbital Fuel/Supply state (reset every match)
+        public int VeterancyXp { get; private set; }
+        public int VeterancyRank { get; private set; }
+        public int BurnTurnsRemaining { get; set; }
+        public bool FirstHitResistUsed { get; set; }
+        public OrbitalUnitState OrbitalState;
+
+        public string StarBadgeText => VeterancyRank <= 0 ? "" : (VeterancyRank == 1 ? "★" : (VeterancyRank == 2 ? "★★" : "★★★"));
+        public int EffectiveMoveHexes
+        {
+            get
+            {
+                int baseMove = Profile != null && Profile.movementHexes > 0 ? Profile.movementHexes : 4;
+                if (Profile != null && VeterancyRank >= 3 &&
+                    (Profile.rank3Perk == (int)Rank3Perk.ExtraMoveRange || Profile.rank3Perk == (int)Rank3Perk.FasterNavalSpeed))
+                    baseMove += 2;
+                return baseMove;
+            }
+        }
+
+        public void SyncFromFinalState(UnitFinalState f)
+        {
+            if (f == null) return;
+            VeterancyXp = f.veterancyXp;
+            if (f.veterancyRank > VeterancyRank)
+            {
+                int prevMax = MaxWounds;
+                VeterancyRank = f.veterancyRank;
+                int baseMax = Profile != null && Profile.wounds > 0 ? Profile.wounds
+                    : (string.Equals(Profile?.role, "HQ", System.StringComparison.OrdinalIgnoreCase) ? 20 : DefaultMaxWounds(Profile != null ? Profile.unitClass : UnitClass.Infantry));
+                MaxWounds = Mathf.Max(baseMax, Mathf.RoundToInt(baseMax * VeterancyRules.MaxHpMultiplier(VeterancyRank)));
+                int hpGain = Mathf.Max(0, MaxWounds - prevMax);
+                if (hpGain > 0 && f.alive) CurrentWounds = Mathf.Min(MaxWounds, f.hp + hpGain);
+                else CurrentWounds = Mathf.Clamp(f.hp, 0, MaxWounds);
+            }
+            else
+            {
+                SetWoundsFromTurn(f.hp);
+            }
+            BurnTurnsRemaining = f.burnTurnsRemaining;
+            FirstHitResistUsed = f.firstHitResistUsed;
+        }
+
         // ---- Altitude-layer transit (transatmospheric lifters: Ground -> Air -> Orbit) + per-round budgets
         public UnitDomainLayer CurrentLayer => Profile != null ? Profile.domainLayer : UnitDomainLayer.Ground;
         public bool IsTransiting { get; private set; }
@@ -120,8 +164,16 @@ namespace FactionCommand.Units
             TeamId = teamId;
             AnchorHex = startHex;
             Facing = ((facing % 6) + 6) % 6;
-            MaxWounds = string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase) ? 20 : DefaultMaxWounds(profile.unitClass);
+            MaxWounds = string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase)
+                ? 20
+                : (profile.wounds > 0 ? profile.wounds : DefaultMaxWounds(profile.unitClass));
             CurrentWounds = MaxWounds;
+            VeterancyXp = 0;
+            VeterancyRank = 0;
+            BurnTurnsRemaining = 0;
+            FirstHitResistUsed = false;
+            if (!string.IsNullOrEmpty(profile.rosterId))
+                OrbitalState = OrbitalUnitState.FromRosterSpec(RosterCatalogRules.GetById(profile.rosterId));
 
             Material bodyMat = FactionCommandPalette.CreateUrpLit(
                 $"UnitBody_{profile.id}",
@@ -144,7 +196,8 @@ namespace FactionCommand.Units
             _bodyPivot = new GameObject("BodyPivot").transform;
             _bodyPivot.SetParent(_visualRoot, false);
 
-            if (RosterAssetCatalog.TryGetUnit(profile.id, out RosterUnitDef rosterUnit)
+            string lookupId = !string.IsNullOrEmpty(profile.rosterId) ? profile.rosterId : profile.id;
+            if (RosterAssetCatalog.TryGetUnit(lookupId, out RosterUnitDef rosterUnit)
                 && TryAttachAaaUnitFbx(
                     rosterUnit.ResourcePath,
                     _bodyPivot,
