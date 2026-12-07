@@ -144,7 +144,20 @@ namespace FactionCommand.Units
             _bodyPivot = new GameObject("BodyPivot").transform;
             _bodyPivot.SetParent(_visualRoot, false);
 
-            if (string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase))
+            if (RosterAssetCatalog.TryGetUnit(profile.id, out RosterUnitDef rosterUnit)
+                && TryAttachAaaUnitFbx(
+                    rosterUnit.ResourcePath,
+                    _bodyPivot,
+                    Vector3.zero,
+                    Quaternion.identity,
+                    Vector3.one * rosterUnit.ProportionalScale,
+                    new[] { bodyMat, accentMat, darkMat, glowMat }))
+            {
+                _muzzlePoint = new GameObject("Muzzle").transform;
+                _muzzlePoint.SetParent(_bodyPivot, false);
+                _muzzlePoint.localPosition = new Vector3(0f, rosterUnit.MuzzleHeight, rosterUnit.MuzzleForward);
+            }
+            else if (string.Equals(profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase))
                 BuildHqModel(bodyMat, accentMat, darkMat, glowMat);
             else if (profile.canTransitLayers)
                 BuildLifterModel(bodyMat, accentMat, darkMat, glowMat);
