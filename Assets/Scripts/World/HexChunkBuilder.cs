@@ -70,6 +70,9 @@ namespace FactionCommand.World
         private static CachedMeshData _bldBarracks2Hex;
         private static CachedMeshData _bldCitadel3Hex;
         private static CachedMeshData _bldPowerPlant3Hex;
+        private static CachedMeshData _bldHouseCottage;
+        private static CachedMeshData _bldHouseTownhouse;
+        private static CachedMeshData _bldHouseVilla;
 
         // 7 Blender-sculpted Biome-Matched Deployable Cover Variations!
         private static CachedMeshData _covSandbags;
@@ -127,6 +130,9 @@ namespace FactionCommand.World
             _bldBarracks2Hex   = LoadMeshData("HexMeshes/Building_Barracks_2Hex");
             _bldCitadel3Hex    = LoadMeshData("HexMeshes/Building_CitadelHQ_3Hex");
             _bldPowerPlant3Hex = LoadMeshData("HexMeshes/Building_PowerPlant_3Hex");
+            _bldHouseCottage   = LoadMeshData("HexMeshes/Building_House_Cottage");
+            _bldHouseTownhouse = LoadMeshData("HexMeshes/Building_House_Townhouse");
+            _bldHouseVilla     = LoadMeshData("HexMeshes/Building_House_Villa");
 
             _covSandbags       = LoadMeshData("HexMeshes/Cover_Sandbags");
             _covOverturnedLogs = LoadMeshData("HexMeshes/Cover_OverturnedLogs");
@@ -148,6 +154,9 @@ namespace FactionCommand.World
                 case HexBuildingType.Barracks2Hex:    return _bldBarracks2Hex;
                 case HexBuildingType.CitadelHQ3Hex:   return _bldCitadel3Hex;
                 case HexBuildingType.PowerPlant3Hex:  return _bldPowerPlant3Hex;
+                case HexBuildingType.HouseCottage:    return _bldHouseCottage;
+                case HexBuildingType.HouseTownhouse:  return _bldHouseTownhouse;
+                case HexBuildingType.HouseVilla:      return _bldHouseVilla;
                 default:                              return _buildingProp;
             }
         }
@@ -364,6 +373,8 @@ namespace FactionCommand.World
                                 outBuildingSmogPoints?.Add(bPos + bRot * new Vector3(-1.10f, 2.10f, 0f));
                             else if (tile.BuildingType == HexBuildingType.PowerPlant3Hex)
                                 outBuildingSmogPoints?.Add(bPos + Vector3.up * 2.05f);
+                            else if (tile.BuildingType == HexBuildingType.HouseCottage || tile.BuildingType == HexBuildingType.HouseVilla)
+                                outBuildingSmogPoints?.Add(bPos + Vector3.up * 1.15f);
                         }
                     }
                     else if (tile.CoverType != DeployableCoverType.None)

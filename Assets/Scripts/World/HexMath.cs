@@ -69,7 +69,10 @@ namespace FactionCommand.World
         FactoryHall2Hex = 4,  // 2-Hex Sawtooth Munitions Factory (+smog)
         Barracks2Hex = 5,     // 2-Hex Military Garrison Barracks & Hangar
         CitadelHQ3Hex = 6,    // 3-Hex Triangular Command Citadel Fortress
-        PowerPlant3Hex = 7    // 3-Hex Geothermal / Reactor Cooling Tower (+steam/smog)
+        PowerPlant3Hex = 7,   // 3-Hex Geothermal / Reactor Cooling Tower (+steam/smog)
+        HouseCottage = 8,     // 1-Hex Frontier Cottage House (fits strictly inside 1 tile)
+        HouseTownhouse = 9,   // 1-Hex Urban Brick Townhouse (fits strictly inside 1 tile)
+        HouseVilla = 10       // 1-Hex L-Shaped Homestead Villa (fits strictly inside 1 tile)
     }
 
     public enum DeployableCoverType
@@ -342,6 +345,9 @@ namespace FactionCommand.World
                 case HexBuildingType.Barracks2Hex:    return "GARRISON BARRACKS & HANGAR";
                 case HexBuildingType.CitadelHQ3Hex:   return "COMMAND CITADEL HQ";
                 case HexBuildingType.PowerPlant3Hex:  return "REACTOR POWER PLANT";
+                case HexBuildingType.HouseCottage:    return "FRONTIER COTTAGE HOUSE";
+                case HexBuildingType.HouseTownhouse:  return "URBAN BRICK TOWNHOUSE";
+                case HexBuildingType.HouseVilla:      return "COURTYARD HOMESTEAD VILLA";
                 default:                              return "STRUCTURE";
             }
         }
@@ -926,7 +932,7 @@ namespace FactionCommand.World
             uint cellHash = HashHex(seed, cellQ, cellR, 743u);
             if (!isShowcaseCitadel && !isShowcaseFactory && !isShowcaseBarracks && !isShowcasePower && !isShowcaseTower)
             {
-                if ((cellHash % 100u) >= 56u) return false;
+                if ((cellHash % 100u) >= 68u) return false;
             }
 
             // Anchor strictly inside {1..2} x {1..2} so anchor + any axial neighbor is 100% inside this 4x4 district!
@@ -943,12 +949,15 @@ namespace FactionCommand.World
             else
             {
                 uint typeRoll = (cellHash >> 16) % 100u;
-                if (typeRoll < 16u)      bType = HexBuildingType.CitadelHQ3Hex;
-                else if (typeRoll < 30u) bType = HexBuildingType.PowerPlant3Hex;
-                else if (typeRoll < 48u) bType = HexBuildingType.FactoryHall2Hex;
-                else if (typeRoll < 64u) bType = HexBuildingType.Barracks2Hex;
-                else if (typeRoll < 78u) bType = HexBuildingType.Watchtower;
-                else if (typeRoll < 90u) bType = HexBuildingType.FuelSilo;
+                if (typeRoll < 12u)      bType = HexBuildingType.HouseCottage;
+                else if (typeRoll < 24u) bType = HexBuildingType.HouseTownhouse;
+                else if (typeRoll < 36u) bType = HexBuildingType.HouseVilla;
+                else if (typeRoll < 48u) bType = HexBuildingType.CitadelHQ3Hex;
+                else if (typeRoll < 58u) bType = HexBuildingType.PowerPlant3Hex;
+                else if (typeRoll < 70u) bType = HexBuildingType.FactoryHall2Hex;
+                else if (typeRoll < 80u) bType = HexBuildingType.Barracks2Hex;
+                else if (typeRoll < 88u) bType = HexBuildingType.Watchtower;
+                else if (typeRoll < 94u) bType = HexBuildingType.FuelSilo;
                 else                     bType = HexBuildingType.BunkerFort;
             }
 
@@ -1077,13 +1086,16 @@ namespace FactionCommand.World
                 }
             }
 
-            // Guarantee showcase biome Deployable Cover variations near origin for immediate tactical cover!
+            // Guarantee showcase biome Deployable Cover & 1-Hex Frontier Houses near origin!
             if (!hasBuilding && !hasForest && canHostProp)
             {
                 if (q == -1 && r == 0)      { coverType = DeployableCoverType.Sandbags;       terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
                 else if (q == 2 && r == -2) { coverType = DeployableCoverType.Barricade;      terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
                 else if (q == 1 && r == -1) { coverType = DeployableCoverType.BrickPile;      terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
                 else if (q == -2 && r == 1) { coverType = DeployableCoverType.OverturnedLogs; terrainProp = HexTerrainProp.DeployableCover; hasBoulder = false; }
+                else if (q == 2 && r == 0)  { hasBuilding = true; buildingType = HexBuildingType.HouseCottage;   buildingAnchor = new Vector2Int(q, r); buildingFootprint = 1; isBuildingAnchor = true; buildingDir = 0; terrainProp = HexTerrainProp.RuinedBuilding; hasBoulder = false; }
+                else if (q == 3 && r == -1) { hasBuilding = true; buildingType = HexBuildingType.HouseTownhouse; buildingAnchor = new Vector2Int(q, r); buildingFootprint = 1; isBuildingAnchor = true; buildingDir = 1; terrainProp = HexTerrainProp.RuinedBuilding; hasBoulder = false; }
+                else if (q == 0 && r == 2)  { hasBuilding = true; buildingType = HexBuildingType.HouseVilla;     buildingAnchor = new Vector2Int(q, r); buildingFootprint = 1; isBuildingAnchor = true; buildingDir = 2; terrainProp = HexTerrainProp.RuinedBuilding; hasBoulder = false; }
             }
 
             // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel & Player-Deployed Cover mutations!

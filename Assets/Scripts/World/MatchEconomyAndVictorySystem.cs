@@ -164,6 +164,9 @@ namespace FactionCommand.World
         {
             switch (type)
             {
+                case HexBuildingType.HouseCottage:
+                case HexBuildingType.HouseTownhouse:
+                case HexBuildingType.HouseVilla:      return 20;
                 case HexBuildingType.Watchtower:      return 25;
                 case HexBuildingType.BunkerFort:      return 30;
                 case HexBuildingType.FuelSilo:        return 50;
