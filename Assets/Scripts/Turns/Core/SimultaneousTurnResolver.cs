@@ -85,6 +85,7 @@ namespace FactionCommand.Turns
         private readonly List<TurnOrder> _movementOrders = new List<TurnOrder>();
         private readonly List<Scheduled> _queue = new List<Scheduled>();
         private readonly Dictionary<(int plane, HexKey hex), int> _claims = new Dictionary<(int, HexKey), int>();
+        private readonly HashSet<HexKey> _buildSitesThisTurn = new HashSet<HexKey>();
         private readonly Dictionary<int, int> _redosUsed = new Dictionary<int, int>();
         private readonly Dictionary<int, int> _shotsCommitted = new Dictionary<int, int>(); // unitId -> shots fired or scheduled
         private readonly Dictionary<int, double> _tiebreaks = new Dictionary<int, double>();
@@ -174,6 +175,7 @@ namespace FactionCommand.Turns
             {
                 case TurnOrderKind.Stance: return 0;
                 case TurnOrderKind.ShiftLayer: return 1;
+                case TurnOrderKind.Build: return 3; // after every move, so a builder can walk to the site and build the same turn
                 default: return 2;
             }
         }
@@ -254,6 +256,19 @@ namespace FactionCommand.Turns
                 }
                 case TurnOrderKind.Move:
                     return TryMove(u, o);
+                case TurnOrderKind.Build:
+                {
+                    // Terrain, territory and cost are checked when the order is given and again on playback;
+                    // here: the builder must still be in reach, and only the first build on a hex this turn goes ahead.
+                    if (HexKey.Distance(u.hex, o.buildSite) > BaseBuildingRules.BuilderReach) { Cancel(o, u, "builder is out of reach of the site"); return true; }
+                    if (!_buildSitesThisTurn.Add(o.buildSite)) { Cancel(o, u, "another builder took that hex first"); return true; }
+                    var ev = Add(ResolutionEventKind.BuildStarted, u, o);
+                    ev.hex = o.buildSite;
+                    ev.intValue = o.buildingType;
+                    BaseBuildingSpec spec = BaseBuildingRules.Spec((BaseBuildingType)o.buildingType);
+                    ev.text = $"{u.name} starts a {(spec != null ? spec.label : "BUILDING")} at {o.buildSite}";
+                    return true;
+                }
             }
             return true;
         }

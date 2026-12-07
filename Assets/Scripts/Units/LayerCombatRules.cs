@@ -33,6 +33,7 @@ namespace FactionCommand.Units
             reason = "";
             if (attacker == null || target == null) { reason = "NO TARGET"; return false; }
             if (attacker == target) { reason = "CANNOT TARGET SELF"; return false; }
+            if (attacker.Profile != null && !attacker.Profile.canFireWeapon) { reason = "UNARMED (BUILDERS DON'T FIGHT)"; return false; }
             if (attacker.TeamId == target.TeamId) { reason = "FRIENDLY UNIT"; return false; }
             if (attacker.IsTransiting) { reason = "WEAPONS OFFLINE DURING LAYER TRANSIT"; return false; }
 

@@ -118,7 +118,8 @@ namespace FactionCommand.Menu
         // v0.1.15 Match Economy, Planning Timer, Reinforcements & Victory HUD
         private TextMeshProUGUI _stageEconomyText;
         private GameObject _reinforcePanel;
-        private GameObject _scenarioPanel;      // sandbox / dev tools drawer (season, weather, disasters, artillery, fog, new seed)
+        private GameObject _scenarioPanel;
+        private GameObject _buildPanel;         // BUILD drawer (Builder selected): pick a building, then click a hex      // sandbox / dev tools drawer (season, weather, disasters, artillery, fog, new seed)
         private GameObject _unitActionRow;      // FIRE / COVER / PRONE / READY / NEXT — hidden while no unit is selected
         private string _stageMatchupBase = "";  // "A vs B · N PTS" without the seed, so NEW SEED can refresh the banner
         private UnityEngine.UI.Button _btnReinforce;
@@ -367,6 +368,9 @@ namespace FactionCommand.Menu
 
             if (ActiveScreen == MenuScreen.TabletopStaging)
             {
+                // ESC first backs out of BUILD placement / the build drawer, then opens the pause menu.
+                if (!IsPaused && _hexWorld != null && _hexWorld.PendingBuild != BaseBuildingType.None) { _hexWorld.CancelBuildPlacement(); return; }
+                if (!IsPaused && _buildPanel != null && _buildPanel.activeSelf) { _buildPanel.SetActive(false); return; }
                 TogglePause(!IsPaused);
                 return;
             }
@@ -1286,13 +1290,41 @@ namespace FactionCommand.Menu
             _scenarioPanel = scenCard.gameObject;
             _scenarioPanel.SetActive(false);
 
+            // BUILD drawer (opens from a selected Builder's BUILD button): pick a building, then click a hex next to the Builder.
+            UnityEngine.UI.Image buildCard = MenuUiKit.CreatePanel("BuildDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
+            buildCard.rectTransform.anchorMin = new Vector2(1f, 0f);
+            buildCard.rectTransform.anchorMax = new Vector2(1f, 0f);
+            buildCard.rectTransform.pivot = new Vector2(1f, 0f);
+            buildCard.rectTransform.anchoredPosition = new Vector2(-20f, 280f); // sits above the unit card
+            buildCard.rectTransform.sizeDelta = new Vector2(520f, 330f);
+            UnityEngine.UI.VerticalLayoutGroup bvlg = buildCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            bvlg.padding = new RectOffset(14, 14, 10, 10);
+            bvlg.spacing = 5f;
+            bvlg.childControlWidth = true;
+            bvlg.childControlHeight = true;
+            bvlg.childForceExpandHeight = false;
+            TextMeshProUGUI bHdr = MenuUiKit.CreateText("BuildHdr", buildCard.transform, "BUILD  ·  cost in wood / stone / gold  ·  turns to finish", 13f, FactionCommandPalette.BrassGold, FontStyles.Bold, TextAlignmentOptions.Center);
+            bHdr.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 22f;
+            foreach (BaseBuildingSpec spec in BaseBuildingRules.AllSpecs)
+            {
+                BaseBuildingType t = spec.type;
+                MenuUiKit.CreateButton($"Build_{t}", buildCard.transform,
+                    $"{spec.label}   {spec.woodCost}W {spec.stoneCost}S {spec.goldCost}G · {spec.buildTurns}T   —  {spec.blurb}", () =>
+                    {
+                        _hexWorld?.BeginBuildPlacement(t);
+                        if (_buildPanel != null) _buildPanel.SetActive(false);
+                    }, primary: false, height: 38f, fontSize: 11f);
+            }
+            _buildPanel = buildCard.gameObject;
+            _buildPanel.SetActive(false);
+
             // Right-side Reinforcements Deployment Drawer (spend RP earned from captured Factories / Silos / Power Plants / Citadels!)
             UnityEngine.UI.Image reinfCard = MenuUiKit.CreatePanel("ReinforcementsDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderBrass, 1.5f);
             reinfCard.rectTransform.anchorMin = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.anchorMax = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.pivot = new Vector2(1f, 0.5f);
             reinfCard.rectTransform.anchoredPosition = new Vector2(-18f, 40f);
-            reinfCard.rectTransform.sizeDelta = new Vector2(286f, 360f);
+            reinfCard.rectTransform.sizeDelta = new Vector2(286f, 404f);
             UnityEngine.UI.VerticalLayoutGroup rvlg = reinfCard.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
             rvlg.padding = new RectOffset(14, 14, 12, 12);
             rvlg.spacing = 6f;
@@ -1458,7 +1490,7 @@ namespace FactionCommand.Menu
             hexCard.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexCard.rectTransform.pivot = new Vector2(0f, 0f);
             hexCard.rectTransform.anchoredPosition = new Vector2(20f, 96f);
-            hexCard.rectTransform.sizeDelta = new Vector2(510f, 154f);
+            hexCard.rectTransform.sizeDelta = new Vector2(510f, 176f);
 
             _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexCard.transform,
                 "Hover a hex to inspect it.", 13f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
@@ -1490,7 +1522,20 @@ namespace FactionCommand.Menu
 
             RectTransform actRow = CreateRow(unitCard.transform, 42f, 8f);
             _unitActionRow = actRow.gameObject;
-            _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () => _hexWorld?.ExecuteSelectedUnitAction("FIRE"), primary: true, height: 38f, fontSize: 13f);
+            _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () =>
+            {
+                // Builders get BUILD in place of FIRE.
+                if (_hexWorld != null && InfiniteHexWorld.IsBuilder(_hexWorld.SelectedUnit))
+                {
+                    if (_buildPanel == null) return;
+                    bool open = !_buildPanel.activeSelf;
+                    _buildPanel.SetActive(open);
+                    if (open && _scenarioPanel != null) _scenarioPanel.SetActive(false);
+                    if (open && _reinforcePanel != null) _reinforcePanel.SetActive(false);
+                    return;
+                }
+                _hexWorld?.ExecuteSelectedUnitAction("FIRE");
+            }, primary: true, height: 38f, fontSize: 13f);
             _btnUnitFire.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
             _btnUnitCover = MenuUiKit.CreateButton("BtnCover", actRow, "COVER", () =>
@@ -1590,7 +1635,31 @@ namespace FactionCommand.Menu
                 $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
                 $"3. UNITS: {unitsLine}\n" +
                 $"4. STATUS: {overlayLine}\n" +
-                $"5. {stratumLine}{bldEcoNote}{disasterLine}";
+                $"5. {stratumLine}{bldEcoNote}{disasterLine}" +
+                BaseLine(tile);
+        }
+
+        /// <summary>Tile resource, who owns the territory, and any player-built building on it.</summary>
+        private string BaseLine(HexTileData tile)
+        {
+            BaseBuildingSystem bases = _hexWorld != null ? _hexWorld.Bases : null;
+            if (bases == null) return "";
+            var hex = new Vector2Int(tile.Q, tile.R);
+            int owner = bases.OwnerOf(hex);
+            string own = owner < 0 ? "UNCLAIMED" : (owner == InfiniteHexWorld.LocalTeamId ? "YOUR TERRITORY" : "ENEMY TERRITORY");
+            string line = $"\n6. RESOURCE: {BaseBuildingSystem.ResourceLabel(bases.ResourceAt(hex))}  ·  {own}";
+            PlacedBuilding b = bases.BuildingAt(hex);
+            if (b != null)
+            {
+                BaseBuildingSpec spec = BaseBuildingRules.Spec(b.type);
+                line += $"  ·  {(spec != null ? spec.label : "BUILDING")} {(b.Complete ? "(DONE)" : $"({b.turnsLeft} TURN(S) LEFT)")}";
+            }
+            if (_hexWorld.PendingBuild != BaseBuildingType.None && _hexWorld.SelectedUnit != null)
+            {
+                bool ok = bases.CanPlace(_hexWorld.SelectedUnit.TeamId, _hexWorld.PendingBuild, hex, _hexWorld.SelectedUnit.AnchorHex, out string why);
+                line += ok ? "  ·  CAN BUILD HERE" : $"  ·  CAN'T BUILD: {why}";
+            }
+            return line;
         }
 
         private void SwitchBattleCameraLayer(BattlefieldCameraLayer layer)
@@ -1706,6 +1775,7 @@ namespace FactionCommand.Menu
             if (_unitActionRow != null && _unitActionRow.activeSelf != (unit != null)) _unitActionRow.SetActive(unit != null);
             if (unit == null)
             {
+                if (_buildPanel != null && _buildPanel.activeSelf) _buildPanel.SetActive(false);
                 if (_unitTitleText != null) _unitTitleText.text = "NO UNIT SELECTED";
                 if (_unitMetaText != null) _unitMetaText.text = "Click a unit or press TAB to select one.";
                 return;
@@ -1719,10 +1789,12 @@ namespace FactionCommand.Menu
                 if (!string.IsNullOrEmpty(airWx)) extra += $" · {airWx}";
                 _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}{extra}";
             }
+            bool isBuilder = InfiniteHexWorld.IsBuilder(unit);
+            if (!isBuilder && _buildPanel != null && _buildPanel.activeSelf) _buildPanel.SetActive(false);
             if (_btnUnitFire != null)
             {
                 TextMeshProUGUI lbl = _btnUnitFire.GetComponentInChildren<TextMeshProUGUI>();
-                if (lbl != null) lbl.text = unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE";
+                if (lbl != null) lbl.text = isBuilder ? "BUILD" : (unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE");
             }
             if (_btnUnitCover != null)
             {
@@ -2003,6 +2075,13 @@ namespace FactionCommand.Menu
             if (_stageEconomyText != null && eco != null)
             {
                 string line = eco.BuildScoreboardSummary(InfiniteHexWorld.LocalTeamId);
+                BaseBuildingSystem bases = _hexWorld != null ? _hexWorld.Bases : BaseBuildingSystem.Instance;
+                if (bases != null)
+                {
+                    ResourceStock st = bases.GetStock(InfiniteHexWorld.LocalTeamId);
+                    ResourceIncome inc = bases.GetLastIncome(InfiniteHexWorld.LocalTeamId);
+                    line += $"   |   WOOD {st.wood} (+{inc.wood})  STONE {st.stone} (+{inc.stone})  GOLD {st.gold} (+{inc.gold})";
+                }
                 if (turns != null && turns.HasActivePlanningTimer)
                 {
                     int sec = Mathf.CeilToInt(turns.PlanningSecondsRemaining);

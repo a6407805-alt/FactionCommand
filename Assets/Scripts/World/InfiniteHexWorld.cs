@@ -59,6 +59,7 @@ namespace FactionCommand.World
         private InfantryThirdPersonAimSystem _ots;
         private SimultaneousTurnManager _turns;
         private MatchEconomyAndVictorySystem _economy;
+        private BaseBuildingSystem _bases;
         public int MatchPointsBudget { get; set; } = 1000;
         public string PlayerFactionName { get; set; } = "Vanguard Coalition";
         public string EnemyFactionName { get; set; } = "Obsidian Directorate";
@@ -154,6 +155,10 @@ namespace FactionCommand.World
             _economy = FindFirstObjectByType<MatchEconomyAndVictorySystem>();
             if (_economy == null) _economy = new GameObject("MatchEconomyAndVictorySystem").AddComponent<MatchEconomyAndVictorySystem>();
 
+            _bases = FindFirstObjectByType<BaseBuildingSystem>();
+            if (_bases == null) _bases = new GameObject("BaseBuildingSystem").AddComponent<BaseBuildingSystem>();
+            _bases.Bind(this);
+
             BuildHoverCursor();
         }
 
@@ -223,6 +228,28 @@ namespace FactionCommand.World
         public InfantryThirdPersonAimSystem OtsAim => _ots;
         public SimultaneousTurnManager Turns => _turns;
         public MatchEconomyAndVictorySystem Economy => _economy;
+        public BaseBuildingSystem Bases => _bases;
+
+        /// <summary>Building the player picked from the BUILD menu; the next map click places it (None = not placing).</summary>
+        public BaseBuildingType PendingBuild { get; private set; } = BaseBuildingType.None;
+
+        public static bool IsBuilder(TacticalUnitController u)
+            => u != null && u.Profile != null && string.Equals(u.Profile.role, "Builder", StringComparison.OrdinalIgnoreCase);
+
+        public void BeginBuildPlacement(BaseBuildingType type)
+        {
+            if (!IsBuilder(SelectedUnit) || SelectedUnit.TeamId != LocalTeamId) { NotifyFeedback("Select one of your Builders first."); return; }
+            PendingBuild = type;
+            BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
+            NotifyFeedback($"PLACE {(spec != null ? spec.label : "BUILDING")}: click a hex on or next to {SelectedUnit.DisplayName} (right-click / ESC cancels).");
+        }
+
+        public void CancelBuildPlacement()
+        {
+            if (PendingBuild == BaseBuildingType.None) return;
+            PendingBuild = BaseBuildingType.None;
+            NotifyFeedback("Build placement cancelled.");
+        }
 
         /// <summary>Forces the next frame to re-sample the hovered hex (camera layer, world or seed changed).</summary>
         private void InvalidateHover()
@@ -644,6 +671,7 @@ namespace FactionCommand.World
             if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
 
             Mouse mouse = Mouse.current;
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame && PendingBuild != BaseBuildingType.None) { CancelBuildPlacement(); return; }
             if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
             if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
 
@@ -656,6 +684,22 @@ namespace FactionCommand.World
 
             // Simultaneous turns: while picking a start, a click picks the hovered hex.
             bool inMatch = _turns != null && _turns.IsMatchActive;
+
+            // BUILD placement: the click picks the site for the selected Builder.
+            if (PendingBuild != BaseBuildingType.None)
+            {
+                if (HasHoveredTile && IsBuilder(SelectedUnit))
+                {
+                    Vector2Int site = new Vector2Int(HoveredTile.Q, HoveredTile.R);
+                    if (inMatch && _turns.QueueBuild(SelectedUnit, PendingBuild, site)) PendingBuild = BaseBuildingType.None;
+                    else if (!inMatch && _bases != null && _bases.StartConstruction(SelectedUnit.TeamId, PendingBuild, site, out string msg))
+                    {
+                        PendingBuild = BaseBuildingType.None;
+                        NotifyFeedback(msg);
+                    }
+                }
+                return;
+            }
             if (inMatch && _turns.Phase == TurnLoopPhase.PickingStart)
             {
                 if (HasHoveredTile) _turns.TryPickStart(new Vector2Int(HoveredTile.Q, HoveredTile.R));
@@ -983,6 +1027,41 @@ namespace FactionCommand.World
         }
 
         /// <summary>A start hex must be dry, walkable ground (no water, ravine, lava or sheer peak).</summary>
+        /// <summary>
+        /// Clears every prop (trees, rocks, cover, ruins) within radius of a start hex so each commander gets open ground
+        /// for a base. Deterministic, so every machine clears the same hexes when the starts are revealed.
+        /// </summary>
+        public void ClearBaseSite(Vector2Int center, int radius)
+        {
+            var dirty = new HashSet<Vector2Int>();
+            for (int dq = -radius; dq <= radius; dq++)
+            {
+                int rMin = Mathf.Max(-radius, -dq - radius);
+                int rMax = Mathf.Min(radius, -dq + radius);
+                for (int dr = rMin; dr <= rMax; dr++)
+                {
+                    var h = new Vector2Int(center.x + dq, center.y + dr);
+                    HexTileData before = HexMath.SampleTile(ActiveSeed, ActivePreset, h.x, h.y);
+                    if (before.HasBuilding)
+                    {
+                        // Multi-hex buildings sit on their anchor + neighbours: clear the whole footprint, not just this hex.
+                        Vector2Int a = before.BuildingAnchorHex;
+                        HexMath.StampClearedProps(a);
+                        dirty.Add(new Vector2Int(HexMath.FloorDiv(a.x, HexMath.ChunkSize), HexMath.FloorDiv(a.y, HexMath.ChunkSize)));
+                        for (int d = 0; d < 6; d++)
+                        {
+                            Vector2Int n = a + HexMath.AxialDirections[d];
+                            HexMath.StampClearedProps(n);
+                            dirty.Add(new Vector2Int(HexMath.FloorDiv(n.x, HexMath.ChunkSize), HexMath.FloorDiv(n.y, HexMath.ChunkSize)));
+                        }
+                    }
+                    HexMath.StampClearedProps(h);
+                    dirty.Add(new Vector2Int(HexMath.FloorDiv(h.x, HexMath.ChunkSize), HexMath.FloorDiv(h.y, HexMath.ChunkSize)));
+                }
+            }
+            RebuildChunksAndUnits(dirty);
+        }
+
         public bool IsValidStartHex(Vector2Int hex, out string reason)
         {
             HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
@@ -1034,6 +1113,8 @@ namespace FactionCommand.World
                                   footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, 0));
             Add(new UnitProfile { id = $"{tag}-marksman-t{teamId}", name = $"{side} Marksman", role = "Sniper", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
                                   footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = true, canFireWeapon = true }, new Vector2Int(1, -1));
+            Add(new UnitProfile { id = $"{tag}-builder-t{teamId}", name = $"{side} Builder", role = "Builder", unitClass = UnitClass.Infantry, domainLayer = UnitDomainLayer.Ground,
+                                  footprint = UnitFootprint.SingleHex, canTakeCover = true, canGoProne = false, canFireWeapon = false }, new Vector2Int(-1, 1));
             Add(new UnitProfile { id = $"{tag}-walker-t{teamId}", name = $"{side} Siege Walker", unitClass = UnitClass.Walker, domainLayer = UnitDomainLayer.Ground,
                                   footprint = UnitFootprint.SingleHex, canFireWeapon = true }, new Vector2Int(0, 1));
             if (budget >= 800)

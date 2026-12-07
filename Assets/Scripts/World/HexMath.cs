@@ -295,6 +295,17 @@ namespace FactionCommand.World
             InvalidateCachedTile(hex);
         }
 
+        /// <summary>Removes forests, rocks, cover and buildings from a hex (base clearings). Terrain height is kept.</summary>
+        public static void StampClearedProps(Vector2Int hex)
+        {
+            Mutations.TryGetValue(hex, out HexTileMutation cur);
+            cur.StripProps = true;
+            cur.HasCoverOverride = false;
+            cur.CoverOverride = DeployableCoverType.None;
+            Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
+        }
+
         public static void StampDeployableCover(Vector2Int hex, DeployableCoverType cover)
         {
             Mutations.TryGetValue(hex, out HexTileMutation cur);
@@ -644,6 +655,19 @@ namespace FactionCommand.World
             return Mathf.Lerp(nx0, nx1, sy);
         }
 
+        /// <summary>
+        /// Open plains: broad, low-frequency patches (~a quarter of the land) with no forests, props or district
+        /// buildings, so there is clear ground to build a base on. Owner (2026-12-06): the map felt too cluttered.
+        /// </summary>
+        public static bool IsOpenPlain(long seed, int q, int r)
+        {
+            Vector3 wp = HexToWorld(q, r);
+            return Fbm(seed, wp.x * 0.035f, wp.z * 0.035f, 811u, 2) > 0.60f;
+        }
+
+        /// <summary>Seeded 0..1 roll used to place rare gold veins on rocky tiles (BaseBuildingRules.ResourceForTerrain).</summary>
+        public static float GoldRoll(long seed, int q, int r) => Hash01(seed, q, r, 4243u);
+
         private static float Fbm(long seed, float x, float y, uint salt, int octaves = 3)
         {
             float sum = 0f;
@@ -926,7 +950,7 @@ namespace FactionCommand.World
             uint cellHash = HashHex(seed, cellQ, cellR, 743u);
             if (!isShowcaseCitadel && !isShowcaseFactory && !isShowcaseBarracks && !isShowcasePower && !isShowcaseTower)
             {
-                if ((cellHash % 100u) >= 56u) return false;
+                if ((cellHash % 100u) >= 38u) return false; // was 56%: fewer districts, more open ground
             }
 
             // Anchor strictly inside {1..2} x {1..2} so anchor + any axial neighbor is 100% inside this 4x4 district!
@@ -934,6 +958,8 @@ namespace FactionCommand.World
             int localAR = isShowcaseTower ? 1 : (1 + (int)((cellHash >> 9) & 1u));
             anchorHex = new Vector2Int(cellQ * 4 + localAQ, cellR * 4 + localAR);
             dirIdx = (int)((cellHash >> 10) % 6u);
+            bool isShowcase = isShowcaseCitadel || isShowcaseFactory || isShowcaseBarracks || isShowcasePower || isShowcaseTower;
+            if (!isShowcase && IsOpenPlain(seed, anchorHex.x, anchorHex.y)) return false; // keep open plains clear
 
             if (isShowcaseCitadel)       bType = HexBuildingType.CitadelHQ3Hex;
             else if (isShowcaseFactory)  bType = HexBuildingType.FactoryHall2Hex;
@@ -1049,10 +1075,11 @@ namespace FactionCommand.World
             float nz = wp.z * 0.052f;
             float propRoll = Hash01(seed, q, r, 709u);
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
+            bool openPlain = IsOpenPlain(seed, q, r);
 
             if (!hasBuilding && !isRampPass && (biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 4)
             {
-                if (moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.34f && distOrigin > 2.2f)
+                if (!openPlain && moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.24f && distOrigin > 2.2f) // was 0.34
                 {
                     hasForest = true;
                     biome = HexBiome.Forest;
@@ -1062,15 +1089,15 @@ namespace FactionCommand.World
 
             bool canHostProp = !hasBuilding && !isRampPass && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
                                biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
-            if (terrainProp == HexTerrainProp.None && canHostProp && elevation <= 12 && distOrigin > 1.8f)
+            if (terrainProp == HexTerrainProp.None && canHostProp && !openPlain && elevation <= 12 && distOrigin > 1.8f)
             {
-                if (propRoll > 0.875f)
+                if (propRoll > 0.93f) // was 0.875
                 {
                     // Biome- & Season-matched Deployable Cover (Sandbags, Logs, Snow Pile, Rock Pile, Brick Pile, Sand Pile, Barricade!)
                     coverType = SelectBiomeCover(biome, seed, q, r);
                     terrainProp = HexTerrainProp.DeployableCover;
                 }
-                else if (propRoll > 0.815f && biome != HexBiome.Ravine && elevation <= 8)
+                else if (propRoll > 0.90f && biome != HexBiome.Ravine && elevation <= 8) // was 0.815
                 {
                     hasBoulder = true;
                     terrainProp = HexTerrainProp.Boulder;

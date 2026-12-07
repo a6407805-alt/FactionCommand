@@ -41,6 +41,11 @@ internal static class Program
         Run("Jet streams repeat across the map as lanes", JetLanes);
         Run("Bullets fired down a jet stream fly faster; not against it", JetBullets);
         Run("Aircraft moving with a jet stream get carried an extra hex", JetAircraft);
+        Run("Tile resources come from terrain (forest wood, rock stone, rare gold, plains production)", TileResources);
+        Run("Territory: HQ + finished buildings claim hexes; overlapping claims are contested", Territory);
+        Run("Income: buildings work their resource tiles inside your territory", Income);
+        Run("Placement rules: reach, terrain, enemy land, gold veins, cost", Placement);
+        Run("Build order: builder walks next to the site and builds the same turn; one build per hex", BuildOrder);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -395,5 +400,84 @@ internal static class Program
         var r2 = new SimultaneousTurnResolver(new[] { sniper, spotter, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };
         Check(r2.Run() == ResolveStatus.Complete, "spotted target should resolve without conflict");
         Check(r2.Events.Any(e => e.kind == ResolutionEventKind.Fired), "sniper should fire");
+    }
+
+    // ------------------------------------------------------------------ base building
+    private static void TileResources()
+    {
+        Check(BaseBuildingRules.ResourceForTerrain(2, true, 0.5f) == ResourceKind.Wood, "forest tile gives wood");
+        Check(BaseBuildingRules.ResourceForTerrain(4, false, 0.5f) == ResourceKind.Stone, "highland gives stone");
+        Check(BaseBuildingRules.ResourceForTerrain(4, false, 0.01f) == ResourceKind.Gold, "low roll on rock is a gold vein");
+        Check(BaseBuildingRules.ResourceForTerrain(2, false, 0.01f) == ResourceKind.Production, "grass is production, never gold");
+        Check(BaseBuildingRules.ResourceForTerrain(0, false, 0.5f) == ResourceKind.None, "water yields nothing");
+    }
+
+    private static void Territory()
+    {
+        var hqs = new List<(int, HexKey)> { (0, new HexKey(0, 0)), (1, new HexKey(6, 0)) };
+        var t = BaseBuildingRules.ComputeTerritory(hqs, null);
+        Check(!t.ContainsKey(new HexKey(3, 0)), "(3,0) is 3 hexes from both HQs: contested, nobody owns it");
+        Check(t[new HexKey(2, 0)] == 0 && t[new HexKey(4, 0)] == 1, "each side owns its own half");
+        var outpost = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Outpost, hex = new HexKey(-3, 0), turnsLeft = 0 };
+        var unfinished = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Outpost, hex = new HexKey(0, -6), turnsLeft = 2 };
+        t = BaseBuildingRules.ComputeTerritory(hqs, new[] { outpost, unfinished });
+        Check(t.TryGetValue(new HexKey(-7, 0), out int o7) && o7 == 0, "a finished outpost claims 4 rings out");
+        Check(!t.ContainsKey(new HexKey(0, -6)), "an unfinished building claims nothing yet");
+    }
+
+    private static void Income()
+    {
+        var hqs = new List<(int, HexKey)> { (0, new HexKey(0, 0)) };
+        var camp = new PlacedBuilding { teamId = 0, type = BaseBuildingType.LumberCamp, hex = new HexKey(1, 0), turnsLeft = 0 };
+        var building = new PlacedBuilding { teamId = 0, type = BaseBuildingType.Quarry, hex = new HexKey(-1, 0), turnsLeft = 2 };
+        var list = new List<PlacedBuilding> { camp, building };
+        var terr = BaseBuildingRules.ComputeTerritory(hqs, list);
+        // Forest on (2,0) and (3,0): (2,0) is in our territory, (3,0) is in camp's work radius and inside the camp's own territory too.
+        Func<HexKey, ResourceKind> res = h => (h == new HexKey(2, 0) || h == new HexKey(3, 0)) ? ResourceKind.Wood : ResourceKind.Production;
+        ResourceIncome inc = BaseBuildingRules.ComputeIncome(0, list, terr, res);
+        Check(inc.wood == 2 + 2, "lumber camp: flat 2 + 2 forest tiles, got " + inc.wood);
+        Check(inc.stone == 0, "an unfinished quarry yields nothing");
+        Check(inc.production == 0, "no workshop, no production");
+        var finished = BaseBuildingRules.AdvanceConstruction(list);
+        Check(finished.Count == 0 && building.turnsLeft == 1, "quarry needs one more turn");
+        finished = BaseBuildingRules.AdvanceConstruction(list);
+        Check(finished.Count == 1 && finished[0] == building, "quarry finishes");
+    }
+
+    private static void Placement()
+    {
+        var terr = new Dictionary<HexKey, int> { { new HexKey(0, 0), 0 }, { new HexKey(1, 0), 1 } };
+        var stock = BaseBuildingRules.StartingStock;
+        var none = new List<PlacedBuilding>();
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 0), new HexKey(0, 1), stock, true, ResourceKind.Wood, none, terr, out _), "next to the builder, own land: ok");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(0, 3), new HexKey(0, 0), stock, true, ResourceKind.Wood, none, terr, out _), "too far");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.LumberCamp, new HexKey(1, 0), new HexKey(0, 0), stock, true, ResourceKind.Wood, none, terr, out _), "enemy land");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.GoldMine, new HexKey(0, 0), new HexKey(0, 0), stock, true, ResourceKind.Stone, none, terr, out _), "gold mine off a vein");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.Workshop, new HexKey(0, 0), new HexKey(0, 0), stock, false, ResourceKind.Production, none, terr, out _), "unbuildable terrain");
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.Barracks, new HexKey(0, 0), new HexKey(0, 0), new ResourceStock(10, 10, 0), true, ResourceKind.Production, none, terr, out _), "can't afford");
+    }
+
+    private static void BuildOrder()
+    {
+        var env = new BattleEnvironment();
+        SimUnit builder = Unit(1, 0, 0, 0, Rifle(), name: "Builder");
+        SimUnit builder2 = Unit(2, 0, 5, 0, Rifle(), name: "Builder2");
+        var move = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Move, path = new List<HexKey> { new HexKey(1, 0), new HexKey(2, 0) } };
+        var build = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Quarry, buildSite = new HexKey(3, 0) };
+        var build2 = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 2, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.LumberCamp, buildSite = new HexKey(4, 0) };
+        SimUnit builder3 = Unit(3, 0, 0, 4, Rifle(), name: "Builder3");
+        var far = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 3, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Workshop, buildSite = new HexKey(9, 0) };
+        var r = new SimultaneousTurnResolver(new[] { builder, builder2, builder3 }, new[] { Plan(1, move, build, build2, far) }, env, Ground, Pos, 3);
+        Check(r.Run() == ResolveStatus.Complete, "build turn resolves");
+        var starts = r.Events.Where(e => e.kind == ResolutionEventKind.BuildStarted).ToList();
+        Check(starts.Count == 2, "two builds start, got " + starts.Count);
+        Check(starts.Any(e => e.hex == new HexKey(3, 0) && e.intValue == (int)BaseBuildingType.Quarry), "builder walked to (2,0) then built at (3,0)");
+        Check(r.Events.Any(e => e.kind == ResolutionEventKind.OrderCancelled && e.orderId == far.orderId), "out-of-reach build cancels");
+        var same = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 2, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Workshop, buildSite = new HexKey(4, 1) };
+        var same2 = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.Build, buildingType = (int)BaseBuildingType.Outpost, buildSite = new HexKey(4, 1) };
+        SimUnit b1 = Unit(1, 0, 4, 0, Rifle()); SimUnit b2 = Unit(2, 0, 5, 1, Rifle());
+        var r2 = new SimultaneousTurnResolver(new[] { b1, b2 }, new[] { Plan(1, same, same2) }, env, Ground, Pos, 3);
+        r2.Run();
+        Check(r2.Events.Count(e => e.kind == ResolutionEventKind.BuildStarted) == 1, "only one build per hex per turn");
     }
 }

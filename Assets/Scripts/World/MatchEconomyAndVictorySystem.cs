@@ -27,6 +27,8 @@ namespace FactionCommand.World
         public bool CanGoProne;
         public bool CanBurrow;
         public bool CanTransitLayers;
+        public string Role;          // e.g. "Builder" (unarmed, builds base buildings)
+        public bool Unarmed;
     }
 
     /// <summary>
@@ -52,6 +54,7 @@ namespace FactionCommand.World
 
         public static readonly ReinforcementCatalogEntry[] Catalog =
         {
+            new ReinforcementCatalogEntry { Id = "builder",   DisplayName = "BUILDER",         CostRp = 60,  UnitClass = UnitClass.Infantry,    DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex, CanTakeCover = true, Role = "Builder", Unarmed = true },
             new ReinforcementCatalogEntry { Id = "riflemen",  DisplayName = "RIFLEMEN SQUAD",  CostRp = 100, UnitClass = UnitClass.Infantry,    DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex, CanTakeCover = true,  CanGoProne = true },
             new ReinforcementCatalogEntry { Id = "walker",    DisplayName = "SIEGE WALKER",    CostRp = 180, UnitClass = UnitClass.Walker,      DomainLayer = UnitDomainLayer.Ground,       Footprint = UnitFootprint.SingleHex },
             new ReinforcementCatalogEntry { Id = "mole",      DisplayName = "TERMITE MOLE",    CostRp = 200, UnitClass = UnitClass.Underground, DomainLayer = UnitDomainLayer.Subterranean, Footprint = UnitFootprint.SingleHex, CanBurrow = true },
@@ -135,6 +138,22 @@ namespace FactionCommand.World
             if (!_teamRp.ContainsKey(teamId)) _teamRp[teamId] = StartingRp;
             if (!_teamLastIncome.ContainsKey(teamId)) _teamLastIncome[teamId] = BaseRpPerTurn;
             OnEconomyOrScoreChanged?.Invoke();
+        }
+
+        /// <summary>Adds RP (e.g. Workshop production from the base-building system).</summary>
+        public void AddRp(int teamId, int amount)
+        {
+            if (amount == 0) return;
+            _teamRp[teamId] = GetRp(teamId) + amount;
+            OnEconomyOrScoreChanged?.Invoke();
+        }
+
+        /// <summary>Hex of a team's living Command HQ.</summary>
+        public bool TryGetHqHex(int teamId, out Vector2Int hex)
+        {
+            if (_teamHq.TryGetValue(teamId, out TacticalUnitController hq) && hq != null && hq.CurrentWounds > 0) { hex = hq.AnchorHex; return true; }
+            hex = default;
+            return false;
         }
 
         public int GetVp(int teamId) => _teamVp.TryGetValue(teamId, out int v) ? v : 0;
@@ -373,9 +392,15 @@ namespace FactionCommand.World
                 return false;
             }
 
-            // Find valid deployment anchor: prefer a controlled Barracks/Factory/Citadel/PowerPlant, fallback to Command HQ!
+            // Find valid deployment anchor: a player-built Barracks first, then a controlled map building, then the Command HQ.
             Vector2Int spawnOrigin = Vector2Int.zero;
             bool foundAnchor = false;
+            if (BaseBuildingSystem.Instance != null && BaseBuildingSystem.Instance.TryGetBarracks(teamId, out Vector2Int barracksHex))
+            {
+                spawnOrigin = barracksHex;
+                foundAnchor = true;
+            }
+            if (!foundAnchor)
             foreach (KeyValuePair<Vector2Int, int> kvp in _capturedBuildings)
             {
                 if (kvp.Value == teamId)
@@ -401,12 +426,13 @@ namespace FactionCommand.World
             {
                 id = $"reinf-{entry.Id}-{Time.frameCount}",
                 name = $"{side} {entry.DisplayName}",
+                role = string.IsNullOrEmpty(entry.Role) ? "Battleline" : entry.Role,
                 unitClass = entry.UnitClass,
                 domainLayer = entry.DomainLayer,
                 footprint = entry.Footprint,
                 canTakeCover = entry.CanTakeCover,
                 canGoProne = entry.CanGoProne,
-                canFireWeapon = true,
+                canFireWeapon = !entry.Unarmed,
                 canBurrow = entry.CanBurrow,
                 canTransitLayers = entry.CanTransitLayers
             };
