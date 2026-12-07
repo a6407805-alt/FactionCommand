@@ -74,17 +74,17 @@ namespace FactionCommand.Units
         {
             UnitDomainLayer layer = u.Profile.domainLayer;
             if (layer == UnitDomainLayer.Space)
-                return new CameraRig { SideOffset = 0f, UpOffset = 1.1f, DefaultDistance = 7.5f, MinDistance = 4.5f, MaxDistance = 14f, MinPitch = -10f, MaxPitch = 86f, Fov = 58f, ZoomFov = 30f };
+                return new CameraRig { SideOffset = 0f, UpOffset = 0.72f, DefaultDistance = 4.6f, MinDistance = 2.8f, MaxDistance = 9f, MinPitch = -10f, MaxPitch = 86f, Fov = 58f, ZoomFov = 30f };
             if (layer == UnitDomainLayer.Air)
-                return new CameraRig { SideOffset = 0f, UpOffset = 0.8f, DefaultDistance = 5.0f, MinDistance = 3.2f, MaxDistance = 9f, MinPitch = -18f, MaxPitch = 70f, Fov = 56f, ZoomFov = 34f };
+                return new CameraRig { SideOffset = 0f, UpOffset = 0.42f, DefaultDistance = 2.8f, MinDistance = 1.8f, MaxDistance = 6f, MinPitch = -18f, MaxPitch = 70f, Fov = 56f, ZoomFov = 34f };
             switch (u.Profile.unitClass)
             {
                 case UnitClass.Infantry:
-                    return new CameraRig { SideOffset = 0.46f, UpOffset = 0.14f, DefaultDistance = 1.65f, MinDistance = 0.95f, MaxDistance = 2.55f, MinPitch = -26f, MaxPitch = 44f, Fov = 52f, ZoomFov = 36f };
+                    return new CameraRig { SideOffset = 0.26f, UpOffset = 0.06f, DefaultDistance = 1.05f, MinDistance = 0.65f, MaxDistance = 1.85f, MinPitch = -26f, MaxPitch = 44f, Fov = 52f, ZoomFov = 36f };
                 case UnitClass.Walker:
-                    return new CameraRig { SideOffset = 0.75f, UpOffset = 0.35f, DefaultDistance = 3.4f, MinDistance = 2.2f, MaxDistance = 5.5f, MinPitch = -24f, MaxPitch = 40f, Fov = 54f, ZoomFov = 36f };
+                    return new CameraRig { SideOffset = 0.46f, UpOffset = 0.22f, DefaultDistance = 2.2f, MinDistance = 1.4f, MaxDistance = 3.8f, MinPitch = -24f, MaxPitch = 40f, Fov = 54f, ZoomFov = 36f };
                 default: // Tank, Naval, grounded lifter
-                    return new CameraRig { SideOffset = 0f, UpOffset = 0.75f, DefaultDistance = 4.2f, MinDistance = 2.8f, MaxDistance = 7f, MinPitch = -20f, MaxPitch = 38f, Fov = 55f, ZoomFov = 36f };
+                    return new CameraRig { SideOffset = 0f, UpOffset = 0.46f, DefaultDistance = 2.6f, MinDistance = 1.6f, MaxDistance = 4.6f, MinPitch = -20f, MaxPitch = 38f, Fov = 55f, ZoomFov = 36f };
             }
         }
 

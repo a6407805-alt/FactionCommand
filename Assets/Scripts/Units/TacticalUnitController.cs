@@ -173,10 +173,10 @@ namespace FactionCommand.Units
                 BuildBurrowSurfaceMarker(glowMat, _dirtClodMat);
             }
 
-            // Add click collider so clicking the unit selects it directly
+            // Add click collider scaled cleanly to proportional unit footprints
             BoxCollider col = gameObject.AddComponent<BoxCollider>();
-            col.center = new Vector3(0f, 0.65f, 0f);
-            col.size = profile.footprint == UnitFootprint.SingleHex ? new Vector3(1.1f, 1.3f, 1.1f) : new Vector3(1.9f, 1.4f, 1.9f);
+            col.center = new Vector3(0f, 0.42f, 0f);
+            col.size = profile.footprint == UnitFootprint.SingleHex ? new Vector3(0.85f, 0.90f, 0.85f) : new Vector3(1.35f, 1.0f, 1.35f);
 
             SnapToHex(startHex, seed, preset);
         }
@@ -962,16 +962,16 @@ namespace FactionCommand.Units
         {
             _muzzlePoint = new GameObject("MuzzlePoint").transform;
             _muzzlePoint.SetParent(_bodyPivot, false);
-            _muzzlePoint.localPosition = new Vector3(0f, 1.40f, 0.55f);
+            _muzzlePoint.localPosition = new Vector3(0f, 0.95f, 0.40f);
 
             Material[] teamMats = { bodyMat, accentMat, darkMat, glowMat };
-            if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Command_HQ", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
+            if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Command_HQ", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.68f, teamMats))
                 return;
 
-            Part(PrimitiveType.Cylinder, "HqBase", new Vector3(0f, 0.14f, 0f), new Vector3(1.38f, 0.14f, 1.38f), darkMat, _visualRoot);
-            Part(PrimitiveType.Cube, "HqBunker", new Vector3(0f, 0.52f, 0f), new Vector3(1.06f, 0.62f, 1.06f), bodyMat, _bodyPivot);
-            Part(PrimitiveType.Cylinder, "HqSpire", new Vector3(0f, 1.80f, 0f), new Vector3(0.08f, 0.64f, 0.08f), accentMat, _bodyPivot);
-            Part(PrimitiveType.Sphere, "HqBeacon", new Vector3(0f, 2.48f, 0f), new Vector3(0.24f, 0.24f, 0.24f), glowMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "HqBase", new Vector3(0f, 0.10f, 0f), new Vector3(0.95f, 0.10f, 0.95f), darkMat, _visualRoot);
+            Part(PrimitiveType.Cube, "HqBunker", new Vector3(0f, 0.36f, 0f), new Vector3(0.74f, 0.44f, 0.74f), bodyMat, _bodyPivot);
+            Part(PrimitiveType.Cylinder, "HqSpire", new Vector3(0f, 1.24f, 0f), new Vector3(0.06f, 0.44f, 0.06f), accentMat, _bodyPivot);
+            Part(PrimitiveType.Sphere, "HqBeacon", new Vector3(0f, 1.70f, 0f), new Vector3(0.18f, 0.18f, 0.18f), glowMat, _bodyPivot);
         }
 
         private void BuildClassModel(UnitClass cls, Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
@@ -980,105 +980,108 @@ namespace FactionCommand.Units
             _muzzlePoint.SetParent(_bodyPivot, false);
             Material[] teamMats = { bodyMat, accentMat, darkMat, glowMat };
 
+            // All AAA units calibrated proportionally against 1-hex houses (~0.98m tall), sandbags (~0.44m), and 1.73m hex tiles!
             switch (cls)
             {
                 case UnitClass.Infantry:
                 {
                     bool isMarksman = Profile != null && string.Equals(Profile.role, "Sniper", System.StringComparison.OrdinalIgnoreCase);
                     string path = isMarksman ? "UnitMeshes/Unit_Infantry_Marksman" : "UnitMeshes/Unit_Infantry_Rifleman";
-                    if (TryAttachAaaUnitFbx(path, _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 1.15f, teamMats))
+                    if (TryAttachAaaUnitFbx(path, _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.52f, teamMats))
                     {
-                        _muzzlePoint.localPosition = new Vector3(0.09f, 0.78f, isMarksman ? 1.12f : 0.76f);
+                        _muzzlePoint.localPosition = new Vector3(0.04f, 0.36f, isMarksman ? 0.52f : 0.36f);
                         break;
                     }
-                    Part(PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.03f, 0f), new Vector3(0.58f, 0.03f, 0.58f), darkMat, _visualRoot);
-                    Part(PrimitiveType.Cube, "Torso", new Vector3(0f, 0.54f, 0f), new Vector3(0.28f, 0.38f, 0.20f), bodyMat, _bodyPivot);
-                    _muzzlePoint.localPosition = new Vector3(0.17f, 0.56f, 0.56f);
+                    Part(PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.02f, 0f), new Vector3(0.36f, 0.02f, 0.36f), darkMat, _visualRoot);
+                    Part(PrimitiveType.Cube, "Torso", new Vector3(0f, 0.28f, 0f), new Vector3(0.16f, 0.22f, 0.12f), bodyMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0.08f, 0.30f, 0.32f);
                     break;
                 }
 
                 case UnitClass.Tank:
                 {
-                    bool hullOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Tank_Hull", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats);
+                    const float tankScale = 0.54f;
+                    bool hullOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Tank_Hull", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * tankScale, teamMats);
                     Transform turret = new GameObject("Turret").transform;
                     turret.SetParent(_bodyPivot, false);
-                    turret.localPosition = new Vector3(0f, 0.62f, 0.38f);
-                    bool turretOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Tank_Turret", turret, Vector3.zero, Quaternion.identity, Vector3.one, teamMats);
+                    turret.localPosition = new Vector3(0f, 0.62f * tankScale, 0.38f * tankScale);
+                    bool turretOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Tank_Turret", turret, Vector3.zero, Quaternion.identity, Vector3.one * tankScale, teamMats);
 
                     if (!hullOk)
-                        Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 0.36f, 0.45f), new Vector3(0.95f, 0.42f, 1.78f), bodyMat, _bodyPivot);
+                        Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 0.20f, 0.24f), new Vector3(0.54f, 0.24f, 0.96f), bodyMat, _bodyPivot);
                     if (!turretOk)
                     {
-                        Part(PrimitiveType.Cube, "TurretBody", Vector3.zero, new Vector3(0.76f, 0.32f, 0.86f), accentMat, turret);
-                        Part(PrimitiveType.Cylinder, "MainCannon", new Vector3(0f, 0.04f, 0.85f), new Vector3(0.12f, 0.72f, 0.12f), darkMat, turret).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                        Part(PrimitiveType.Cube, "TurretBody", Vector3.zero, new Vector3(0.42f, 0.18f, 0.48f), accentMat, turret);
+                        Part(PrimitiveType.Cylinder, "MainCannon", new Vector3(0f, 0.02f, 0.46f), new Vector3(0.07f, 0.40f, 0.07f), darkMat, turret).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
                     }
                     _turretOrWeapon = turret;
                     _muzzlePoint.SetParent(turret, false);
-                    _muzzlePoint.localPosition = new Vector3(0f, 0.17f, 1.78f);
+                    _muzzlePoint.localPosition = new Vector3(0f, 0.17f * tankScale, 1.78f * tankScale);
                     break;
                 }
 
                 case UnitClass.Walker:
-                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Walker_Mech", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
+                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Walker_Mech", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.56f, teamMats))
                     {
-                        _muzzlePoint.localPosition = new Vector3(0.56f, 1.14f, 1.04f);
+                        _muzzlePoint.localPosition = new Vector3(0.32f, 0.64f, 0.58f);
                         break;
                     }
-                    Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 1.05f, 0f), new Vector3(0.92f, 0.80f, 0.76f), bodyMat, _bodyPivot);
-                    _muzzlePoint.localPosition = new Vector3(0.62f, 1.02f, 0.88f);
+                    Part(PrimitiveType.Cube, "Hull", new Vector3(0f, 0.58f, 0f), new Vector3(0.52f, 0.46f, 0.44f), bodyMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0.34f, 0.58f, 0.52f);
                     break;
 
                 case UnitClass.Air:
-                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Air_Gunship", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
+                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Air_Gunship", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.38f, teamMats))
                     {
-                        _muzzlePoint.localPosition = new Vector3(0f, -0.20f, 1.56f);
+                        _muzzlePoint.localPosition = new Vector3(0f, -0.08f, 0.60f);
                         break;
                     }
-                    Part(PrimitiveType.Cube, "Fuselage", Vector3.zero, new Vector3(0.72f, 0.36f, 1.85f), bodyMat, _bodyPivot);
-                    _muzzlePoint.localPosition = new Vector3(0f, -0.18f, 0.95f);
+                    Part(PrimitiveType.Cube, "Fuselage", Vector3.zero, new Vector3(0.32f, 0.16f, 0.80f), bodyMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0f, -0.08f, 0.44f);
                     break;
 
                 case UnitClass.Space:
-                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Orbital_Cruiser", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 1.12f, teamMats))
+                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Orbital_Cruiser", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.52f, teamMats))
                     {
-                        _muzzlePoint.localPosition = new Vector3(0f, -0.12f, 2.35f);
+                        _muzzlePoint.localPosition = new Vector3(0f, -0.06f, 1.12f);
                         break;
                     }
-                    Part(PrimitiveType.Cube, "MainSpine", new Vector3(0f, 0f, 0.2f), new Vector3(1.15f, 0.52f, 3.20f), bodyMat, _bodyPivot);
-                    _muzzlePoint.localPosition = new Vector3(0f, -0.32f, 1.2f);
+                    Part(PrimitiveType.Cube, "MainSpine", new Vector3(0f, 0f, 0.1f), new Vector3(0.60f, 0.28f, 1.65f), bodyMat, _bodyPivot);
+                    _muzzlePoint.localPosition = new Vector3(0f, -0.16f, 0.72f);
                     break;
 
                 case UnitClass.Naval:
                 {
-                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Naval_Destroyer", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
+                    if (TryAttachAaaUnitFbx("UnitMeshes/Unit_Naval_Destroyer", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * 0.60f, teamMats))
                     {
-                        _muzzlePoint.localPosition = new Vector3(0f, 0.52f, 1.54f);
+                        _muzzlePoint.localPosition = new Vector3(0f, 0.32f, 0.94f);
                     }
                     else
                     {
-                        Part(PrimitiveType.Cube, "HullMain", new Vector3(0f, 0.22f, 0.30f), new Vector3(0.78f, 0.36f, 2.25f), bodyMat, _bodyPivot);
-                        _muzzlePoint.localPosition = new Vector3(0f, 0.46f, 1.50f);
+                        Part(PrimitiveType.Cube, "HullMain", new Vector3(0f, 0.14f, 0.18f), new Vector3(0.48f, 0.22f, 1.38f), bodyMat, _bodyPivot);
+                        _muzzlePoint.localPosition = new Vector3(0f, 0.28f, 0.92f);
                     }
                     Material wakeMat = FactionCommandPalette.CreateUrpLit("NavalWakeMat", FactionCommandPalette.TsunamiFoam, 0.1f, 0.7f, FactionCommandPalette.TsunamiFoam * 1.1f);
-                    _navalWake = Part(PrimitiveType.Cylinder, "WaterWake", new Vector3(0f, 0.02f, 0.25f), new Vector3(1.1f, 0.02f, 2.3f), wakeMat, _visualRoot).transform;
+                    _navalWake = Part(PrimitiveType.Cylinder, "WaterWake", new Vector3(0f, 0.02f, 0.15f), new Vector3(0.68f, 0.02f, 1.45f), wakeMat, _visualRoot).transform;
                     break;
                 }
 
                 case UnitClass.Underground:
                 {
-                    bool moleOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Underground_Mole", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats);
+                    const float moleScale = 0.54f;
+                    bool moleOk = TryAttachAaaUnitFbx("UnitMeshes/Unit_Underground_Mole", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * moleScale, teamMats);
                     if (!moleOk)
-                        Part(PrimitiveType.Cube, "Chassis", new Vector3(0f, 0.28f, -0.10f), new Vector3(0.76f, 0.42f, 1.08f), bodyMat, _bodyPivot);
+                        Part(PrimitiveType.Cube, "Chassis", new Vector3(0f, 0.16f, -0.06f), new Vector3(0.42f, 0.24f, 0.60f), bodyMat, _bodyPivot);
 
                     Transform drill = new GameObject("AugerDrill").transform;
                     drill.SetParent(_bodyPivot, false);
-                    drill.localPosition = new Vector3(0f, 0.36f, 0.48f);
+                    drill.localPosition = new Vector3(0f, 0.36f * moleScale, 0.48f * moleScale);
                     drill.localRotation = Quaternion.Euler(84f, 0f, 0f);
-                    if (!TryAttachAaaUnitFbx("UnitMeshes/Unit_Underground_DrillCone", drill, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
-                        Part(PrimitiveType.Cylinder, "DrillTip", new Vector3(0f, 0.30f, 0f), new Vector3(0.45f, 0.25f, 0.45f), accentMat, drill);
+                    if (!TryAttachAaaUnitFbx("UnitMeshes/Unit_Underground_DrillCone", drill, Vector3.zero, Quaternion.identity, Vector3.one * moleScale, teamMats))
+                        Part(PrimitiveType.Cylinder, "DrillTip", new Vector3(0f, 0.18f, 0f), new Vector3(0.24f, 0.14f, 0.24f), accentMat, drill);
 
                     _drillHead = drill;
-                    _muzzlePoint.localPosition = new Vector3(0f, 0.48f, 0.92f);
+                    _muzzlePoint.localPosition = new Vector3(0f, 0.26f, 0.52f);
                     break;
                 }
             }
@@ -1087,22 +1090,23 @@ namespace FactionCommand.Units
         /// <summary>Compact single-hex transatmospheric lifter: stands upright on landing struts, flies Air, and docks in Orbit.</summary>
         private void BuildLifterModel(Material bodyMat, Material accentMat, Material darkMat, Material glowMat)
         {
+            const float lifterScale = 0.42f;
             _muzzlePoint = new GameObject("MuzzlePoint").transform;
             _muzzlePoint.SetParent(_bodyPivot, false);
             Material[] teamMats = { bodyMat, accentMat, darkMat, glowMat };
 
-            if (!TryAttachAaaUnitFbx("UnitMeshes/Unit_Orbital_Lifter", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one, teamMats))
-                Part(PrimitiveType.Cube, "Fuselage", new Vector3(0f, 0.42f, 0f), new Vector3(0.52f, 0.36f, 1.45f), bodyMat, _bodyPivot);
+            if (!TryAttachAaaUnitFbx("UnitMeshes/Unit_Orbital_Lifter", _bodyPivot, Vector3.zero, Quaternion.identity, Vector3.one * lifterScale, teamMats))
+                Part(PrimitiveType.Cube, "Fuselage", new Vector3(0f, 0.20f, 0f), new Vector3(0.24f, 0.16f, 0.64f), bodyMat, _bodyPivot);
 
             Transform flamePivot = new GameObject("ThrusterFlamePivot").transform;
             flamePivot.SetParent(_bodyPivot, false);
-            flamePivot.localPosition = new Vector3(0f, 0.40f, -0.94f);
+            flamePivot.localPosition = new Vector3(0f, 0.40f * lifterScale, -0.94f * lifterScale);
             flamePivot.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            flamePivot.localScale = new Vector3(0.24f, 0.02f, 0.24f);
+            flamePivot.localScale = new Vector3(0.11f, 0.02f, 0.11f);
             Part(PrimitiveType.Cylinder, "ThrusterFlame", new Vector3(0f, -1f, 0f), Vector3.one, glowMat, flamePivot);
             _thrusterFlame = flamePivot;
 
-            _muzzlePoint.localPosition = new Vector3(0f, 0.36f, 1.24f);
+            _muzzlePoint.localPosition = new Vector3(0f, 0.16f, 0.54f);
         }
 
         private void BuildBurrowSurfaceMarker(Material glowMat, Material dirtMat)
@@ -1164,7 +1168,8 @@ namespace FactionCommand.Units
             Destroy(ring.GetComponent<Collider>());
             ring.transform.SetParent(transform, false);
             ring.transform.localPosition = new Vector3(0f, 0.02f, 0f);
-            float sz = Profile.footprint == UnitFootprint.SingleHex ? 1.55f : 2.15f;
+            float sz = Profile.unitClass == UnitClass.Infantry ? 0.88f
+                     : (Profile.footprint == UnitFootprint.SingleHex ? 1.12f : 1.48f);
             ring.transform.localScale = new Vector3(sz, 0.02f, sz);
             ring.GetComponent<Renderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit("SelRingMat", col, 0.1f, 0.5f, col * 2.2f);
             ring.SetActive(false);
