@@ -555,18 +555,18 @@ namespace FactionCommand.World
             if ((q == -2 && r == 0) || (q == -1 && r == 0) || (q == -2 && r == 1))
                 return OrbitalObstacleType.None;
 
-            // Guaranteed dramatic nearby Space Junk, Debris Clouds, Asteroids & Derelict Hulks (NO guaranteed ambient satellites!)
-            if ((q == 1 && r == 1) || (q == -3 && r == -1)) return OrbitalObstacleType.DerelictHulk;
-            if ((q == 1 && r == -1) || (q == -3 && r == -2) || (q == 0 && r == 2) || (q == -4 && r == 1)) return OrbitalObstacleType.SpaceJunk;
-            if ((q == 2 && r == 0) || (q == -4 && r == 2) || (q == -1 && r == -2)) return OrbitalObstacleType.DebrisCloud;
-            if ((q == 3 && r == 0) || (q == -5 && r == 0) || (q == 0 && r == 3)) return OrbitalObstacleType.Asteroid;
+            // A few hand-placed landmarks near the start so orbit never looks empty (was 12; trimmed to 4 — too cluttered).
+            if (q == -3 && r == -1) return OrbitalObstacleType.DerelictHulk;
+            if ((q == 1 && r == -1) || (q == -4 && r == 1)) return OrbitalObstacleType.SpaceJunk;
+            if (q == 3 && r == 0) return OrbitalObstacleType.Asteroid;
 
+            // Random orbit clutter: ~12.6% of hexes total (was ~41%, which choked the orbital layer).
             float roll = Hash01(seed, q, r, 1337u);
-            if (roll > 0.994f) return OrbitalObstacleType.Satellite;    // ~0.6% RARE ambient ancient relay satellite
-            if (roll > 0.945f) return OrbitalObstacleType.DerelictHulk; // ~4.9% massive broken warship hulk (avoid!)
-            if (roll > 0.855f) return OrbitalObstacleType.Asteroid;     // ~9.0% orbital asteroid (avoid!)
-            if (roll > 0.735f) return OrbitalObstacleType.DebrisCloud;  // ~12.0% dense shrapnel debris field (avoid!)
-            if (roll > 0.590f) return OrbitalObstacleType.SpaceJunk;    // ~14.5% space junk wreckage (hazardous cover!)
+            if (roll > 0.994f) return OrbitalObstacleType.Satellite;    // ~0.6% rare ambient ancient relay satellite
+            if (roll > 0.979f) return OrbitalObstacleType.DerelictHulk; // ~1.5% massive broken warship hulk (impassable)
+            if (roll > 0.954f) return OrbitalObstacleType.Asteroid;     // ~2.5% orbital asteroid (impassable)
+            if (roll > 0.924f) return OrbitalObstacleType.DebrisCloud;  // ~3.0% shrapnel debris field (impassable)
+            if (roll > 0.874f) return OrbitalObstacleType.SpaceJunk;    // ~5.0% space junk wreckage (passable cover)
             return OrbitalObstacleType.None;
         }
 

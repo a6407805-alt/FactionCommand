@@ -1,5 +1,6 @@
 using UnityEngine;
 using FactionCommand.Factions;
+using FactionCommand.World;
 
 namespace FactionCommand.Units
 {
@@ -65,7 +66,49 @@ namespace FactionCommand.Units
         }
 
         /// <summary>DESIGN GUESS v1 numbers until the 5-phase rules engine and faction weapon profiles drive damage.</summary>
+        /// <summary>
+        /// Weather debuff for an air unit on its current hex. 0 = none, 1 = flying through fair cloud,
+        /// 2 = dark cloud (rain / snow / sand / smog) or an active Hurricane / Tornado within 2 hexes.
+        /// Non-air units always return 0. Air units can always fly through clouds; they just fight worse there.
+        /// </summary>
+        public static int AirWeatherSeverity(TacticalUnitController unit)
+        {
+            if (unit == null || unit.Profile == null || unit.Profile.domainLayer != UnitDomainLayer.Air) return 0;
+            Vector2Int hex = unit.AnchorHex;
+            int sev = 0;
+            WeatherAndWindSystem w = WeatherAndWindSystem.Instance;
+            if (w != null && w.IsActive) sev = w.GetAirCloudSeverity(hex.x, hex.y);
+            NaturalDisasterSystem d = NaturalDisasterSystem.Instance;
+            if (d != null && d.IsStormNear(hex, AirStormRadius)) sev = 2;
+            return sev;
+        }
+
+        public const int AirStormRadius = 2; // GUESS: hexes around a Hurricane / Tornado that count as storm air
+
+        public static string AirWeatherLabel(int severity)
+            => severity >= 2 ? "STORM CLOUD: -1 DMG, -1 SHOT, -40% RANGE, SLOWER AIM"
+             : severity == 1 ? "IN CLOUD: -20% RANGE, SLOWER AIM" : "";
+
         public static ManualWeaponSpec GetManualWeapon(TacticalUnitController unit)
+        {
+            ManualWeaponSpec spec = GetBaseManualWeapon(unit);
+            int sev = AirWeatherSeverity(unit);
+            if (sev >= 1)
+            {
+                // GUESS v1: fair cloud = range x0.8 and slower trigger; dark cloud / storm = also -1 damage and -1 shot.
+                spec.MaxRange *= sev >= 2 ? 0.6f : 0.8f;
+                spec.Cooldown += sev >= 2 ? 0.4f : 0.2f;
+                if (sev >= 2)
+                {
+                    spec.Damage = Mathf.Max(1, spec.Damage - 1);
+                    spec.ShotsPerRound = Mathf.Max(1, spec.ShotsPerRound - 1);
+                }
+                spec.Label += sev >= 2 ? " (STORM CLOUD)" : " (IN CLOUD)";
+            }
+            return spec;
+        }
+
+        private static ManualWeaponSpec GetBaseManualWeapon(TacticalUnitController unit)
         {
             UnitClass cls = unit != null && unit.Profile != null ? unit.Profile.unitClass : UnitClass.Infantry;
             UnitDomainLayer layer = unit != null && unit.Profile != null ? unit.Profile.domainLayer : UnitDomainLayer.Ground;

@@ -50,20 +50,22 @@ namespace FactionCommand.Turns
     ///  - Every unit has its own vision. Commander view is the union of all of a team's units.
     ///  - The higher you are, the further you see: ground units gain range from terrain height, and ridges block
     ///    a ground unit's line of sight; Air and Orbit look down over the terrain.
-    ///  - Infantry keep the standard radius; tanks see 1.5x, air 2x, orbital 5x.
+    ///  - Infantry keep the standard radius (6); tanks see 1.5x, air 2x, orbital 5x. Everything within 2 hexes is always seen.
     ///  - Burrowed (underground) units see nothing on the surface. Their sonar picks up other underground units.
     /// Values marked GUESS are placeholders for the owner to tune.
     /// </summary>
     public static class VisionRules
     {
-        /// <summary>Standard infantry vision in hexes (the radius infantry had before this rework).</summary>
-        public const int StandardRadius = 4;
+        /// <summary>Standard infantry vision in hexes. Owner (2026-12-06): long-range game, reveal much more — raised from 4.</summary>
+        public const int StandardRadius = 6;
+        /// <summary>Hexes this close to a unit are always visible, whatever the terrain in between (owner: show the surrounding hexes).</summary>
+        public const int AlwaysVisibleRadius = 2;
         /// <summary>GUESS: sonar range in hexes for a burrowed unit, through rock, ignoring line of sight.</summary>
         public const int SonarRadius = 6;
         /// <summary>GUESS: a ground unit gains +1 hex of vision for every 2 levels of terrain under it.</summary>
         public const int LevelsPerBonusHex = 2;
         /// <summary>GUESS: eye height above the hex surface, in terrain levels, for line-of-sight checks.</summary>
-        public const float EyeHeightLevels = 1f;
+        public const float EyeHeightLevels = 2f; // raised from 1 so small rises stop hiding everything behind them
 
         // UnitClass values (mirrors FactionCommand.Factions.UnitClass).
         private const int Infantry = 0, Tank = 1, Walker = 2, AirClass = 3, SpaceClass = 4, Naval = 5, Underground = 6;
@@ -142,12 +144,12 @@ namespace FactionCommand.Turns
         /// <summary>
         /// Ground-level line of sight from one hex to another. The viewer's eye sits EyeHeightLevels above its hex;
         /// the target hex's surface must be visible. Any hex in between whose terrain (plus forest/building block)
-        /// rises above the sight line hides what's behind it. Hexes next to you are always visible.
+        /// rises above the sight line hides what's behind it. Hexes within AlwaysVisibleRadius are always visible.
         /// </summary>
         public static bool HasLineOfSight(HexKey from, HexKey to, IVisionMap map)
         {
             int n = HexKey.Distance(from, to);
-            if (n <= 1 || map == null) return true;
+            if (n <= AlwaysVisibleRadius || map == null) return true;
             float eye = Math.Max(0, map.ElevationAt(from)) + EyeHeightLevels;
             float target = Math.Max(0, map.ElevationAt(to));
             for (int i = 1; i < n; i++)

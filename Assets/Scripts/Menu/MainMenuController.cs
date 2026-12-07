@@ -1715,6 +1715,8 @@ namespace FactionCommand.Menu
             if (_unitMetaText != null)
             {
                 string extra = unit.Profile.domainLayer == UnitDomainLayer.Subterranean ? $" · {unit.BurrowDepthLabel}" : "";
+                string airWx = LayerCombatRules.AirWeatherLabel(LayerCombatRules.AirWeatherSeverity(unit));
+                if (!string.IsNullOrEmpty(airWx)) extra += $" · {airWx}";
                 _unitMetaText.text = $"{unit.Profile.domainLayer.ToString().ToUpperInvariant()} · {HexOccupancyGrid.TraversalLimitLabel(unit.Profile)}{extra}";
             }
             if (_btnUnitFire != null)

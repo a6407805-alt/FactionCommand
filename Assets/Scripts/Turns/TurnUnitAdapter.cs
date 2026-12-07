@@ -101,6 +101,10 @@ namespace FactionCommand.Turns
                 case UnitClass.Underground: w.muzzleSpeed = 60f;  w.drag = 0.10f; w.windupSeconds = 1.0f; break;
                 default:                    w.muzzleSpeed = 140f; w.drag = 0.08f; w.windupSeconds = 0.6f; break; // rifle burst
             }
+
+            // Air units aim slower inside cloud (GUESS: +0.3 s fair cloud, +0.6 s dark cloud or storm), so they fire later in the timeline.
+            int airWeather = LayerCombatRules.AirWeatherSeverity(u);
+            if (airWeather > 0) w.windupSeconds += airWeather >= 2 ? 0.6f : 0.3f;
             return w;
         }
 
