@@ -33,7 +33,7 @@ internal static class Program
         Run("Ground units can't hit orbit", OrbitRule);
         Run("Still-air aim assist lands on target with no wind", AimAssist);
         Run("Start picks too close must re-pick", StartPicks);
-        Run("Vision radius: infantry 4, tank 1.5x, air 2x, orbit 5x, burrowed blind", VisionRadii);
+        Run("Vision radius: infantry 6, tank 1.5x, air 2x, orbit 5x, burrowed blind", VisionRadii);
         Run("Higher ground sees further", VisionHeight);
         Run("A ridge blocks a ground unit's line of sight but not an air unit's", VisionRidge);
         Run("Sonar hears burrowed units; eyes don't", VisionSonar);
@@ -325,25 +325,25 @@ internal static class Program
     private static void VisionRadii()
     {
         var map = new FlatVisionMap();
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 4, "infantry should see 4");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 1), map) == 6, "tank should see 6 (1.5x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air should see 8 (2x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit should see 20 (5x)");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0, layer: SimLayer.Space), map) == 20, "a lifter in orbit sees like orbit");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 6, "infantry should see 6");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 1), map) == 9, "tank should see 9 (1.5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 12, "air should see 12 (2x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 30, "orbit should see 30 (5x)");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0, layer: SimLayer.Space), map) == 30, "a lifter in orbit sees like orbit");
         Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map) == 0, "burrowed should be blind");
         Check(VisionRules.VisibleHexes(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: true), map).Count == 0, "burrowed sees no hexes");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: false), map) == 4, "surfaced mole sees like infantry");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 6, layer: SimLayer.Subterranean, burrowed: false), map) == 6, "surfaced mole sees like infantry");
         map.WeatherPenalty = 2;
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 2, "weather cuts infantry to 2");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 20, "orbit ignores weather");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 0), map) == 4, "weather cuts infantry to 4");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 4, layer: SimLayer.Space), map) == 30, "orbit ignores weather");
     }
 
     private static void VisionHeight()
     {
         var map = new FlatVisionMap();
         map.Elevation[new HexKey(0, 0)] = 6;
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0), map) == 7, "infantry on Lv 6 should see 4 + 3");
-        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 8, "air gets no extra from the ground under it");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0), map) == 9, "infantry on Lv 6 should see 6 + 3");
+        Check(VisionRules.Radius(Eye(1, 0, 0, 0, unitClass: 3, layer: SimLayer.Air), map) == 12, "air gets no extra from the ground under it");
     }
 
     private static void VisionRidge()
@@ -360,6 +360,9 @@ internal static class Program
         var forest = new FlatVisionMap();
         forest.Blocks[new HexKey(2, 0)] = 2;
         Check(!VisionRules.HasLineOfSight(new HexKey(0, 0), target, forest), "a building blocks sight on flat ground");
+        var wall = new FlatVisionMap();
+        wall.Elevation[new HexKey(1, 0)] = 9;
+        Check(VisionRules.VisibleHexes(Eye(3, 0, 0, 0), wall).Contains(new HexKey(2, 0)), "hexes within 2 are always visible, even behind a cliff");
     }
 
     private static void VisionSonar()
@@ -380,7 +383,7 @@ internal static class Program
     {
         var env = new BattleEnvironment();
         var map = new FlatVisionMap();
-        // Sniper at (0,0), target at (8,0): beyond the sniper's own 4-hex sight.
+        // Sniper at (0,0), target at (8,0): beyond the sniper's own 6-hex sight.
         SimUnit sniper = Unit(1, 0, 0, 0, SniperRifle(), name: "Sniper");
         SimUnit target = Unit(10, 1, 8, 0, Rifle(), name: "Target");
         var r = new SimultaneousTurnResolver(new[] { sniper, target }, new[] { Plan(1, ShootAt(sniper, target, env)) }, env, Ground, Pos, 7) { Vision = map };

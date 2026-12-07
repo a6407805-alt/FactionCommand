@@ -372,6 +372,20 @@ namespace FactionCommand.World
             }
         }
 
+        /// <summary>
+        /// How badly the cloud deck over this hex hampers air units: 0 = open sky, 1 = fair (white) cloud,
+        /// 2 = dark cloud (rain, snow, sand or smog cloud). Air units can fly through either, with a debuff.
+        /// </summary>
+        public int GetAirCloudSeverity(int q, int r)
+        {
+            switch (GetHexCloudType(q, r))
+            {
+                case HexCloudType.None:      return 0;
+                case HexCloudType.FairCloud: return 1;
+                default:                     return 2;
+            }
+        }
+
         public LocalTileWeather GetLocalTileWeather(int q, int r)
         {
             switch (GetHexCloudType(q, r))

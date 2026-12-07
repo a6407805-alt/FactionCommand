@@ -40,7 +40,8 @@ namespace FactionCommand.World
         public bool FogEnabled { get; private set; } = true;
 
         /// <summary>GUESS: per-unit view is the default; [V] or the HUD VIEW button switches to Commander.</summary>
-        public FogViewMode ViewMode { get; private set; } = FogViewMode.Unit;
+        // Commander view (all friendly units combined) by default: Unit view on its own hid most of the board.
+        public FogViewMode ViewMode { get; private set; } = FogViewMode.Commander;
 
         /// <summary>The friendly unit whose own fog is shown (null = Commander view is shown).</summary>
         public TacticalUnitController ViewedUnit { get; private set; }
