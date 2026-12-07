@@ -418,6 +418,41 @@ namespace FactionCommand.Turns
             return AddOrder(order, $"{builder.DisplayName}: BUILD {spec.label} at ({site.x}, {site.y})  ·  {spec.woodCost}W {spec.stoneCost}S {spec.goldCost}G  ·  {spec.buildTurns} turns");
         }
 
+        public bool QueueLayRoad(TacticalUnitController unit, Vector2Int site)
+        {
+            if (!CanOrder(unit, out string why)) { Feedback(why); return false; }
+            if (Phase == TurnLoopPhase.RedoPrompt) { Feedback("Redo with a move or an attack, or HOLD."); return false; }
+            if (!InfiniteHexWorld.CanLayRoads(unit)) { Feedback($"{unit.DisplayName} cannot lay roads."); return false; }
+            BaseBuildingSystem bases = _world != null ? _world.Bases : null;
+            if (bases == null) return false;
+
+            Vector2Int from = unit.AnchorHex;
+            TurnOrder plannedMove = _myOrders.Find(o => o.unitId == unit.UnitId && o.kind == TurnOrderKind.Move && o.path != null && o.path.Count > 0);
+            if (plannedMove != null) from = TurnUnitAdapter.ToHex(plannedMove.path[plannedMove.path.Count - 1]);
+
+            bool isRl = InfiniteHexWorld.IsRoadLayer(unit), isB = InfiniteHexWorld.IsBuilder(unit);
+            if (!bases.CanLayRoad(unit.TeamId, site, from, isRl, isB, unit.VeterancyRank >= 3, out RoadTier target, out int stoneCost, out int turns, out string reason))
+            { Feedback($"CAN'T LAY ROAD: {reason}"); return false; }
+            _myOrders.RemoveAll(o => o.unitId == unit.UnitId && o.kind == TurnOrderKind.LayRoad);
+            var order = new TurnOrder { orderId = NextOrderId(), playerId = LocalPlayerId, unitId = unit.UnitId, kind = TurnOrderKind.LayRoad, buildingType = (int)target, buildSite = TurnUnitAdapter.ToKey(site) };
+            return AddOrder(order, $"{unit.DisplayName}: LAY {target} at ({site.x}, {site.y}) (-{stoneCost} Stone · {turns}T)");
+        }
+
+        public bool QueueRaidRoad(TacticalUnitController unit, Vector2Int site)
+        {
+            if (!CanOrder(unit, out string why)) { Feedback(why); return false; }
+            if (Phase == TurnLoopPhase.RedoPrompt) { Feedback("Redo with a move or an attack, or HOLD."); return false; }
+            BaseBuildingSystem bases = _world != null ? _world.Bases : null;
+            if (bases == null) return false;
+            Vector2Int from = unit.AnchorHex;
+            TurnOrder plannedMove = _myOrders.Find(o => o.unitId == unit.UnitId && o.kind == TurnOrderKind.Move && o.path != null && o.path.Count > 0);
+            if (plannedMove != null) from = TurnUnitAdapter.ToHex(plannedMove.path[plannedMove.path.Count - 1]);
+            if (HexMath.HexDistance(from, site) > 1) { Feedback("Unit must stand on or adjacent to the road to raid it."); return false; }
+            _myOrders.RemoveAll(o => o.unitId == unit.UnitId && o.kind == TurnOrderKind.RaidRoad);
+            var order = new TurnOrder { orderId = NextOrderId(), playerId = LocalPlayerId, unitId = unit.UnitId, kind = TurnOrderKind.RaidRoad, buildSite = TurnUnitAdapter.ToKey(site) };
+            return AddOrder(order, $"{unit.DisplayName}: RAID ROAD at ({site.x}, {site.y})");
+        }
+
         /// <summary>Click-to-fire on an enemy: aim assist accounts for drop in still air; the wind still pushes the round.</summary>
         public bool QueueShootAt(TacticalUnitController shooter, TacticalUnitController target)
         {
@@ -952,6 +987,14 @@ namespace FactionCommand.Turns
                 _world.Bases.StartConstruction(u.TeamId, (BaseBuildingType)ev.intValue, TurnUnitAdapter.ToHex(ev.hex),
                     InfiniteHexWorld.IsCombatEngineer(u), u.VeterancyRank >= 3, out _);
             }
+            else if (ev.kind == ResolutionEventKind.RoadStarted && u != null && _world.Bases != null)
+            {
+                _world.Bases.StartLayRoad(u.TeamId, TurnUnitAdapter.ToHex(ev.hex), InfiniteHexWorld.IsRoadLayer(u), InfiniteHexWorld.IsBuilder(u), u.VeterancyRank >= 3, out _);
+            }
+            else if (ev.kind == ResolutionEventKind.RoadDamaged && _world.Bases != null)
+            {
+                _world.Bases.DamageRoadAt(TurnUnitAdapter.ToHex(ev.hex), Mathf.Max(1, ev.amount), out _);
+            }
         }
 
         private IEnumerator PlayEvent(ResolutionEvent ev)
@@ -1044,6 +1087,20 @@ namespace FactionCommand.Turns
                     _world.Bases.StartConstruction(u.TeamId, (BaseBuildingType)ev.intValue, TurnUnitAdapter.ToHex(ev.hex),
                         InfiniteHexWorld.IsCombatEngineer(u), u.VeterancyRank >= 3, out string msg);
                     if (u.TeamId == LocalTeamId) Feedback(msg);
+                    break;
+                }
+                case ResolutionEventKind.RoadStarted:
+                {
+                    if (u == null || _world.Bases == null) break;
+                    _world.Bases.StartLayRoad(u.TeamId, TurnUnitAdapter.ToHex(ev.hex), InfiniteHexWorld.IsRoadLayer(u), InfiniteHexWorld.IsBuilder(u), u.VeterancyRank >= 3, out string rMsg);
+                    if (u.TeamId == LocalTeamId) Feedback(rMsg);
+                    break;
+                }
+                case ResolutionEventKind.RoadDamaged:
+                {
+                    if (_world.Bases == null) break;
+                    if (_world.Bases.DamageRoadAt(TurnUnitAdapter.ToHex(ev.hex), Mathf.Max(1, ev.amount), out string dmgMsg))
+                        Feedback(dmgMsg);
                     break;
                 }
             }

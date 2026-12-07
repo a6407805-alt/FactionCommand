@@ -191,6 +191,8 @@ namespace FactionCommand.Turns
                 case TurnOrderKind.Stance: return 0;
                 case TurnOrderKind.ShiftLayer: return 1;
                 case TurnOrderKind.Build: return 3; // after every move, so a builder can walk to the site and build the same turn
+                case TurnOrderKind.LayRoad: return 4;
+                case TurnOrderKind.RaidRoad: return 4;
                 default: return 2;
             }
         }
@@ -282,6 +284,24 @@ namespace FactionCommand.Turns
                     ev.intValue = o.buildingType;
                     BaseBuildingSpec spec = BaseBuildingRules.Spec((BaseBuildingType)o.buildingType);
                     ev.text = $"{u.name} starts a {(spec != null ? spec.label : "BUILDING")} at {o.buildSite}";
+                    return true;
+                }
+                case TurnOrderKind.LayRoad:
+                {
+                    if (HexKey.Distance(u.hex, o.buildSite) > BaseBuildingRules.BuilderReach) { Cancel(o, u, "road unit is out of reach of the site"); return true; }
+                    var ev = Add(ResolutionEventKind.RoadStarted, u, o);
+                    ev.hex = o.buildSite;
+                    ev.intValue = o.buildingType;
+                    ev.text = $"{u.name} lays road at {o.buildSite}";
+                    return true;
+                }
+                case TurnOrderKind.RaidRoad:
+                {
+                    if (HexKey.Distance(u.hex, o.buildSite) > BaseBuildingRules.BuilderReach) { Cancel(o, u, "too far to raid road"); return true; }
+                    var ev = Add(ResolutionEventKind.RoadDamaged, u, o);
+                    ev.hex = o.buildSite;
+                    ev.amount = Tuning != null ? Tuning.RoadRaidDamage : 6;
+                    ev.text = $"{u.name} raids enemy supply road at {o.buildSite}!";
                     return true;
                 }
             }

@@ -403,11 +403,10 @@ namespace FactionCommand.World
                 return false;
             }
 
-            int popUsed = bases.GetCurrentPop(teamId, world.Units);
-            int popCap = bases.GetPopCap(teamId);
-            if (popUsed + spec.popCost > popCap)
+            PopCapSnapshot popSnap = bases.GetPopSnapshot(teamId, world.Units);
+            if (!PopulationCapRules.CanAddUnit(popSnap, spec.roleTag, spec.popCost, out string popReason))
             {
-                feedback = $"POPULATION CAP FULL ({popUsed}/{popCap} — {spec.displayName} needs {spec.popCost}). Build or upgrade Houses!";
+                feedback = popReason;
                 return false;
             }
 
@@ -436,7 +435,7 @@ namespace FactionCommand.World
             _teamRp[teamId] = rp - spec.costRp;
             bases.TrySpendResources(teamId, spec.woodCost, spec.stoneCost, spec.goldCost);
             OnEconomyOrScoreChanged?.Invoke();
-            feedback = $"PRODUCED {spec.displayName} AT ({spawned.AnchorHex.x},{spawned.AnchorHex.y}) (-{spec.costRp} RP · POP {popUsed + spec.popCost}/{popCap})!";
+            feedback = $"PRODUCED {spec.displayName} AT ({spawned.AnchorHex.x},{spawned.AnchorHex.y}) (-{spec.costRp} RP · POP {popSnap.totalUsed + spec.popCost}/{popSnap.effectiveTotalCap})!";
             return true;
         }
 
@@ -523,9 +522,8 @@ namespace FactionCommand.World
             string popStr = "";
             if (BaseBuildingSystem.Instance != null && InfiniteHexWorld.Instance != null)
             {
-                int used = BaseBuildingSystem.Instance.GetCurrentPop(localTeamId, InfiniteHexWorld.Instance.Units);
-                int cap = BaseBuildingSystem.Instance.GetPopCap(localTeamId);
-                popStr = $"   |   POP: {used}/{cap}";
+                PopCapSnapshot ps = BaseBuildingSystem.Instance.GetPopSnapshot(localTeamId, InfiniteHexWorld.Instance.Units);
+                popStr = $"   |   POP {ps.totalUsed}/{ps.effectiveTotalCap} (C:{ps.combatSupportUsed}/{ps.combatSupportMax} L:{ps.logisticsEngUsed}/{ps.logisticsEngMax} B:{ps.buildersUsed}/{ps.buildersMax})";
             }
             return $"VP: YOU {GetVp(localTeamId)}/{TargetVp} · ENEMY {GetVp(enemyTeam)}/{TargetVp}   |   HQ: {myHq}/{myHqMax} vs {enHq}/{enHqMax}   |   RP: {GetRp(localTeamId)} (+{GetLastIncome(localTeamId)}/T · {bldCount} BLD){popStr}   |   COMBAT: {rulesTag}";
         }

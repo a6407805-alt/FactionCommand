@@ -271,11 +271,11 @@ namespace FactionCommand.Turns
             B(BaseBuildingType.Workshop, "WORKSHOP", BuildingCategory.Extractor, 30, 20, 0, 3, 2, 2, ResourceKind.Production, 10, false, false, false, 0, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_LumberMill", "Works plains/grass for extra Production (RP)."),
             B(BaseBuildingType.Outpost, "OUTPOST", BuildingCategory.Extractor, 40, 40, 10, 3, 4, 0, ResourceKind.None, 0, false, false, false, 0, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_Def_Watchtower", "Claims a wide ring of territory."),
 
-            // 4-Tier Houses (Tent -> Basic -> Nicer -> Skyscraper, pop cap increases faster each tier)
-            B(BaseBuildingType.HouseTent, "TENT (HOUSE T1)", BuildingCategory.House, 25, 0, 0, 1, 1, 0, ResourceKind.None, 0, false, false, false, 2, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T1_Tent", "+2 Pop Cap (wood)."),
-            B(BaseBuildingType.HouseBasic, "BASIC HOUSE (T2)", BuildingCategory.House, 40, 25, 0, 2, 1, 0, ResourceKind.None, 0, false, false, false, 5, BaseBuildingType.HouseTent, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T2_Basic", "Upgrades Tent -> +5 Pop Cap."),
-            B(BaseBuildingType.HouseNicer, "NICER HOUSE (T3)", BuildingCategory.House, 35, 70, 10, 2, 1, 0, ResourceKind.None, 0, false, false, false, 9, BaseBuildingType.HouseBasic, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T3_Nicer", "Upgrades Basic -> +9 Pop Cap."),
-            B(BaseBuildingType.HouseSkyscraper, "SKYSCRAPER (T4)", BuildingCategory.House, 30, 110, 50, 3, 2, 0, ResourceKind.None, 0, false, false, false, 15, BaseBuildingType.HouseNicer, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T4_Skyscraper", "Upgrades Nicer -> +15 Pop Cap."),
+            // 4-Tier Houses (Tent -> Basic -> Nicer -> Skyscraper, pop cap increases faster each tier toward 250 ceiling)
+            B(BaseBuildingType.HouseTent, "TENT (HOUSE T1)", BuildingCategory.House, 25, 0, 0, 1, 1, 0, ResourceKind.None, 0, false, false, false, 10, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T1_Tent", "+10 Pop Cap (wood)."),
+            B(BaseBuildingType.HouseBasic, "BASIC HOUSE (T2)", BuildingCategory.House, 40, 25, 0, 2, 1, 0, ResourceKind.None, 0, false, false, false, 25, BaseBuildingType.HouseTent, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T2_Basic", "Upgrades Tent -> +25 Pop Cap."),
+            B(BaseBuildingType.HouseNicer, "NICER HOUSE (T3)", BuildingCategory.House, 35, 70, 10, 2, 1, 0, ResourceKind.None, 0, false, false, false, 45, BaseBuildingType.HouseBasic, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T3_Nicer", "Upgrades Basic -> +45 Pop Cap."),
+            B(BaseBuildingType.HouseSkyscraper, "SKYSCRAPER (T4)", BuildingCategory.House, 30, 110, 50, 3, 2, 0, ResourceKind.None, 0, false, false, false, 80, BaseBuildingType.HouseNicer, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_House_T4_Skyscraper", "Upgrades Nicer -> +80 Pop Cap."),
 
             // 7 Production Facilities (one per branch)
             B(BaseBuildingType.Barracks, "BARRACKS", BuildingCategory.Production, 50, 30, 10, 2, 2, 0, ResourceKind.None, 0, false, false, false, 0, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "RosterMeshes/Buildings/Bld_Barracks", "Trains the 6 armed Infantry types."),
@@ -409,23 +409,25 @@ namespace FactionCommand.Turns
         {
             tuning ??= BalanceTuning.Default;
             int cap = Math.Max(1, tuning.BasePopCap);
-            if (buildings == null) return cap;
-            foreach (PlacedBuilding b in buildings)
+            if (buildings != null)
             {
-                if (b == null || b.teamId != teamId || !b.Complete) continue;
-                switch (b.type)
+                foreach (PlacedBuilding b in buildings)
                 {
-                    case BaseBuildingType.HouseTent: cap += tuning.HouseTentPopBonus; break;
-                    case BaseBuildingType.HouseBasic: cap += tuning.HouseBasicPopBonus; break;
-                    case BaseBuildingType.HouseNicer: cap += tuning.HouseNicerPopBonus; break;
-                    case BaseBuildingType.HouseSkyscraper: cap += tuning.HouseSkyscraperPopBonus; break;
-                    default:
-                        BaseBuildingSpec s = Spec(b.type);
-                        if (s != null && s.popCapBonus > 0) cap += s.popCapBonus;
-                        break;
+                    if (b == null || b.teamId != teamId || !b.Complete) continue;
+                    switch (b.type)
+                    {
+                        case BaseBuildingType.HouseTent: cap += tuning.HouseTentPopBonus; break;
+                        case BaseBuildingType.HouseBasic: cap += tuning.HouseBasicPopBonus; break;
+                        case BaseBuildingType.HouseNicer: cap += tuning.HouseNicerPopBonus; break;
+                        case BaseBuildingType.HouseSkyscraper: cap += tuning.HouseSkyscraperPopBonus; break;
+                        default:
+                            BaseBuildingSpec s = Spec(b.type);
+                            if (s != null && s.popCapBonus > 0) cap += s.popCapBonus;
+                            break;
+                    }
                 }
             }
-            return cap;
+            return Math.Min(Math.Max(1, tuning.MaxTotalPopCap), cap);
         }
 
         public static ResourceIncome ComputeIncome(int teamId, IEnumerable<PlacedBuilding> buildings, Dictionary<HexKey, int> territory, Func<HexKey, ResourceKind> resourceAt)

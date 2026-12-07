@@ -310,6 +310,28 @@ namespace FactionCommand.World
                         AddHexTopCap(verts, norms, uvs, tris[MatSandWall], center, topY + 0.025f, HexMath.HexRadius * 0.32f);
                     }
 
+                    // 3D Road & Highway Network (connected road arms between adjacent road hexes!)
+                    if (tile.RoadTier > 0 && !isFlatWater)
+                    {
+                        int roadMat = tile.RoadTier == 2 ? MatSteelDark : (tile.RoadTier == 3 ? MatTunnelEarth : MatSandbagTan);
+                        AddHexTopCap(verts, norms, uvs, tris[roadMat], center, topY + 0.024f, HexMath.HexRadius * 0.44f);
+                        if (tile.RoadTier == 2)
+                            AddHexTopCap(verts, norms, uvs, tris[MatHazardYellow], center, topY + 0.029f, HexMath.HexRadius * 0.14f);
+                        for (int dirIdx = 0; dirIdx < 6; dirIdx++)
+                        {
+                            Vector2Int nbCoord = new Vector2Int(q, r) + HexMath.AxialDirections[dirIdx];
+                            HexTileData nbTile = HexMath.SampleTile(seed, preset, nbCoord.x, nbCoord.y);
+                            if (nbTile.RoadTier <= 0) continue;
+                            Vector3 nbWorld = HexMath.HexToWorld(nbCoord.x, nbCoord.y, topY);
+                            Vector3 dir3 = (new Vector3(nbWorld.x - center.x, 0f, nbWorld.z - center.z)).normalized;
+                            Vector3 side3 = new Vector3(-dir3.z, 0f, dir3.x) * 0.24f;
+                            Vector3 edgeMid = new Vector3(center.x, topY + 0.024f, center.z) + dir3 * (HexMath.HexRadius * 0.86f);
+                            Vector3 hub = new Vector3(center.x, topY + 0.024f, center.z);
+                            AddQuad(verts, norms, uvs, tris[roadMat],
+                                hub - side3, hub + side3, edgeMid + side3, edgeMid - side3);
+                        }
+                    }
+
                     // Underground tunneling borehole mound left behind by burrowing units!
                     if (tile.HasTunnelMound)
                     {

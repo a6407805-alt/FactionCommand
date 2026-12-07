@@ -59,6 +59,8 @@ internal static class Program
         Run("Veterancy 3 ranks: cost-scaled thresholds, no rank farming, Rank-3 perks", VeterancyProgressionAndPerks);
         Run("Fog-limited replay filter & end-of-turn combat log hide unseen enemy actions", ReplayAndCombatLogFiltering);
         Run("Orbital fuel burn, Airfield refuel, permanent satellite & Space Station crash countdown", OrbitalFuelAndStationCrash);
+        Run("Roads network: Builder & Road-Layer build/upgrade, speed bonus, raid & blast damage", RoadsNetworkRulesTest);
+        Run("Population cap split: 250 total, 200 Combat/Support, 50 Logistics/Eng, 10 Builder cap", SplitPopCapTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -503,7 +505,7 @@ internal static class Program
         Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.Shipyard).Count == 7, "7 Shipyard ships");
         Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.OrbitalBay).Count == 6, "6 Orbital Bay units");
         var logistics = RosterCatalogRules.UnitsForBuilding(BaseBuildingType.LogisticsBay);
-        Check(logistics.Count == 12, "12 Logistics Bay unarmed haulers");
+        Check(logistics.Count == 13, "13 Logistics Bay unarmed haulers");
         Check(logistics.All(u => !u.canFireWeapon), "ALL Logistics Bay units must have canFireWeapon = false");
         Check(RosterCatalogRules.UnitsForBuilding(BaseBuildingType.SupportBay).Count == 8, "8 Support Bay units");
         Check(RosterCatalogRules.All.All(u => !u.id.Contains("sapper") && !u.id.Contains("tunnel_guard")), "cut underground roles omitted");
@@ -671,5 +673,92 @@ internal static class Program
             if (cNow) { crashed = true; break; }
         }
         Check(crashed && station.crashed, "unsupplied Space Station counts down and crashes onto terrain");
+    }
+
+    private static void RoadsNetworkRulesTest()
+    {
+        var stock = new ResourceStock(100, 100, 100);
+        var site = new HexKey(2, 0);
+        var unitHex = new HexKey(1, 0);
+        RoadTileRecord road = null;
+
+        // Builder lays T1 (10S, 2T)
+        Check(RoadNetworkRules.CanLayRoad(0, site, unitHex, false, true, false, stock, true, road, BalanceTuning.Default, out RoadTier tB, out int cB, out int nB, out _), "Builder can lay T1 road");
+        Check(tB == RoadTier.DirtRoad && cB == 10 && nB == 2, $"Builder cost/turns = {cB}S/{nB}T");
+        // Builder cannot upgrade completed T1 -> T2
+        var doneT1 = new RoadTileRecord { hex = site, ownerTeamId = 0, tier = RoadTier.DirtRoad, targetTier = RoadTier.DirtRoad, turnsLeft = 0, hp = 6, maxHp = 6 };
+        Check(!RoadNetworkRules.CanLayRoad(0, site, unitHex, false, true, false, stock, true, doneT1, BalanceTuning.Default, out _, out _, out _, out _), "Builder cannot upgrade T1 -> T2");
+
+        // Road-Layer lays T1 cheaper/faster (6S, 1T), and upgrades T1 -> T2 (10S, 1T), and Rank-3 perk lowers stone cost by 40%
+        Check(RoadNetworkRules.CanLayRoad(0, site, unitHex, true, false, false, stock, true, null, BalanceTuning.Default, out RoadTier tR1, out int cR1, out int nR1, out _), "Road-Layer lays T1");
+        Check(tR1 == RoadTier.DirtRoad && cR1 == 6 && nR1 == 1, $"Road-Layer T1 = {cR1}S/{nR1}T");
+        Check(RoadNetworkRules.CanLayRoad(0, site, unitHex, true, false, false, stock, true, doneT1, BalanceTuning.Default, out RoadTier tR2, out int cR2, out int nR2, out _), "Road-Layer upgrades T1->T2");
+        Check(tR2 == RoadTier.PavedHighway && cR2 == 10 && nR2 == 1, $"Road-Layer T2 = {cR2}S/{nR2}T");
+        Check(RoadNetworkRules.CanLayRoad(0, site, unitHex, true, false, true, stock, true, doneT1, BalanceTuning.Default, out _, out int cPerk, out int nPerk, out _), "Rank-3 perk Road-Layer");
+        Check(cPerk < cR2 && nPerk == 1, $"Rank-3 perk reduces stone cost ({cPerk} < {cR2})");
+
+        // Advance construction -> T2 Highway finished, check step costs, then damage -> Damaged -> None
+        var underWork = new RoadTileRecord { hex = site, ownerTeamId = 0, tier = RoadTier.DirtRoad, targetTier = RoadTier.PavedHighway, turnsLeft = 1, hp = 6, maxHp = 6 };
+        var completedRoads = RoadNetworkRules.AdvanceRoadConstruction(new[] { underWork }, BalanceTuning.Default);
+        Check(completedRoads.Count == 1 && underWork.tier == RoadTier.PavedHighway && underWork.hp == BalanceTuning.Default.RoadT2MaxHp, "Road-Layer T2 upgrade completes in 1 turn");
+        Check(RoadNetworkRules.MovementStepCost(RoadTier.DirtRoad, BalanceTuning.Default) == 0.50f, "T1 step cost = 0.50");
+        Check(RoadNetworkRules.MovementStepCost(RoadTier.PavedHighway, BalanceTuning.Default) == 0.35f, "T2 step cost = 0.35");
+        Check(RoadNetworkRules.MovementStepCost(RoadTier.Damaged, BalanceTuning.Default) == 1.15f, "Damaged road slows movement");
+
+        Check(RoadNetworkRules.DamageRoad(underWork, BalanceTuning.Default.RoadT2MaxHp, BalanceTuning.Default) && underWork.tier == RoadTier.Damaged, "Raid/blast drops Paved Highway to Damaged");
+        Check(RoadNetworkRules.DamageRoad(underWork, 6, BalanceTuning.Default) && underWork.tier == RoadTier.None, "Second hit clears damaged road completely");
+
+        // Resolver LayRoad + RaidRoad orders
+        var env = new BattleEnvironment();
+        SimUnit roadLayer = Unit(1, 0, 1, 0, Rifle(), name: "Road-Layer");
+        SimUnit raider = Unit(2, 1, 3, 0, Rifle(), name: "Raider");
+        var layOrder = new TurnOrder { orderId = _oid++, playerId = 1, unitId = 1, kind = TurnOrderKind.LayRoad, buildSite = new HexKey(2, 0) };
+        var raidOrder = new TurnOrder { orderId = _oid++, playerId = 2, unitId = 2, kind = TurnOrderKind.RaidRoad, buildSite = new HexKey(2, 0) };
+        var res = new SimultaneousTurnResolver(new[] { roadLayer, raider }, new[] { Plan(1, layOrder), Plan(2, raidOrder) }, env, Ground, Pos, 7);
+        Check(res.Run() == ResolveStatus.Complete, "LayRoad & RaidRoad resolve cleanly");
+        Check(res.Events.Any(e => e.kind == ResolutionEventKind.RoadStarted && e.hex == new HexKey(2, 0)), "RoadStarted event emitted");
+        Check(res.Events.Any(e => e.kind == ResolutionEventKind.RoadDamaged && e.hex == new HexKey(2, 0)), "RoadDamaged event emitted");
+    }
+
+    private static void SplitPopCapTest()
+    {
+        var buildings = new List<PlacedBuilding>();
+        int baseCap = PopulationCapRules.ComputeEffectiveTotalCap(0, buildings, BalanceTuning.Default);
+        Check(baseCap == 30, $"Base pop cap = {baseCap}");
+
+        buildings.Add(new PlacedBuilding { teamId = 0, type = BaseBuildingType.HouseSkyscraper, hex = new HexKey(0, 0), turnsLeft = 0 }); // +80 -> 110
+        buildings.Add(new PlacedBuilding { teamId = 0, type = BaseBuildingType.HouseSkyscraper, hex = new HexKey(1, 0), turnsLeft = 0 }); // +80 -> 190
+        buildings.Add(new PlacedBuilding { teamId = 0, type = BaseBuildingType.HouseSkyscraper, hex = new HexKey(2, 0), turnsLeft = 0 }); // +80 -> 270 -> clamped 250!
+        int capped = PopulationCapRules.ComputeEffectiveTotalCap(0, buildings, BalanceTuning.Default);
+        Check(capped == 250, $"House-scaled pop cap ceiling clamped at 250 (got {capped})");
+
+        // Pool limits: Combat/Support max 200, Logistics/Eng max 50, Builder max 10
+        var snapFullCombat = new PopCapSnapshot
+        {
+            totalUsed = 200, effectiveTotalCap = 250, hardTotalCeiling = 250,
+            combatSupportUsed = 200, combatSupportMax = 200,
+            logisticsEngUsed = 0, logisticsEngMax = 50, buildersUsed = 0, buildersMax = 10
+        };
+        Check(!PopulationCapRules.CanAddUnit(snapFullCombat, UnitRoleTag.Combat, 1, out _), "Combat pool hard-capped at 200");
+        Check(PopulationCapRules.CanAddUnit(snapFullCombat, UnitRoleTag.Logistics, 1, out _), "Logistics pool still open when Combat at 200");
+
+        var snapFullLog = new PopCapSnapshot
+        {
+            totalUsed = 50, effectiveTotalCap = 250, hardTotalCeiling = 250,
+            combatSupportUsed = 0, combatSupportMax = 200,
+            logisticsEngUsed = 50, logisticsEngMax = 50, buildersUsed = 1, buildersMax = 10
+        };
+        Check(!PopulationCapRules.CanAddUnit(snapFullLog, UnitRoleTag.Logistics, 1, out _), "Logistics+Eng pool hard-capped at 50");
+        Check(!PopulationCapRules.CanAddUnit(snapFullLog, UnitRoleTag.Builder, 1, out _), "Builder also blocked when Logistics+Eng at 50");
+        Check(PopulationCapRules.CanAddUnit(snapFullLog, UnitRoleTag.Support, 1, out _), "Combat/Support still open when Logistics at 50");
+
+        var snapMaxBuilders = new PopCapSnapshot
+        {
+            totalUsed = 20, effectiveTotalCap = 250, hardTotalCeiling = 250,
+            combatSupportUsed = 10, combatSupportMax = 200,
+            logisticsEngUsed = 10, logisticsEngMax = 50, buildersUsed = 10, buildersMax = 10
+        };
+        Check(!PopulationCapRules.CanAddUnit(snapMaxBuilders, UnitRoleTag.Builder, 1, out _), "Builders hard-capped at 10");
+        Check(PopulationCapRules.CanAddUnit(snapMaxBuilders, UnitRoleTag.Logistics, 1, out _), "Non-builder Logistics allowed at 10 Builders");
     }
 }

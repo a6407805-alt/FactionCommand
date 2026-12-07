@@ -95,6 +95,14 @@ namespace FactionCommand.World
             List<BlastHexChange> changes = ComputeImpact(seed, preset, hex, tier, salt);
             HashSet<Vector2Int> chunks = ApplyChanges(changes);
             if (world != null && chunks.Count > 0) world.RebuildChunksAndUnits(chunks);
+            if (world != null && world.Bases != null)
+            {
+                int dmg = tier >= BlastTier.Orbital ? 12 : (tier >= BlastTier.Artillery ? 8 : 5);
+                int r = RadiusFor(tier);
+                for (int dq = -r; dq <= r; dq++)
+                    for (int dr = Mathf.Max(-r, -dq - r); dr <= Mathf.Min(r, -dq + r); dr++)
+                        world.Bases.DamageRoadAt(new Vector2Int(hex.x + dq, hex.y + dr), dmg, out _);
+            }
             return changes;
         }
 

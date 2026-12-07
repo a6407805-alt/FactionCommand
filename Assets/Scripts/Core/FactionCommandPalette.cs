@@ -62,8 +62,8 @@ namespace FactionCommand.Core
         public static readonly Color HexPineLight   = Hex("#5CA032");
         public static readonly Color HexTreeTrunk   = Hex("#4E3722");
         public static readonly Color HexForestBase  = Hex("#1E5D50");
-        public static readonly Color HexRavineFloor = Hex("#1A171C");
-        public static readonly Color HexRavineWall  = Hex("#2C2630");
+        public static readonly Color HexRavineFloor = Hex("#947B63");
+        public static readonly Color HexRavineWall  = Hex("#B0825A");
         public static readonly Color HexDuneGold    = Hex("#D8A85A");
         public static readonly Color HexDeepOcean   = Hex("#0E3056");
         public static readonly Color HexSwampTop    = Hex("#3B5232");

@@ -72,7 +72,9 @@ namespace FactionCommand.Turns
         Shoot = 3,
         Grenade = 4,
         Hold = 5,
-        Build = 6   // a Builder starts a base building on buildSite (resolved after moves)
+        Build = 6,   // a Builder starts a base building on buildSite (resolved after moves)
+        LayRoad = 7, // Builder / Road-Layer lays or upgrades a road tile
+        RaidRoad = 8 // Combat unit raids/damages an enemy road tile
     }
 
     /// <summary>One planned action. Nothing happens when it's queued: it runs when every player is READY.</summary>
@@ -116,7 +118,7 @@ namespace FactionCommand.Turns
         }
 
         public bool IsAttack => kind == TurnOrderKind.Shoot || kind == TurnOrderKind.Grenade;
-        public bool IsMovementPhase => kind == TurnOrderKind.Move || kind == TurnOrderKind.ShiftLayer || kind == TurnOrderKind.Stance || kind == TurnOrderKind.Build;
+        public bool IsMovementPhase => kind == TurnOrderKind.Move || kind == TurnOrderKind.ShiftLayer || kind == TurnOrderKind.Stance || kind == TurnOrderKind.Build || kind == TurnOrderKind.LayRoad || kind == TurnOrderKind.RaidRoad;
     }
 
     [Serializable]
@@ -286,7 +288,9 @@ namespace FactionCommand.Turns
         VeterancyUp = 11,  // intValue = new rank (1..3)
         OrbitalCrash = 12,
         BurnDamage = 13,
-        Captured = 14
+        Captured = 14,
+        RoadStarted = 15,
+        RoadDamaged = 16
     }
 
     /// <summary>One thing that happened while resolving. Clients play these back in order as animation.</summary>

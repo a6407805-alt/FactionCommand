@@ -90,6 +90,7 @@ namespace FactionCommand.Turns
                     case ResolutionEventKind.VeterancyUp:
                     case ResolutionEventKind.OrbitalCrash:
                     case ResolutionEventKind.BuildStarted:
+                    case ResolutionEventKind.RoadDamaged:
                         if (!string.IsNullOrWhiteSpace(ev.text)) lines.Add(ev.text);
                         break;
                     case ResolutionEventKind.Impact:

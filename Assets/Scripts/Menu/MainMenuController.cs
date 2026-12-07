@@ -1595,7 +1595,12 @@ namespace FactionCommand.Menu
             _unitActionRow = actRow.gameObject;
             _btnUnitFire = MenuUiKit.CreateButton("BtnFire", actRow, "FIRE", () =>
             {
-                // Builders & Combat Engineers can open BUILD; HQ can open HQ UPGRADE; combat units fire.
+                // Road-Layer lays/upgrades roads; Builders & Combat Engineers open BUILD; HQ upgrades HQ; combat units fire.
+                if (_hexWorld != null && _hexWorld.SelectedUnit != null && InfiniteHexWorld.IsRoadLayer(_hexWorld.SelectedUnit))
+                {
+                    _hexWorld.BeginRoadPlacement();
+                    return;
+                }
                 if (_hexWorld != null && _hexWorld.SelectedUnit != null && InfiniteHexWorld.CanPlaceBuildings(_hexWorld.SelectedUnit))
                 {
                     if (_buildPanel == null) return;
@@ -1649,6 +1654,11 @@ namespace FactionCommand.Menu
             _btnUnitProne = MenuUiKit.CreateButton("BtnProne", actRow, "PRONE", () =>
             {
                 TacticalUnitController u = _hexWorld?.SelectedUnit;
+                if (u != null && InfiniteHexWorld.IsBuilder(u))
+                {
+                    _hexWorld.BeginRoadPlacement();
+                    return;
+                }
                 if (u != null && string.Equals(u.Profile?.role, "HQ", StringComparison.OrdinalIgnoreCase))
                 {
                     CommandCenterState cc = _hexWorld?.Bases?.GetCommandCenter(u.TeamId);
@@ -1670,7 +1680,17 @@ namespace FactionCommand.Menu
             }, primary: false, height: 38f, fontSize: 12f);
             _btnUnitProne.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth = 1f;
 
-            _btnUnitStand = MenuUiKit.CreateButton("BtnStand", actRow, "READY", () => _hexWorld?.ExecuteSelectedUnitAction("STAND"), primary: false, height: 38f, fontSize: 12f);
+            _btnUnitStand = MenuUiKit.CreateButton("BtnStand", actRow, "READY", () =>
+            {
+                TacticalUnitController u = _hexWorld?.SelectedUnit;
+                if (u != null && !InfiniteHexWorld.IsBuilder(u) && !InfiniteHexWorld.IsRoadLayer(u)
+                    && _hexWorld.Bases != null && _hexWorld.Bases.HasEnemyRoadNear(u.TeamId, u.AnchorHex, out _))
+                {
+                    _hexWorld.BeginRoadRaid();
+                    return;
+                }
+                _hexWorld?.ExecuteSelectedUnitAction("STAND");
+            }, primary: false, height: 38f, fontSize: 12f);
             _btnUnitStand.GetComponent<UnityEngine.UI.LayoutElement>().preferredWidth = 88f;
 
             UnityEngine.UI.Button nextUnitBtn = MenuUiKit.CreateButton("BtnNextUnit", actRow, "NEXT", () => _hexWorld?.CycleSelectedPlayerUnit(), primary: false, height: 38f, fontSize: 12f);
@@ -1758,7 +1778,25 @@ namespace FactionCommand.Menu
                 BaseBuildingSpec spec = BaseBuildingRules.Spec(b.type);
                 line += $"  ·  {(spec != null ? spec.label : "BUILDING")} {(b.Complete ? "(DONE)" : $"({b.turnsLeft} TURN(S) LEFT)")}";
             }
-            if (_hexWorld.PendingBuild != BaseBuildingType.None && _hexWorld.SelectedUnit != null)
+            RoadTileRecord rd = bases.RoadAt(hex);
+            if (rd != null)
+            {
+                string roadStatus = rd.Complete ? RoadNetworkRules.RoadLabel(rd.tier) : $"{RoadNetworkRules.RoadLabel(rd.targetTier)} ({rd.turnsLeft}T)";
+                line += $"  ·  ROAD: {roadStatus} [{rd.hp}/{rd.maxHp} HP]";
+            }
+            if (_hexWorld.PendingRoadLay && _hexWorld.SelectedUnit != null)
+            {
+                bool ok = bases.CanLayRoad(_hexWorld.SelectedUnit.TeamId, hex, _hexWorld.SelectedUnit.AnchorHex,
+                    InfiniteHexWorld.IsRoadLayer(_hexWorld.SelectedUnit), InfiniteHexWorld.IsBuilder(_hexWorld.SelectedUnit),
+                    _hexWorld.SelectedUnit.VeterancyRank >= 3, out RoadTier rt, out int rCost, out int rTurns, out string rWhy);
+                line += ok ? $"  ·  CAN LAY {RoadNetworkRules.RoadLabel(rt)} ({rCost}S, {rTurns}T)" : $"  ·  NO ROAD: {rWhy}";
+            }
+            else if (_hexWorld.PendingRoadRaid && _hexWorld.SelectedUnit != null)
+            {
+                bool enemyRoad = rd != null && rd.Complete && rd.tier != RoadTier.None && rd.tier != RoadTier.Damaged && rd.ownerTeamId != _hexWorld.SelectedUnit.TeamId;
+                line += enemyRoad ? "  ·  LMB: RAID ROAD" : "  ·  NO ENEMY ROAD HERE";
+            }
+            else if (_hexWorld.PendingBuild != BaseBuildingType.None && _hexWorld.SelectedUnit != null)
             {
                 bool ok = bases.CanPlace(_hexWorld.SelectedUnit.TeamId, _hexWorld.PendingBuild, hex, _hexWorld.SelectedUnit.AnchorHex, out string why);
                 line += ok ? "  ·  CAN BUILD HERE" : $"  ·  CAN'T BUILD: {why}";
@@ -1913,9 +1951,10 @@ namespace FactionCommand.Menu
                 TextMeshProUGUI lbl = _btnUnitFire.GetComponentInChildren<TextMeshProUGUI>();
                 if (lbl != null)
                     lbl.text = isHq ? "UPGRADE HQ"
+                             : (InfiniteHexWorld.IsRoadLayer(unit) ? "LAY ROAD"
                              : (InfiniteHexWorld.IsCombatEngineer(unit) ? "DEFENSES"
                              : (isBuilder ? "BUILD"
-                             : (unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE")));
+                             : (unit.Profile.unitClass == UnitClass.Space ? "BARRAGE" : "FIRE"))));
             }
             if (_btnUnitCover != null)
             {
@@ -1944,17 +1983,27 @@ namespace FactionCommand.Menu
             {
                 bool isMole = unit.Profile.domainLayer == UnitDomainLayer.Subterranean;
                 bool isLifter = unit.Profile.canTransitLayers;
+                bool isRoadBuilder = InfiniteHexWorld.IsBuilder(unit);
                 CommandCenterState ccHq = isHq ? _hexWorld?.Bases?.GetCommandCenter(unit.TeamId) : null;
-                _btnUnitProne.interactable = (isHq && ccHq != null && ccHq.tier >= 3) || isMole || isLifter || unit.Profile.canGoProne;
+                _btnUnitProne.interactable = isRoadBuilder || (isHq && ccHq != null && ccHq.tier >= 3) || isMole || isLifter || unit.Profile.canGoProne;
                 TextMeshProUGUI pLbl = _btnUnitProne.GetComponentInChildren<TextMeshProUGUI>();
                 if (pLbl != null)
                 {
-                    if (isHq)
+                    if (isRoadBuilder)
+                        pLbl.text = "LAY ROAD";
+                    else if (isHq)
                         pLbl.text = ccHq != null && ccHq.tier >= 3 ? $"C{_selectedHqCornerIdx + 1}: {ccHq.cornerTurrets[_selectedHqCornerIdx]}" : "TURRETS T3+";
                     else
                         pLbl.text = isLifter ? (unit.Profile.domainLayer == UnitDomainLayer.Space ? "DE-ORBIT" : "LAND")
                                   : (isMole ? "45° ANGLE" : "PRONE");
                 }
+            }
+            if (_btnUnitStand != null)
+            {
+                bool canRaidRoad = !InfiniteHexWorld.IsBuilder(unit) && !InfiniteHexWorld.IsRoadLayer(unit)
+                    && _hexWorld?.Bases != null && _hexWorld.Bases.HasEnemyRoadNear(unit.TeamId, unit.AnchorHex, out _);
+                TextMeshProUGUI sLbl = _btnUnitStand.GetComponentInChildren<TextMeshProUGUI>();
+                if (sLbl != null) sLbl.text = canRaidRoad ? "RAID ROAD" : "READY";
             }
             UpdatePhaseDisplay();
         }

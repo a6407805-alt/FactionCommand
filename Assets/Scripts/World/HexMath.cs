@@ -108,6 +108,8 @@ namespace FactionCommand.World
         public bool HasTunnelMound;
         public bool HasCoverOverride;
         public DeployableCoverType CoverOverride;
+        public bool HasRoadOverride;
+        public int RoadTier; // 0 = None, 1 = Stone/Dirt Road, 2 = Paved Highway, 3 = Damaged
     }
 
     public struct HexTileData
@@ -129,6 +131,7 @@ namespace FactionCommand.World
         public bool HasObjective;   // Slot 4: tactical overlay/objective marker
         public bool HasTunnelMound; // Underground burrowing trail marker
         public bool IsRampPass;     // Carved gradual access ramp up a mountain or down into a ravine
+        public int RoadTier;        // 0=None, 1=Dirt/Stone Road, 2=Paved Highway, 3=Damaged
         public int TreeVariant;
 
         public float TopY => (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.FrozenIce)
@@ -294,6 +297,20 @@ namespace FactionCommand.World
                 cur.CoverOverride = delta.CoverOverride;
                 cur.StripProps = false;
             }
+            if (delta.HasRoadOverride)
+            {
+                cur.HasRoadOverride = true;
+                cur.RoadTier = delta.RoadTier;
+            }
+            Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
+        }
+
+        public static void StampRoad(Vector2Int hex, int roadTier)
+        {
+            Mutations.TryGetValue(hex, out HexTileMutation cur);
+            cur.HasRoadOverride = true;
+            cur.RoadTier = Mathf.Clamp(roadTier, 0, 3);
             Mutations[hex] = cur;
             InvalidateCachedTile(hex);
         }
@@ -1125,8 +1142,9 @@ namespace FactionCommand.World
                 else if (q == 0 && r == 2)  { hasBuilding = true; buildingType = HexBuildingType.HouseVilla;     buildingAnchor = new Vector2Int(q, r); buildingFootprint = 1; isBuildingAnchor = true; buildingDir = 2; terrainProp = HexTerrainProp.RuinedBuilding; hasBoulder = false; }
             }
 
-            // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel & Player-Deployed Cover mutations!
+            // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel, Roads & Player-Deployed Cover!
             bool hasTunnelMound = false;
+            int roadTier = 0;
             if (Mutations.TryGetValue(new Vector2Int(q, r), out HexTileMutation mut))
             {
                 elevation = Mathf.Clamp(elevation + mut.ElevationDelta, -8, 20);
@@ -1150,6 +1168,7 @@ namespace FactionCommand.World
                     terrainProp = HexTerrainProp.DeployableCover;
                 }
                 hasTunnelMound = mut.HasTunnelMound;
+                if (mut.HasRoadOverride) roadTier = mut.RoadTier;
             }
 
             // Apply live 4-Season terraforming (Winter freezes coastal water, drops snowline & snow-covers ground props!)
@@ -1204,6 +1223,7 @@ namespace FactionCommand.World
                 HasObjective = hasObjective,
                 HasTunnelMound = hasTunnelMound,
                 IsRampPass = isRampPass,
+                RoadTier = roadTier,
                 TreeVariant = (int)(HashHex(seed, q, r, 331u) % 3u)
             };
             if (_tileCache.Count > 24000) _tileCache.Clear();

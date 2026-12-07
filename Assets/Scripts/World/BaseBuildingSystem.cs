@@ -31,6 +31,7 @@ namespace FactionCommand.World
         private readonly Dictionary<int, ResourceStock> _stock = new Dictionary<int, ResourceStock>();
         private readonly Dictionary<int, ResourceIncome> _lastIncome = new Dictionary<int, ResourceIncome>();
         private readonly Dictionary<int, CommandCenterState> _commandCenters = new Dictionary<int, CommandCenterState>();
+        private readonly Dictionary<HexKey, RoadTileRecord> _roads = new Dictionary<HexKey, RoadTileRecord>();
         private Dictionary<HexKey, int> _territory = new Dictionary<HexKey, int>();
         private readonly Dictionary<HexKey, GameObject> _visuals = new Dictionary<HexKey, GameObject>();
         private readonly Dictionary<int, GameObject> _territoryMeshes = new Dictionary<int, GameObject>();
@@ -77,6 +78,7 @@ namespace FactionCommand.World
             _stock.Clear();
             _lastIncome.Clear();
             _commandCenters.Clear();
+            _roads.Clear();
             _territory = new Dictionary<HexKey, int>();
             foreach (GameObject go in _visuals.Values) if (go != null) Destroy(go);
             _visuals.Clear();
@@ -130,20 +132,116 @@ namespace FactionCommand.World
             return true;
         }
 
-        public int GetPopCap(int teamId) => BaseBuildingRules.ComputePopCap(teamId, _buildings, FactionCommandBalanceConfig.Active);
+        public int GetPopCap(int teamId) => PopulationCapRules.ComputeEffectiveTotalCap(teamId, _buildings, FactionCommandBalanceConfig.Active);
+
+        public PopCapSnapshot GetPopSnapshot(int teamId, IReadOnlyList<TacticalUnitController> units)
+        {
+            var list = new List<(UnitRoleTag, int, bool)>();
+            if (units != null)
+            {
+                for (int i = 0; i < units.Count; i++)
+                {
+                    TacticalUnitController u = units[i];
+                    if (u == null || u.TeamId != teamId || u.Profile == null) continue;
+                    bool isHq = string.Equals(u.Profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase);
+                    list.Add(((UnitRoleTag)u.Profile.roleTag, u.Profile.popCost, isHq));
+                }
+            }
+            return PopulationCapRules.BuildSnapshot(teamId, list, _buildings, FactionCommandBalanceConfig.Active);
+        }
 
         public int GetCurrentPop(int teamId, IReadOnlyList<TacticalUnitController> units)
+            => GetPopSnapshot(teamId, units).totalUsed;
+
+        // ------------------------------------------------------------------ Road Network API
+        public RoadTileRecord RoadAt(Vector2Int hex)
+            => _roads.TryGetValue(TurnUnitAdapter.ToKey(hex), out RoadTileRecord r) ? r : null;
+
+        public bool HasEnemyRoadNear(int teamId, Vector2Int hex, out Vector2Int foundHex)
         {
-            int used = 0;
-            if (units == null) return 0;
-            for (int i = 0; i < units.Count; i++)
+            var check = new List<Vector2Int> { hex };
+            for (int d = 0; d < 6; d++) check.Add(hex + HexMath.AxialDirections[d]);
+            foreach (Vector2Int h in check)
             {
-                TacticalUnitController u = units[i];
-                if (u == null || u.TeamId != teamId || u.Profile == null) continue;
-                if (string.Equals(u.Profile.role, "HQ", System.StringComparison.OrdinalIgnoreCase)) continue;
-                used += Mathf.Max(1, u.Profile.popCost);
+                RoadTileRecord r = RoadAt(h);
+                if (r != null && r.Complete && r.tier != RoadTier.None && r.tier != RoadTier.Damaged && r.ownerTeamId != teamId)
+                { foundHex = h; return true; }
             }
-            return used;
+            foundHex = default;
+            return false;
+        }
+
+        public bool CanLayRoad(int teamId, Vector2Int site, Vector2Int unitHex, bool isRoadLayer, bool isBuilder, bool hasRoadPerk,
+            out RoadTier targetTier, out int stoneCost, out int buildTurns, out string why)
+        {
+            return RoadNetworkRules.CanLayRoad(
+                teamId, TurnUnitAdapter.ToKey(site), TurnUnitAdapter.ToKey(unitHex),
+                isRoadLayer, isBuilder, hasRoadPerk, GetStock(teamId), IsBuildableTerrain(site),
+                RoadAt(site), FactionCommandBalanceConfig.Active,
+                out targetTier, out stoneCost, out buildTurns, out why);
+        }
+
+        public bool StartLayRoad(int teamId, Vector2Int site, bool isRoadLayer, bool isBuilder, bool hasRoadPerk, out string feedback)
+        {
+            if (!CanLayRoad(teamId, site, site, isRoadLayer, isBuilder, hasRoadPerk, out RoadTier targetTier, out int stoneCost, out int turns, out string why))
+            {
+                feedback = $"ROAD WORK FAILED at ({site.x}, {site.y}): {why}";
+                return false;
+            }
+            TrySpendResources(teamId, 0, stoneCost, 0);
+            HexKey k = TurnUnitAdapter.ToKey(site);
+            if (!_roads.TryGetValue(k, out RoadTileRecord rec) || rec == null)
+            {
+                rec = new RoadTileRecord { hex = k, ownerTeamId = teamId, tier = RoadTier.None };
+                _roads[k] = rec;
+            }
+            rec.ownerTeamId = teamId;
+            rec.targetTier = targetTier;
+            rec.turnsLeft = turns;
+
+            if (turns <= 0)
+            {
+                rec.tier = targetTier;
+                rec.maxHp = targetTier == RoadTier.PavedHighway ? FactionCommandBalanceConfig.Active.RoadT2MaxHp : FactionCommandBalanceConfig.Active.RoadT1MaxHp;
+                rec.hp = rec.maxHp;
+                StampAndRebuildRoadHex(site, (int)rec.tier);
+            }
+            OnBasesChanged?.Invoke();
+            feedback = turns <= 1
+                ? $"ROAD ({targetTier}) READY in 1 turn at ({site.x}, {site.y}) (-{stoneCost} Stone)."
+                : $"ROAD CONSTRUCTION STARTED at ({site.x}, {site.y}) — {turns} turns (-{stoneCost} Stone).";
+            return true;
+        }
+
+        public bool DamageRoadAt(Vector2Int hex, int damage, out string feedback)
+        {
+            feedback = "";
+            RoadTileRecord r = RoadAt(hex);
+            if (r == null || r.tier == RoadTier.None) return false;
+            if (!RoadNetworkRules.DamageRoad(r, damage, FactionCommandBalanceConfig.Active)) return false;
+            StampAndRebuildRoadHex(hex, (int)r.tier);
+            if (r.tier == RoadTier.None) _roads.Remove(TurnUnitAdapter.ToKey(hex));
+            feedback = r.tier == RoadTier.Damaged
+                ? $"SUPPLY ROAD RAIDED at ({hex.x}, {hex.y}) — surface damaged!"
+                : $"SUPPLY ROAD DESTROYED at ({hex.x}, {hex.y})!";
+            OnBasesChanged?.Invoke();
+            return true;
+        }
+
+        private void StampAndRebuildRoadHex(Vector2Int hex, int roadTier)
+        {
+            HexMath.StampRoad(hex, roadTier);
+            if (_world == null) return;
+            var chunks = new HashSet<Vector2Int>
+            {
+                new Vector2Int(HexMath.FloorDiv(hex.x, HexMath.ChunkSize), HexMath.FloorDiv(hex.y, HexMath.ChunkSize))
+            };
+            for (int d = 0; d < 6; d++)
+            {
+                Vector2Int nb = hex + HexMath.AxialDirections[d];
+                chunks.Add(new Vector2Int(HexMath.FloorDiv(nb.x, HexMath.ChunkSize), HexMath.FloorDiv(nb.y, HexMath.ChunkSize)));
+            }
+            _world.RebuildChunksAndUnits(chunks);
         }
 
         public bool HasCompletedBuilding(int teamId, BaseBuildingType type, out Vector2Int hex)
@@ -273,6 +371,10 @@ namespace FactionCommand.World
         {
             List<PlacedBuilding> finished = BaseBuildingRules.AdvanceConstruction(_buildings);
             foreach (PlacedBuilding b in finished) RebuildVisual(b);
+
+            List<RoadTileRecord> roadsDone = RoadNetworkRules.AdvanceRoadConstruction(_roads.Values, FactionCommandBalanceConfig.Active);
+            foreach (RoadTileRecord r in roadsDone)
+                StampAndRebuildRoadHex(TurnUnitAdapter.ToHex(r.hex), (int)r.tier);
 
             RecomputeTerritory(economy);
 

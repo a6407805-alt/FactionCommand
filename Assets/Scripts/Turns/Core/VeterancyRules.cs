@@ -47,6 +47,7 @@ namespace FactionCommand.Turns
         WiderHealRadius = 39,          // Medic
         HalfRepairTime = 40,           // Mechanic
         FasterFieldDefenseBuild = 41,  // Combat Engineer
+        FasterCheaperRoads = 42,       // Road-Layer
     }
 
     public struct VeterancyState
@@ -173,6 +174,7 @@ namespace FactionCommand.Turns
                 case Rank3Perk.WiderHealRadius:         return "Field Triage (+1 Heal Radius)";
                 case Rank3Perk.HalfRepairTime:          return "Arc-Torch Overdrive (-50% Repair)";
                 case Rank3Perk.FasterFieldDefenseBuild: return "Rapid Entrenchment (-1 Defense Build Turn)";
+                case Rank3Perk.FasterCheaperRoads:      return "Rapid Paving (-40% Road Stone Cost & 1T Lay)";
                 default:                                return "Veteran Training";
             }
         }

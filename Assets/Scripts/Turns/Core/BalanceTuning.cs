@@ -21,16 +21,52 @@ namespace FactionCommand.Turns
         public int StartingGold = 20;
         /// <summary>TUNABLE GUESS: starting Reinforcement Points for each side.</summary>
         public int StartingRp = 150;
-        /// <summary>TUNABLE GUESS: base population cap provided by the Tier-1 Command Center before Houses.</summary>
-        public int BasePopCap = 6;
+        /// <summary>TUNABLE GUESS: base population cap provided by Tier-1 Command Center before Houses.</summary>
+        public int BasePopCap = 30;
+        /// <summary>TUNABLE GUESS: hard total population ceiling across all owned units (Section 6).</summary>
+        public int MaxTotalPopCap = 250;
+        /// <summary>TUNABLE GUESS: Combat &amp; non-engineer Support pool ceiling (Section 6).</summary>
+        public int MaxCombatSupportPop = 200;
+        /// <summary>TUNABLE GUESS: Logistics + Builder + Combat Engineer pool ceiling (Section 6).</summary>
+        public int MaxLogisticsEngPop = 50;
+        /// <summary>TUNABLE GUESS: hard sub-cap on Builder units within the Logistics/Eng pool (Section 6).</summary>
+        public int MaxBuilderCount = 10;
         /// <summary>TUNABLE GUESS: additional pop cap per Tier-1 House (Tent).</summary>
-        public int HouseTentPopBonus = 2;
+        public int HouseTentPopBonus = 10;
         /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-2 Basic House.</summary>
-        public int HouseBasicPopBonus = 5;
+        public int HouseBasicPopBonus = 25;
         /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-3 Nicer House.</summary>
-        public int HouseNicerPopBonus = 9;
+        public int HouseNicerPopBonus = 45;
         /// <summary>TUNABLE GUESS: additional cumulative pop cap for Tier-4 Skyscraper.</summary>
-        public int HouseSkyscraperPopBonus = 15;
+        public int HouseSkyscraperPopBonus = 80;
+
+        // ---------------- Roads & Logistics Network (Section 5) ----------------
+        /// <summary>TUNABLE GUESS: Stone cost for a Builder to lay a Tier-1 Dirt/Stone Road tile.</summary>
+        public int BuilderRoadStoneCost = 10;
+        /// <summary>TUNABLE GUESS: Turns for a Builder to finish laying a Tier-1 Road tile.</summary>
+        public int BuilderRoadTurns = 2;
+        /// <summary>TUNABLE GUESS: Stone cost for a dedicated Road-Layer to lay a Tier-1 Road tile.</summary>
+        public int RoadLayerT1StoneCost = 6;
+        /// <summary>TUNABLE GUESS: Turns for a Road-Layer to finish laying a Tier-1 Road tile.</summary>
+        public int RoadLayerT1Turns = 1;
+        /// <summary>TUNABLE GUESS: Stone cost for a Road-Layer to upgrade Tier-1 Road -> Tier-2 Paved Highway.</summary>
+        public int RoadLayerT2StoneCost = 10;
+        /// <summary>TUNABLE GUESS: Turns for a Road-Layer to upgrade a tile to Paved Highway.</summary>
+        public int RoadLayerT2Turns = 1;
+        /// <summary>TUNABLE GUESS: Stone multiplier for Road-Layer Rank-3 perk (Rapid Paving).</summary>
+        public float RoadPerkCostMultiplier = 0.60f;
+        /// <summary>TUNABLE GUESS: Weighted movement cost per hex along a Tier-1 Road (0.50 = 2x range).</summary>
+        public float RoadT1MoveCost = 0.50f;
+        /// <summary>TUNABLE GUESS: Weighted movement cost per hex along a Tier-2 Paved Highway (~2.8x range).</summary>
+        public float RoadT2MoveCost = 0.35f;
+        /// <summary>TUNABLE GUESS: Weighted movement cost per hex across a raided/damaged road.</summary>
+        public float RoadDamagedMoveCost = 1.15f;
+        /// <summary>TUNABLE GUESS: Durability HP of a Tier-1 Road tile.</summary>
+        public int RoadT1MaxHp = 6;
+        /// <summary>TUNABLE GUESS: Durability HP of a Tier-2 Paved Highway tile.</summary>
+        public int RoadT2MaxHp = 12;
+        /// <summary>TUNABLE GUESS: Structural damage dealt by a unit raiding an enemy road tile.</summary>
+        public int RoadRaidDamage = 6;
 
         // ---------------- Universal Weapon Specialty Multipliers ----------------
         /// <summary>TUNABLE GUESS: damage multiplier when weapon specialty matches target class (1.50 = +50%).</summary>

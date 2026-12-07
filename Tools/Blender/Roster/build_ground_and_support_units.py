@@ -547,6 +547,28 @@ def build_log_porter():
     return bm
 
 
+def build_log_road_layer():
+    """Heavy armored Road-Layer / highway paver & compactor roller."""
+    bm = bmesh.new()
+    # Wide front heavy steel compactor roller drum
+    add_cyl(bm, (0.0, 0.56, 0.22), 0.22, 0.22, 1.02, segs=16, mat_idx=2, ry=math.pi * 0.5)
+    add_box(bm, (0.0, 0.38, 0.36), (1.06, 0.16, 0.14), mat_idx=1, bevel=0.015)
+    # 4 heavy rear drive wheels
+    for sx in (-0.46, 0.46):
+        for sy in (-0.54, -0.14):
+            add_wheel(bm, sx, sy, 0.20, radius=0.20, width=0.16)
+    # Heavy chassis + angled grading screed blade underneath
+    add_box(bm, (0.0, -0.12, 0.36), (0.86, 1.24, 0.22), mat_idx=0, bevel=0.025)
+    add_box(bm, (0.0,  0.14, 0.14), (1.14, 0.12, 0.18), mat_idx=1, rz=0.20, bevel=0.01)
+    # Forward cab + hazard amber beacon + heated asphalt hopper in rear
+    add_box(bm, (0.0, 0.16, 0.66), (0.68, 0.44, 0.38), mat_idx=0, bevel=0.02)
+    add_box(bm, (0.0, 0.39, 0.72), (0.56, 0.05, 0.16), mat_idx=3)
+    add_cyl(bm, (0.0, 0.16, 0.90), 0.06, 0.06, 0.08, segs=10, mat_idx=3)
+    add_wedge(bm, (0.0, -0.44, 0.64), (0.88, 0.64), (0.70, 0.50), 0.38, mat_idx=1)
+    add_box(bm, (0.0, -0.78, 0.28), (0.98, 0.16, 0.14), mat_idx=2, bevel=0.015)
+    return bm
+
+
 # ---------------------------------------------------------------------------
 # 4. SUPPORT BAY — GROUND (5)
 # ---------------------------------------------------------------------------
@@ -659,6 +681,7 @@ def main():
         ("Unit_Log_Builder",        build_log_builder,        (2, 3)),
         ("Unit_Log_CargoTruck",     build_log_cargo_truck,    (3, 3)),
         ("Unit_Log_Porter",         build_log_porter,         (4, 3)),
+        ("Unit_Log_RoadLayer",      build_log_road_layer,     (5, 3)),
         ("Unit_Sup_Medic",          build_sup_medic,          (0, 4)),
         ("Unit_Sup_Mechanic",       build_sup_mechanic,       (1, 4)),
         ("Unit_Sup_CombatEngineer", build_sup_combat_engineer,(2, 4)),

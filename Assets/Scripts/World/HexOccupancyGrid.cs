@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 
 namespace FactionCommand.World
@@ -79,7 +81,10 @@ namespace FactionCommand.World
             }
 
             int maxClimb = MaxSlopeStep(unit.Profile);
-            int distLimit = 18;
+            float moveBudget = unit.EffectiveMoveHexes;
+            int distLimit = unit.Profile.domainLayer == UnitDomainLayer.Ground
+                ? Mathf.Clamp(Mathf.CeilToInt(moveBudget * 3.0f) + 2, 12, 24)
+                : 18;
             if (HexMath.HexDistance(start, dest) > distLimit)
             {
                 reason = $"TOO FAR ({HexMath.HexDistance(start, dest)} HEXES — MAX {distLimit} HEXES PER ORDER)";
@@ -158,9 +163,13 @@ namespace FactionCommand.World
 
                     float stepCost = nbTile.IsRampPass ? 0.85f
                                    : (nbTile.Biome == HexBiome.Swamp || nbTile.Biome == HexBiome.SandDune ? 1.35f : 1.0f);
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground && nbTile.RoadTier > 0)
+                        stepCost = RoadNetworkRules.MovementStepCost((RoadTier)nbTile.RoadTier, FactionCommandBalanceConfig.Active);
                     if (unit.Profile.domainLayer == UnitDomainLayer.Space && HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y) == OrbitalObstacleType.SpaceJunk)
                         stepCost = 1.75f;
                     float tentativeG = gScore[cur] + stepCost;
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground && tentativeG > moveBudget + 0.05f)
+                        continue;
 
                     if (!gScore.TryGetValue(nb, out float prevG) || tentativeG < prevG)
                     {

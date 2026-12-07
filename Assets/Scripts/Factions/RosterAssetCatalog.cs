@@ -187,6 +187,7 @@ namespace FactionCommand.Factions
             new RosterUnitDef("log_cargo_ship",            "Cargo Ship",            RosterProducerBuilding.LogisticsBay, "Naval",        "RosterMeshes/Units/Unit_Log_CargoShip",             0.62f, 0.26f, 0.56f),
             new RosterUnitDef("log_landing_craft",         "Landing Craft",         RosterProducerBuilding.LogisticsBay, "Naval",        "RosterMeshes/Units/Unit_Log_LandingCraft",          0.54f, 0.18f, 0.48f),
             new RosterUnitDef("log_porter",                "Porter",                RosterProducerBuilding.LogisticsBay, "Ground",       "RosterMeshes/Units/Unit_Log_Porter",                0.52f, 0.42f, 0.26f),
+            new RosterUnitDef("log_road_layer",            "Road-Layer",            RosterProducerBuilding.LogisticsBay, "Ground",       "RosterMeshes/Units/Unit_Log_RoadLayer",             0.54f, 0.34f, 0.46f),
             new RosterUnitDef("log_orbital_cargo_shuttle", "Orbital Cargo Shuttle", RosterProducerBuilding.LogisticsBay, "Orbital",      "RosterMeshes/Units/Unit_Log_OrbitalCargoShuttle",   0.44f, 0.18f, 0.42f),
 
             // Support Bay (8 Support)

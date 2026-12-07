@@ -108,8 +108,8 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLitTextured("HexPineLight",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.20f, 1.35f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatForestBase]  = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.18f, 0.38f);
             _chunkMaterials[HexChunkBuilder.MatObjective]   = FactionCommandPalette.CreateUrpLit("HexObjective",  FactionCommandPalette.TacticalTeal,  0.10f, 0.50f, FactionCommandPalette.TacticalTeal * 1.9f);
-            _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.12f, 0.18f, 1.45f, 1.3f);
-            _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.10f, 0.22f, 1.35f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.06f, 0.22f, 1.30f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.06f, 0.24f, 1.25f, 1.2f);
             _chunkMaterials[HexChunkBuilder.MatDuneTop]     = FactionCommandPalette.CreateUrpLitTextured("HexDuneTop",     FactionCommandPalette.HexDuneGold,    "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.03f, 0.24f, 1.25f, 1.3f);
             _chunkMaterials[HexChunkBuilder.MatDeepOcean]   = FactionCommandPalette.CreateUrpLitTextured("HexDeepOcean",   FactionCommandPalette.HexDeepOcean,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.18f, 0.90f, 1.10f, 1.1f, FactionCommandPalette.HexWaterGlow * 0.20f);
             _chunkMaterials[HexChunkBuilder.MatSwampTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSwampTop",    FactionCommandPalette.HexSwampTop,    "HexTextures/Tex_GrassFlock_Albedo", "HexTextures/Tex_GrassFlock_Normal", 0.06f, 0.42f, 1.15f, 1.3f);
@@ -261,10 +261,17 @@ namespace FactionCommand.World
 
         /// <summary>Building the player picked from the BUILD menu; the next map click places it (None = not placing).</summary>
         public BaseBuildingType PendingBuild { get; private set; } = BaseBuildingType.None;
+        public bool PendingRoadLay { get; private set; }
+        public bool PendingRoadRaid { get; private set; }
 
         public static bool IsBuilder(TacticalUnitController u)
             => u != null && u.Profile != null && (string.Equals(u.Profile.role, "Builder", StringComparison.OrdinalIgnoreCase)
                 || u.Profile.roleTag == (int)UnitRoleTag.Builder);
+
+        public static bool IsRoadLayer(TacticalUnitController u)
+            => u != null && u.Profile != null && string.Equals(u.Profile.rosterId, "log_road_layer", StringComparison.OrdinalIgnoreCase);
+
+        public static bool CanLayRoads(TacticalUnitController u) => IsBuilder(u) || IsRoadLayer(u);
 
         public static bool IsCombatEngineer(TacticalUnitController u)
             => u != null && u.Profile != null && (string.Equals(u.Profile.role, "CombatEngineer", StringComparison.OrdinalIgnoreCase)
@@ -272,8 +279,29 @@ namespace FactionCommand.World
 
         public static bool CanPlaceBuildings(TacticalUnitController u) => IsBuilder(u) || IsCombatEngineer(u);
 
+        public void BeginRoadPlacement()
+        {
+            if (!CanLayRoads(SelectedUnit) || SelectedUnit.TeamId != LocalTeamId)
+            { NotifyFeedback("Select a Builder or Road-Layer first."); return; }
+            PendingBuild = BaseBuildingType.None;
+            PendingRoadRaid = false;
+            PendingRoadLay = true;
+            NotifyFeedback($"LAY ROAD: click a hex on or adjacent to {SelectedUnit.DisplayName} (right-click / ESC cancels).");
+        }
+
+        public void BeginRoadRaid()
+        {
+            if (SelectedUnit == null || SelectedUnit.TeamId != LocalTeamId) return;
+            PendingBuild = BaseBuildingType.None;
+            PendingRoadLay = false;
+            PendingRoadRaid = true;
+            NotifyFeedback($"RAID ENEMY ROAD: click the adjacent enemy road hex (right-click / ESC cancels).");
+        }
+
         public void BeginBuildPlacement(BaseBuildingType type)
         {
+            PendingRoadLay = false;
+            PendingRoadRaid = false;
             if (!CanPlaceBuildings(SelectedUnit) || SelectedUnit.TeamId != LocalTeamId)
             { NotifyFeedback("Select a Builder or Combat Engineer first."); return; }
             BaseBuildingSpec spec = BaseBuildingRules.Spec(type);
@@ -285,9 +313,11 @@ namespace FactionCommand.World
 
         public void CancelBuildPlacement()
         {
-            if (PendingBuild == BaseBuildingType.None) return;
+            if (PendingBuild == BaseBuildingType.None && !PendingRoadLay && !PendingRoadRaid) return;
             PendingBuild = BaseBuildingType.None;
-            NotifyFeedback("Build placement cancelled.");
+            PendingRoadLay = false;
+            PendingRoadRaid = false;
+            NotifyFeedback("Placement cancelled.");
         }
 
         /// <summary>Forces the next frame to re-sample the hovered hex (camera layer, world or seed changed).</summary>
@@ -710,7 +740,7 @@ namespace FactionCommand.World
             if (ActiveCameraLayer == BattlefieldCameraLayer.ThirdPerson) return;
 
             Mouse mouse = Mouse.current;
-            if (mouse != null && mouse.rightButton.wasPressedThisFrame && PendingBuild != BaseBuildingType.None) { CancelBuildPlacement(); return; }
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame && (PendingBuild != BaseBuildingType.None || PendingRoadLay || PendingRoadRaid)) { CancelBuildPlacement(); return; }
             if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
             if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
 
@@ -723,6 +753,29 @@ namespace FactionCommand.World
 
             // Simultaneous turns: while picking a start, a click picks the hovered hex.
             bool inMatch = _turns != null && _turns.IsMatchActive;
+
+            if (PendingRoadLay && HasHoveredTile && CanLayRoads(SelectedUnit))
+            {
+                Vector2Int site = new Vector2Int(HoveredTile.Q, HoveredTile.R);
+                if (inMatch && _turns.QueueLayRoad(SelectedUnit, site)) PendingRoadLay = false;
+                else if (!inMatch && _bases != null && _bases.StartLayRoad(SelectedUnit.TeamId, site, IsRoadLayer(SelectedUnit), IsBuilder(SelectedUnit), SelectedUnit.VeterancyRank >= 3, out string rMsg))
+                {
+                    PendingRoadLay = false;
+                    NotifyFeedback(rMsg);
+                }
+                return;
+            }
+            if (PendingRoadRaid && HasHoveredTile && SelectedUnit != null)
+            {
+                Vector2Int site = new Vector2Int(HoveredTile.Q, HoveredTile.R);
+                if (inMatch && _turns.QueueRaidRoad(SelectedUnit, site)) PendingRoadRaid = false;
+                else if (!inMatch && _bases != null && _bases.DamageRoadAt(site, FactionCommandBalanceConfig.Active.RoadRaidDamage, out string dmgMsg))
+                {
+                    PendingRoadRaid = false;
+                    NotifyFeedback(dmgMsg);
+                }
+                return;
+            }
 
             // BUILD placement: the click picks the site for the selected Builder or Combat Engineer.
             if (PendingBuild != BaseBuildingType.None)
