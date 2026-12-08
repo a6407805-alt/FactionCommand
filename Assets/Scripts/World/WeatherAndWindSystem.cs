@@ -167,6 +167,8 @@ namespace FactionCommand.World
         private Vector3 _jetVisualFocus = new Vector3(float.MaxValue, 0f, float.MaxValue);
         private const int JetLanesShown = 5;
         private const float JetLaneHalfLength = 70f;
+        private const float JetGroundSampleStep = 0.5f;
+        private const float JetGroundClearance = 0.22f;
         private const float JetChevronSpacing = 9f;
 
         private void Awake()
@@ -790,7 +792,10 @@ namespace FactionCommand.World
                 float acrossFocus = Vector3.Dot(focus, across);
                 int k0 = Mathf.FloorToInt((acrossFocus - js.phase) / js.period);
                 float edgeWidth = air ? 0.07f : 0.045f;
-                const int samples = 36;
+                // In Air view the lane is flat at flight altitude, so a few points do. Hugging the terrain needs a
+                // point every ~0.5 m; with one every 4 m the line cut straight through terrace walls and canyon rims.
+                int samples = air ? 36 : Mathf.CeilToInt(2f * JetLaneHalfLength / JetGroundSampleStep) + 1;
+                float sampleStep = 2f * JetLaneHalfLength / (samples - 1);
 
                 for (int lane = -JetLanesShown / 2; lane <= JetLanesShown / 2; lane++)
                 {
@@ -805,7 +810,7 @@ namespace FactionCommand.World
                         {
                             float a = along0 - JetLaneHalfLength + 2f * JetLaneHalfLength * i / (samples - 1);
                             Vector3 p = dir * a + across * (centre + side * js.halfWidth);
-                            p.y = JetHeight(p, air);
+                            p.y = JetHeight(p, air, dir, sampleStep);
                             lr.SetPosition(i, p);
                         }
                     }
@@ -819,7 +824,8 @@ namespace FactionCommand.World
                         Vector3 tip = dir * a + across * centre;
                         Vector3 l = tip - dir * wing + across * wing;
                         Vector3 r = tip - dir * wing - across * wing;
-                        tip.y = JetHeight(tip, air); l.y = JetHeight(l, air); r.y = JetHeight(r, air);
+                        float cy = Mathf.Max(JetHeight(tip, air, dir, wing), Mathf.Max(JetHeight(l, air, dir, wing), JetHeight(r, air, dir, wing)));
+                        tip.y = cy; l.y = cy; r.y = cy;
                         ch.positionCount = 3;
                         ch.SetPosition(0, l);
                         ch.SetPosition(1, tip);
@@ -830,12 +836,24 @@ namespace FactionCommand.World
             for (int i = used; i < _jetLines.Count; i++) _jetLines[i].gameObject.SetActive(false);
         }
 
-        /// <summary>Flight altitude in Air view; just above the terrain in Ground / 3rd-person view.</summary>
-        private float JetHeight(Vector3 p, bool air)
+        /// <summary>
+        /// Flight altitude in Air view; just above the terrain in Ground / 3rd-person view. On the ground it takes the
+        /// highest tile top under the point and half a step either way along the line, so a segment that crosses a
+        /// terrace edge stays above the upper tile instead of clipping into its wall.
+        /// </summary>
+        private float JetHeight(Vector3 p, bool air, Vector3 dir, float step)
         {
             if (air) return HexMath.AirLayerAltitude + 0.3f;
+            float h = TileTopAt(p);
+            h = Mathf.Max(h, TileTopAt(p - dir * (step * 0.5f)));
+            h = Mathf.Max(h, TileTopAt(p + dir * (step * 0.5f)));
+            return h + JetGroundClearance;
+        }
+
+        private float TileTopAt(Vector3 p)
+        {
             Vector2Int hex = HexMath.WorldToHex(p);
-            return HexMath.SampleTile(_seed, _preset, hex.x, hex.y).TopY + 0.14f;
+            return HexMath.SampleTile(_seed, _preset, hex.x, hex.y).TopY;
         }
 
         private static Mesh LoadBlenderCloudMesh(string resourcePath, out Quaternion rot)

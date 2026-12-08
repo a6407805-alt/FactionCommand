@@ -720,7 +720,8 @@ namespace FactionCommand.World
 
         private static void EvaluateSmoothTerrainField(long seed, WorldBiomePreset preset, int q, int r, Vector3 wp,
             out float elevF, out float moisture, out float temp, out float duneWave,
-            out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay)
+            out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay,
+            out bool inRavineBand)
         {
             // Broad, gentle topographic frequency so hills, mountains & canyons step smoothly ±1 stacked tile per hex (ZERO sheer pits!)
             float nx = wp.x * 0.017f;
@@ -819,7 +820,8 @@ namespace FactionCommand.World
 
             // Wide gradual terraced Canyon Ravine to the west — descends smoothly Lv 2 -> 1 -> 0 -> -1 -> -2 -> -3 -> -4 (NEVER a black pit!)
             isRavine = false;
-            if (!inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f)
+            inRavineBand = !inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f;
+            if (inRavineBand)
             {
                 float depth01 = 1f - SmoothStep01(0.010f, ravineWidth, faultDist);
                 float targetDepth = Mathf.Lerp(-4.0f, -1.2f, rampStrength * 0.65f);
@@ -860,8 +862,11 @@ namespace FactionCommand.World
             Vector3 wp = HexToWorld(q, r);
             EvaluateSmoothTerrainField(seed, preset, q, r, wp,
                 out float elevF, out moisture, out float temp, out float duneWave,
-                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out isRampPass, out bool isShowcaseBay);
+                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out isRampPass, out bool isShowcaseBay,
+                out bool inRavineBand);
 
+            // Neighbours that are open water (raw field), used to drop stray one-hex puddles and slivers.
+            int wetNeighbours = 0;
             if (!isShowcaseBay && !isVolcanoCenter)
             {
                 float sum = elevF * 2.5f;
@@ -869,8 +874,9 @@ namespace FactionCommand.World
                 {
                     Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
                     EvaluateSmoothTerrainField(seed, preset, nb.x, nb.y, HexToWorld(nb.x, nb.y),
-                        out float nElev, out _, out _, out _, out _, out _, out _, out _, out _);
+                        out float nElev, out _, out _, out _, out _, out _, out _, out _, out _, out bool nBand);
                     sum += nElev;
+                    if (nElev < WaterLevelField && !nBand) wetNeighbours++;
                 }
                 elevF = sum / 8.5f;
             }
@@ -890,17 +896,25 @@ namespace FactionCommand.World
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 5, 17);
                 biome = (Hash01(seed, q, r, 887u) > 0.56f && !isRampPass) ? HexBiome.LavaFlow : HexBiome.Highland;
             }
-            else if (isRavine)
+            else if (isRavine || (inRavineBand && elevF < -0.35f))
             {
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), -8, -1);
                 biome = HexBiome.Ravine;
+            }
+            else if (elevF < WaterLevelField && (inRavineBand || wetNeighbours < MinWaterNeighbours))
+            {
+                // Dry land instead of water: canyon rims never hold sea-level water beside a floor that sits
+                // below it (the blue slivers along ravine walls), and lone 0-1 neighbour puddles become shore.
+                elevation = 1;
+                if (inRavineBand) biome = HexBiome.Badlands;
+                else biome = (moisture > 0.66f && temp > 0.34f) ? HexBiome.Swamp : HexBiome.Sand;
             }
             else if (elevF < -0.9f)
             {
                 elevation = 0;
                 biome = HexBiome.DeepOcean;
             }
-            else if (elevF < 0.35f)
+            else if (elevF < WaterLevelField)
             {
                 elevation = 0;
                 biome = HexBiome.Water;
@@ -936,6 +950,11 @@ namespace FactionCommand.World
                 IsRampPass = isRampPass
             };
         }
+
+        /// <summary>Raw terrain-field value below which a hex is open water.</summary>
+        private const float WaterLevelField = 0.35f;
+        /// <summary>A water hex needs at least this many water neighbours, or it becomes shore (no 1-hex puddles).</summary>
+        private const int MinWaterNeighbours = 2;
 
         private static bool IsBuildableFoundation(HexBiome biome, int elev, bool isRampPass)
         {

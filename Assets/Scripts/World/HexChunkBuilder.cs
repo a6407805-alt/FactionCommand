@@ -305,7 +305,8 @@ namespace FactionCommand.World
                     }
 
                     // Subtle stone stepping-pad marker ONLY on steep ramp passes (never cluttering flat ground!)
-                    if (tile.IsRampPass && !isFlatWater && tile.Biome != HexBiome.Volcano && tile.Biome != HexBiome.LavaFlow && (tile.Elevation >= 5 || tile.Elevation <= -1))
+                    if (tile.IsRampPass && !isFlatWater && tile.Biome != HexBiome.Volcano && tile.Biome != HexBiome.LavaFlow && (tile.Elevation >= 5 || tile.Elevation <= -1)
+                        && IsRampStep(seed, preset, q, r, tile.Elevation))
                     {
                         AddHexTopCap(verts, norms, uvs, tris[MatSandWall], center, topY + 0.025f, HexMath.HexRadius * 0.32f);
                     }
@@ -630,6 +631,22 @@ namespace FactionCommand.World
             // Grass & Forest share the exact same green grass base plate so forests blend cleanly onto large grass plateaus!
             if ((a == HexBiome.Grass && b == HexBiome.Forest) || (a == HexBiome.Forest && b == HexBiome.Grass))
                 return true;
+            return false;
+        }
+
+        /// <summary>
+        /// A ramp pad is only drawn where the ramp actually climbs: the hex has a neighbour exactly one level up or down.
+        /// Flat stretches of a ramp band (e.g. across a canyon floor) stay unmarked, so the floor isn't covered in dots.
+        /// </summary>
+        private static bool IsRampStep(long seed, WorldBiomePreset preset, int q, int r, int elevation)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                Vector2Int nb = new Vector2Int(q, r) + HexMath.AxialDirections[i];
+                HexTileData n = HexMath.SampleTile(seed, preset, nb.x, nb.y);
+                if (!n.IsRampPass) continue;
+                if (Mathf.Abs(n.Elevation - elevation) == 1) return true;
+            }
             return false;
         }
 
