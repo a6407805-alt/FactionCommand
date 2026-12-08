@@ -31,6 +31,8 @@ namespace FactionCommand.World
         public int LoadedChunkCount => _chunks.Count;
         public HexTileData HoveredTile { get; private set; }
         public bool HasHoveredTile { get; private set; }
+        public HexTileData SelectedTile { get; private set; }
+        public bool HasSelectedTile { get; private set; }
 
         public readonly HexOccupancyGrid Occupancy = new HexOccupancyGrid();
         public readonly List<TacticalUnitController> Units = new List<TacticalUnitController>();
@@ -40,6 +42,7 @@ namespace FactionCommand.World
         public BattlefieldCameraLayer ActiveCameraLayer { get; private set; } = BattlefieldCameraLayer.Ground;
 
         public event Action<HexTileData> OnHoveredTileChanged;
+        public event Action<HexTileData> OnTileClicked;
         public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
         public event Action<BattlefieldCameraLayer> OnCameraLayerChanged;
 
@@ -49,6 +52,10 @@ namespace FactionCommand.World
         private Transform _chunksRoot;
         private Transform _unitsRoot;
         private Transform _hoverRing;
+        private Transform _selectedTileRing;
+        private LineRenderer _pathPreviewLine;
+        private Material _matPathPreviewNormal;
+        private Material _matPathPreviewBonus;
         private Material[] _chunkMaterials;
         private Color[] _defaultChunkTints;
         private float _riverFlowUvOffset;
@@ -154,6 +161,7 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatCrystalGlow]  = FactionCommandPalette.CreateUrpLit("HexCrystalGlow",  FactionCommandPalette.HexCrystalGlow,  0.25f, 0.78f, FactionCommandPalette.HexCrystalGlow * 2.1f);
             _chunkMaterials[HexChunkBuilder.MatFarmlandTop]  = FactionCommandPalette.CreateUrpLitTextured("HexFarmlandTop",  FactionCommandPalette.HexFarmlandTop,  "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.16f, 1.2f, 1.3f);
             _chunkMaterials[HexChunkBuilder.MatBridgeDeck]   = FactionCommandPalette.CreateUrpLit("HexBridgeDeck",   FactionCommandPalette.HexBridgeDeck,   0.08f, 0.24f);
+            _chunkMaterials[HexChunkBuilder.MatNaturalPath]  = FactionCommandPalette.CreateUrpLitTextured("HexNaturalPath", FactionCommandPalette.HexNaturalPath, "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.02f, 0.14f, 1.1f, 1.2f);
 
             _defaultChunkTints = new Color[_chunkMaterials.Length];
             for (int i = 0; i < _chunkMaterials.Length; i++)
@@ -236,6 +244,7 @@ namespace FactionCommand.World
             ActivePreset = preset;
             IsWorldActive = true;
             HasHoveredTile = false;
+            HasSelectedTile = false;
             InvalidateHover();
             _streamFocus = Vector3.zero;
             _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
@@ -266,9 +275,12 @@ namespace FactionCommand.World
         public void HideWorld()
         {
             IsWorldActive = false;
+            HasSelectedTile = false;
             if (_chunksRoot != null) _chunksRoot.gameObject.SetActive(false);
             if (_unitsRoot != null) _unitsRoot.gameObject.SetActive(false);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
+            if (_selectedTileRing != null) _selectedTileRing.gameObject.SetActive(false);
+            if (_pathPreviewLine != null) _pathPreviewLine.gameObject.SetActive(false);
             _weather?.Deactivate();
             _fog?.HideFog();
             _orbital?.Deactivate();
@@ -1789,38 +1801,16 @@ namespace FactionCommand.World
                 _lastHoverMousePos = mPos;
                 _lastHoverCamPos = cPos;
 
-                Ray ray = cam.ScreenPointToRay(mPos);
-                Vector3 hitPoint;
-                if (ActiveCameraLayer == BattlefieldCameraLayer.Orbital)
+                if (TryScreenRayToHex(cam.ScreenPointToRay(mPos), out Vector2Int hex))
                 {
-                    Plane orbitPlane = new Plane(Vector3.up, Vector3.up * HexMath.OrbitalLayerAltitude);
-                    if (!orbitPlane.Raycast(ray, out float enter)) return;
-                    hitPoint = ray.GetPoint(enter);
-                }
-                else if (ActiveCameraLayer == BattlefieldCameraLayer.Air)
-                {
-                    Plane airPlane = new Plane(Vector3.up, Vector3.up * HexMath.AirLayerAltitude);
-                    if (!airPlane.Raycast(ray, out float enter)) return;
-                    hitPoint = ray.GetPoint(enter);
-                }
-                else if (Physics.Raycast(ray, out RaycastHit hit, 260f))
-                {
-                    hitPoint = hit.point;
-                }
-                else
-                {
-                    Plane plane = new Plane(Vector3.up, Vector3.up * 0.6f);
-                    if (!plane.Raycast(ray, out float enter)) return;
-                    hitPoint = ray.GetPoint(enter);
-                }
-
-                Vector2Int hex = HexMath.WorldToHex(hitPoint);
-                if (hex != _lastHoveredHex)
-                {
-                    _lastHoveredHex = hex;
-                    HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
-                    HasHoveredTile = true;
-                    OnHoveredTileChanged?.Invoke(HoveredTile);
+                    if (hex != _lastHoveredHex)
+                    {
+                        _lastHoveredHex = hex;
+                        HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
+                        HasHoveredTile = true;
+                        UpdateHoverPathPreview(hex);
+                        OnHoveredTileChanged?.Invoke(HoveredTile);
+                    }
                 }
             }
 
@@ -1832,6 +1822,83 @@ namespace FactionCommand.World
                 float s = 1f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f);
                 _hoverRing.localScale = new Vector3(s, 1f, s);
             }
+        }
+
+        public bool TryScreenRayToHex(Ray ray, out Vector2Int hex)
+        {
+            hex = default;
+            Vector3 hitPoint;
+            if (ActiveCameraLayer == BattlefieldCameraLayer.Orbital)
+            {
+                Plane orbitPlane = new Plane(Vector3.up, Vector3.up * HexMath.OrbitalLayerAltitude);
+                if (!orbitPlane.Raycast(ray, out float enter)) return false;
+                hitPoint = ray.GetPoint(enter);
+            }
+            else if (ActiveCameraLayer == BattlefieldCameraLayer.Air)
+            {
+                Plane airPlane = new Plane(Vector3.up, Vector3.up * HexMath.AirLayerAltitude);
+                if (!airPlane.Raycast(ray, out float enter)) return false;
+                hitPoint = ray.GetPoint(enter);
+            }
+            else if (Physics.Raycast(ray, out RaycastHit hit, 280f))
+            {
+                hitPoint = hit.point;
+            }
+            else
+            {
+                Plane plane = new Plane(Vector3.up, Vector3.up * 0.6f);
+                if (!plane.Raycast(ray, out float enter)) return false;
+                hitPoint = ray.GetPoint(enter);
+            }
+            hex = HexMath.WorldToHex(hitPoint);
+            return true;
+        }
+
+        public void InspectTileAtHex(Vector2Int hex)
+        {
+            SelectedTile = HexMath.SampleTile(ActiveSeed, ActivePreset, hex.x, hex.y);
+            HasSelectedTile = true;
+            if (_selectedTileRing != null)
+            {
+                _selectedTileRing.gameObject.SetActive(true);
+                _selectedTileRing.position = HexMath.HexToWorld(hex.x, hex.y, SelectedTile.TopY + 0.09f);
+            }
+            OnTileClicked?.Invoke(SelectedTile);
+        }
+
+        public void ClearSelectedTile()
+        {
+            HasSelectedTile = false;
+            if (_selectedTileRing != null) _selectedTileRing.gameObject.SetActive(false);
+        }
+
+        private void UpdateHoverPathPreview(Vector2Int destHex)
+        {
+            if (_pathPreviewLine == null) return;
+            if (SelectedUnit == null || SelectedUnit.TeamId != LocalTeamId || SelectedUnit.CurrentWounds <= 0 || destHex == SelectedUnit.AnchorHex)
+            {
+                _pathPreviewLine.gameObject.SetActive(false);
+                return;
+            }
+            if (!Occupancy.FindTraversablePath(SelectedUnit, destHex, ActiveSeed, ActivePreset, out List<Vector2Int> path, out _))
+            {
+                _pathPreviewLine.gameObject.SetActive(false);
+                return;
+            }
+            _pathPreviewLine.gameObject.SetActive(true);
+            bool usesBonus = false;
+            _pathPreviewLine.positionCount = path.Count + 1;
+            Vector3 startPos = HexMath.HexToWorld(SelectedUnit.AnchorHex.x, SelectedUnit.AnchorHex.y,
+                HexMath.GetDomainWorldY(SelectedUnit.Profile.domainLayer, HexMath.SampleTile(ActiveSeed, ActivePreset, SelectedUnit.AnchorHex.x, SelectedUnit.AnchorHex.y).TopY) + 0.14f);
+            _pathPreviewLine.SetPosition(0, startPos);
+            for (int i = 0; i < path.Count; i++)
+            {
+                HexTileData st = HexMath.SampleTile(ActiveSeed, ActivePreset, path[i].x, path[i].y);
+                if (st.HasNaturalPath || st.RoadTier == 1 || st.RoadTier == 2) usesBonus = true;
+                float y = HexMath.GetDomainWorldY(SelectedUnit.Profile.domainLayer, st.TopY) + 0.14f;
+                _pathPreviewLine.SetPosition(i + 1, HexMath.HexToWorld(path[i].x, path[i].y, y));
+            }
+            _pathPreviewLine.sharedMaterial = usesBonus ? _matPathPreviewBonus : _matPathPreviewNormal;
         }
 
         private void BuildHoverCursor()
@@ -1858,8 +1925,8 @@ namespace FactionCommand.World
                 int idx = verts.Count;
                 verts.Add(i0); verts.Add(i1); verts.Add(o1); verts.Add(o0);
                 norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
-                tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 1);
-                tris.Add(idx); tris.Add(idx + 3); tris.Add(idx + 2);
+                tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
+                tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 3);
             }
             mesh.SetVertices(verts);
             mesh.SetNormals(norms);
@@ -1870,6 +1937,29 @@ namespace FactionCommand.World
             go.AddComponent<MeshRenderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit(
                 "HexCursorMat", FactionCommandPalette.BrassBright, 0.1f, 0.5f, FactionCommandPalette.BrassBright * 2.2f);
             go.SetActive(false);
+
+            // Selected tile pin ring + live A* path preview line
+            var selGo = new GameObject("HexSelectedCursor");
+            selGo.transform.SetParent(transform, false);
+            selGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            selGo.AddComponent<MeshRenderer>().sharedMaterial = FactionCommandPalette.CreateUrpLit(
+                "HexSelectedMat", FactionCommandPalette.TacticalTeal, 0.1f, 0.5f, FactionCommandPalette.TacticalTeal * 2.4f);
+            selGo.SetActive(false);
+            _selectedTileRing = selGo.transform;
+
+            var pathGo = new GameObject("AStarPathPreview");
+            pathGo.transform.SetParent(transform, false);
+            _pathPreviewLine = pathGo.AddComponent<LineRenderer>();
+            _pathPreviewLine.useWorldSpace = true;
+            _pathPreviewLine.startWidth = 0.14f;
+            _pathPreviewLine.endWidth = 0.10f;
+            _pathPreviewLine.numCapVertices = 2;
+            _pathPreviewLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _pathPreviewLine.receiveShadows = false;
+            _matPathPreviewNormal = FactionCommandPalette.CreateUrpLit("PathPreviewNormal", FactionCommandPalette.TacticalTeal, 0.1f, 0.4f, FactionCommandPalette.TacticalTeal * 1.4f);
+            _matPathPreviewBonus = FactionCommandPalette.CreateUrpLit("PathPreviewBonus", FactionCommandPalette.ConfirmEmerald, 0.1f, 0.5f, FactionCommandPalette.ConfirmEmerald * 1.8f);
+            _pathPreviewLine.sharedMaterial = _matPathPreviewNormal;
+            pathGo.SetActive(false);
         }
     }
 }

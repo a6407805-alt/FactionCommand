@@ -223,7 +223,8 @@ namespace FactionCommand.Menu
             _hexWorld = FindFirstObjectByType<InfiniteHexWorld>();
             if (_hexWorld == null)
                 _hexWorld = new GameObject("InfiniteHexWorld").AddComponent<InfiniteHexWorld>();
-            _hexWorld.OnHoveredTileChanged += UpdateHexInspector;
+            _hexWorld.OnHoveredTileChanged += HandleHoveredTileChanged;
+            _hexWorld.OnTileClicked += HandleTileClicked;
             _hexWorld.OnCameraLayerChanged += UpdateLayerViewButtons;
             _hexWorld.OnUnitSelectionOrFeedbackChanged += UpdateUnitCommandCard;
 
@@ -328,7 +329,8 @@ namespace FactionCommand.Menu
             }
             if (_hexWorld != null)
             {
-                _hexWorld.OnHoveredTileChanged -= UpdateHexInspector;
+                _hexWorld.OnHoveredTileChanged -= HandleHoveredTileChanged;
+                _hexWorld.OnTileClicked -= HandleTileClicked;
                 _hexWorld.OnCameraLayerChanged -= UpdateLayerViewButtons;
                 _hexWorld.OnUnitSelectionOrFeedbackChanged -= UpdateUnitCommandCard;
             }
@@ -419,9 +421,10 @@ namespace FactionCommand.Menu
 
             if (ActiveScreen == MenuScreen.TabletopStaging)
             {
-                // ESC first backs out of BUILD placement / the build drawer, then opens the pause menu.
+                // ESC first backs out of BUILD placement / the build drawer / pinned hex inspector, then opens pause menu.
                 if (!IsPaused && _hexWorld != null && _hexWorld.PendingBuild != BaseBuildingType.None) { _hexWorld.CancelBuildPlacement(); return; }
                 if (!IsPaused && _buildPanel != null && _buildPanel.activeSelf) { _buildPanel.SetActive(false); return; }
+                if (!IsPaused && _hexInspectorPanel != null && _hexInspectorPanel.activeSelf) { _hexInspectorPanel.SetActive(false); _hexWorld?.ClearSelectedTile(); return; }
                 TogglePause(!IsPaused);
                 return;
             }
@@ -1421,15 +1424,21 @@ namespace FactionCommand.Menu
             _redoPanel.SetActive(false);
 
             // 8. On-Demand Toggleable Detail Panels (Part F7 — all hidden by default!)
-            // 8a. Hex Inspector [I]
+            // 8a. Hex Inspector [I] or Click Any Hex
             UnityEngine.UI.Image hexPanel = MenuUiKit.CreatePanel("HexInspectorDrawer", root, FactionCommandPalette.UiPanelScrim, FactionCommandPalette.UiBorderTeal, 1.5f);
             hexPanel.rectTransform.anchorMin = new Vector2(0f, 0f);
             hexPanel.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexPanel.rectTransform.pivot = new Vector2(0f, 0f);
             hexPanel.rectTransform.anchoredPosition = new Vector2(14f, 304f);
-            hexPanel.rectTransform.sizeDelta = new Vector2(460f, 180f);
-            _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexPanel.transform, "Hover a hex to inspect it.", 12f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
-            MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 12f, 10f, 12f, 10f);
+            hexPanel.rectTransform.sizeDelta = new Vector2(490f, 224f);
+            _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexPanel.transform, "Click any hexagon to inspect terrain, path/road bonus, defense & yield.", 11.5f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 12f, 10f, 36f, 10f);
+            UnityEngine.UI.Button hexCloseBtn = MenuUiKit.CreateButton("CloseHexBtn", hexPanel.transform, "X", () => { _hexInspectorPanel?.SetActive(false); _hexWorld?.ClearSelectedTile(); }, primary: false, height: 22f, fontSize: 11f);
+            RectTransform hcRt = hexCloseBtn.GetComponent<RectTransform>();
+            hcRt.anchorMin = new Vector2(1f, 1f); hcRt.anchorMax = new Vector2(1f, 1f); hcRt.pivot = new Vector2(1f, 1f);
+            hcRt.anchoredPosition = new Vector2(-6f, -6f); hcRt.sizeDelta = new Vector2(26f, 22f);
+            TextMeshProUGUI hcTxt = hexCloseBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (hcTxt != null) { hcTxt.alignment = TextAlignmentOptions.Center; MenuUiKit.StretchFill(hcTxt.rectTransform, 2f, 1f, 2f, 1f); }
             _hexInspectorPanel = hexPanel.gameObject;
             _hexInspectorPanel.SetActive(false);
 
@@ -1692,6 +1701,18 @@ namespace FactionCommand.Menu
             if (panel != null) panel.SetActive(!panel.activeSelf);
         }
 
+        private void HandleHoveredTileChanged(HexTileData tile)
+        {
+            if (_hexWorld != null && _hexWorld.HasSelectedTile) return;
+            UpdateHexInspector(tile);
+        }
+
+        private void HandleTileClicked(HexTileData tile)
+        {
+            if (_hexInspectorPanel != null) _hexInspectorPanel.SetActive(true);
+            UpdateHexInspector(tile);
+        }
+
         private void UpdateHexInspector(HexTileData tile)
         {
             if (_hexInspectorText == null) return;
@@ -1707,11 +1728,33 @@ namespace FactionCommand.Menu
                 return;
             }
 
+            BiomeSpec spec = BiomeRules.GetSpec((int)tile.Biome);
             string visTag = vis == HexVisibilityState.Visible ? "VISIBLE" : "EXPLORED MEMORY";
             string unitsLine = (vis == HexVisibilityState.Visible && _hexWorld != null)
                 ? _hexWorld.Occupancy.DescribeHexOccupants(tile.Q, tile.R)
                 : "NO LIVE RECON (LAST KNOWN TERRAIN)";
-            string overlayLine = tile.HasObjective ? "STRATEGIC OBJECTIVE BEACON" : tile.CoverLabel;
+
+            // Rich Movement, Road & Natural Path stats breakdown
+            string routeNote;
+            if (tile.RoadTier == 2) routeNote = "PAVED HIGHWAY (+185% SPEED · 0.35 COST)";
+            else if (tile.RoadTier == 1) routeNote = "STONE ROAD (+100% SPEED · 0.50 COST)";
+            else if (tile.RoadTier == 3) routeNote = "DAMAGED ROAD (1.15 COST)";
+            else if (tile.HasNaturalPath) routeNote = "NATURAL PATH (+54% SPEED · 0.65 COST)";
+            else if (tile.HasBridge) routeNote = "BRIDGE CROSSING (1.00 COST)";
+            else if (tile.IsFord) routeNote = "RIVER FORD (GROUND PASSABLE)";
+            else if (tile.IsImpassableForGround) routeNote = tile.IsWaterNavigable ? "NAVAL / AIR ONLY (GROUND BLOCKED)" : "GROUND IMPASSABLE";
+            else routeNote = $"GND {spec.groundMoveCost:0.0} / INF {spec.infantryMoveCost:0.0}";
+
+            // Defense & Vision stats
+            string defNote = tile.CoverLabel;
+            if (spec.visionBonus != 0 || spec.sightBlockLevels > 0 || spec.productionMultiplier > 1.01f)
+            {
+                string visMod = spec.visionBonus != 0 ? $" · VIS {(spec.visionBonus > 0 ? "+" : "")}{spec.visionBonus}" : "";
+                string blkMod = spec.sightBlockLevels > 0 ? $" · SIGHT BLOCK +{spec.sightBlockLevels}LV" : "";
+                string prodMod = spec.productionMultiplier > 1.01f ? $" · YIELD {spec.productionMultiplier:0.0}x" : "";
+                defNote += $"{visMod}{blkMod}{prodMod}";
+            }
+
             WeatherAndWindSystem wSys = _hexWorld != null && _hexWorld.Weather != null ? _hexWorld.Weather : WeatherAndWindSystem.Instance;
             string skyLine = wSys != null ? wSys.LocalWeatherLabel(tile.Q, tile.R) : "CLEAR & DRY";
 
@@ -1731,7 +1774,7 @@ namespace FactionCommand.Menu
             }
             else
             {
-                stratumLine = $"LOCAL AIR/SKY: {skyLine}";
+                stratumLine = $"WEATHER/SKY: {skyLine}";
             }
 
             NaturalDisasterSystem dSys = _hexWorld != null && _hexWorld.Disasters != null ? _hexWorld.Disasters : NaturalDisasterSystem.Instance;
@@ -1744,14 +1787,14 @@ namespace FactionCommand.Menu
                 string vpBonus = tile.BuildingType == HexBuildingType.CitadelHQ3Hex ? " + 1 VP/T" : "";
                 bldEcoNote = $"\n6. ECONOMY: +{rp} RP/TURN{vpBonus} · {own}";
             }
-            string disasterLine = string.IsNullOrEmpty(disasterNote) ? "" : $"\n{(string.IsNullOrEmpty(bldEcoNote) ? "6" : "7")}. HAZARD: {disasterNote}";
+            string disasterLine = string.IsNullOrEmpty(disasterNote) ? "" : $"\n7. HAZARD: {disasterNote}";
 
             _hexInspectorText.text =
-                $"HEX ({tile.Q}, {tile.R})  ·  [{visTag}]  ·  1. TILE: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation})\n" +
-                $"2. TERRAIN: {tile.TerrainPropLabel}\n" +
+                $"HEX ({tile.Q}, {tile.R}) · {spec.name.ToUpperInvariant()} (LV {tile.Elevation}) · [{visTag}]\n" +
+                $"1. MOVE/PATH: {routeNote} · PROPS: {tile.TerrainPropLabel}\n" +
+                $"2. COMBAT/STATS: {defNote}\n" +
                 $"3. UNITS: {unitsLine}\n" +
-                $"4. STATUS: {overlayLine}\n" +
-                $"5. {stratumLine}{bldEcoNote}{disasterLine}" +
+                $"4. {stratumLine}{bldEcoNote}{disasterLine}" +
                 BaseLine(tile);
         }
 

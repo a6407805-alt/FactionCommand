@@ -154,9 +154,14 @@ namespace FactionCommand.World
                     _lastClickedUnit = u;
                     _lastClickTime = now;
                     _world.SelectUnit(u, $"SELECTED {u.DisplayName.ToUpperInvariant()} ({u.Profile.domainLayer})");
+                    _world.InspectTileAtHex(u.AnchorHex);
                     return;
                 }
             }
+
+            // Every hexagon on the map is clickable to inspect its terrain/biome/path stats!
+            if (_world.TryScreenRayToHex(ray, out Vector2Int clickedHex))
+                _world.InspectTileAtHex(clickedHex);
         }
 
         private void SelectAllVisibleSameType(TacticalUnitController sample, Camera cam)

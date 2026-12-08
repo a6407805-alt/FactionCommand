@@ -68,7 +68,8 @@ namespace FactionCommand.World
         public const int MatCrystalGlow   = 53;
         public const int MatFarmlandTop   = 54;
         public const int MatBridgeDeck    = 55;
-        public const int SubmeshCount     = 56;
+        public const int MatNaturalPath   = 56;
+        public const int SubmeshCount     = 57;
 
         private sealed class CachedMeshData
         {
@@ -369,6 +370,25 @@ namespace FactionCommand.World
                         && IsRampStep(seed, preset, q, r, tile.Elevation))
                     {
                         AddHexTopCap(verts, norms, uvs, tris[MatSandWall], center, topY + 0.025f, HexMath.HexRadius * 0.32f);
+                    }
+
+                    // Natural overland trails (connected dirt footpaths connecting hubs & river fords)
+                    if (tile.HasNaturalPath && tile.RoadTier == 0 && !isFlatWater)
+                    {
+                        AddHexTopCap(verts, norms, uvs, tris[MatNaturalPath], center, topY + 0.018f, HexMath.HexRadius * 0.34f);
+                        for (int dirIdx = 0; dirIdx < 6; dirIdx++)
+                        {
+                            Vector2Int nbCoord = new Vector2Int(q, r) + HexMath.AxialDirections[dirIdx];
+                            HexTileData nbTile = HexMath.SampleTile(seed, preset, nbCoord.x, nbCoord.y);
+                            if (!nbTile.HasNaturalPath && nbTile.RoadTier <= 0 && !nbTile.IsFord && !nbTile.HasBridge) continue;
+                            Vector3 nbWorld = HexMath.HexToWorld(nbCoord.x, nbCoord.y, topY);
+                            Vector3 dir3 = (new Vector3(nbWorld.x - center.x, 0f, nbWorld.z - center.z)).normalized;
+                            Vector3 side3 = new Vector3(-dir3.z, 0f, dir3.x) * 0.16f;
+                            Vector3 edgeMid = new Vector3(center.x, topY + 0.018f, center.z) + dir3 * (HexMath.HexRadius * 0.88f);
+                            Vector3 hub = new Vector3(center.x, topY + 0.018f, center.z);
+                            AddQuad(verts, norms, uvs, tris[MatNaturalPath],
+                                hub - side3, hub + side3, edgeMid + side3, edgeMid - side3);
+                        }
                     }
 
                     // 3D Road & Highway Network (connected road arms between adjacent road hexes!)

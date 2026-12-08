@@ -61,6 +61,10 @@ namespace FactionCommand.Turns
         public float RoadT2MoveCost = 0.35f;
         /// <summary>TUNABLE GUESS: Weighted movement cost per hex across a raided/damaged road.</summary>
         public float RoadDamagedMoveCost = 1.15f;
+        /// <summary>PROVISIONAL: Weighted movement cost per hex along a seeded overland Natural Path (~+54% move bonus).</summary>
+        public float NaturalPathStepCost = 0.65f;
+        /// <summary>PROVISIONAL: Hex spacing between regional Natural Path hubs across the map.</summary>
+        public int NaturalPathHubSpacing = 14;
         /// <summary>TUNABLE GUESS: Durability HP of a Tier-1 Road tile.</summary>
         public int RoadT1MaxHp = 6;
         /// <summary>TUNABLE GUESS: Durability HP of a Tier-2 Paved Highway tile.</summary>

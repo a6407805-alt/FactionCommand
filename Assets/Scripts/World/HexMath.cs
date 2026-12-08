@@ -161,6 +161,7 @@ namespace FactionCommand.World
         public bool HasTunnelMound; // Underground burrowing trail marker
         public bool IsRampPass;     // Carved gradual access ramp up a mountain or down into a ravine
         public int RoadTier;        // 0=None, 1=Dirt/Stone Road, 2=Paved Highway, 3=Damaged
+        public bool HasNaturalPath; // Seeded overland trail granting faster ground travel
         public int RiverFlow;       // Accumulated upstream flow count (>0 if River)
         public int RiverFlowDir;    // Axial direction 0..5 of downstream flow (-1 = mouth)
         public bool IsFord;         // Shallow crossable river hex
@@ -248,8 +249,9 @@ namespace FactionCommand.World
                 if (Biome == HexBiome.CrystalField)    return "CRYSTAL FIELD (HIGH-VALUE GOLD VEIN)";
                 if (Biome == HexBiome.Farmland)        return "FERTILE FARMLAND (2x PRODUCTION YIELD)";
                 if (Biome == HexBiome.VolcanicSlope)   return "VOLCANIC SLOPE (HEAT HAZARD · STONE)";
-                if (Elevation >= 4)              return "HIGH GROUND (+1 TO HIT · +1 VISION)";
-                return BiomeRules.GetSpec((int)Biome).name;
+                if (Elevation >= 4)              return "HIGH GROUND (+1 TO HIT · +1 VISION)" + (HasNaturalPath && RoadTier == 0 ? " · NATURAL TRAIL (+54% MOVE)" : "");
+                string baseLabel = BiomeRules.GetSpec((int)Biome).name;
+                return (HasNaturalPath && RoadTier == 0) ? $"{baseLabel} · NATURAL TRAIL (+54% MOVE)" : baseLabel;
             }
         }
     }
@@ -270,6 +272,7 @@ namespace FactionCommand.World
 
         public static MapBounds ActiveMapBounds { get; private set; }
         public static RiverNetworkData ActiveRiverNetwork { get; private set; }
+        public static NaturalPathNetwork ActiveNaturalPaths { get; private set; }
         public static readonly List<HexKey> VolcanoHexes = new List<HexKey>();
 
         public static void ConfigureFixedMap(long seed, WorldBiomePreset preset, MapSizePreset size)
@@ -307,7 +310,30 @@ namespace FactionCommand.World
                 },
                 FactionCommandBalanceConfig.Active);
 
-            // Clear base cache so river tiles resolve cleanly via SampleTile
+            // Clear base cache before generating overland natural paths & sampling full tiles
+            _tileCache.Clear();
+
+            ActiveNaturalPaths = NaturalPathRules.Generate(
+                seed,
+                ActiveMapBounds,
+                h =>
+                {
+                    if (ActiveRiverNetwork != null && ActiveRiverNetwork.TryGetTile(h.q, h.r, out RiverTileInfo ri))
+                        return ri.elevation;
+                    EvaluateBaseTile(seed, preset, h.q, h.r, out int el, out _, out _, out _);
+                    return el;
+                },
+                h =>
+                {
+                    if (ActiveRiverNetwork != null && ActiveRiverNetwork.TryGetTile(h.q, h.r, out _)) return false;
+                    EvaluateBaseTile(seed, preset, h.q, h.r, out _, out HexBiome bb, out _, out _);
+                    return bb != HexBiome.Water && bb != HexBiome.DeepOcean && bb != HexBiome.Lake &&
+                           bb != HexBiome.CoralShallows && bb != HexBiome.FrozenIce &&
+                           bb != HexBiome.Volcano && bb != HexBiome.LavaFlow;
+                },
+                h => ActiveRiverNetwork != null && ActiveRiverNetwork.TryGetTile(h.q, h.r, out RiverTileInfo ri) && ri.isFord,
+                FactionCommandBalanceConfig.Active);
+
             _tileCache.Clear();
         }
 
@@ -1287,6 +1313,11 @@ namespace FactionCommand.World
                 isFord = rInfo.isFord;
             }
 
+            bool hasNaturalPath = biome != HexBiome.River && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+                                  biome != HexBiome.Lake && biome != HexBiome.CoralShallows &&
+                                  biome != HexBiome.Volcano && biome != HexBiome.LavaFlow &&
+                                  ActiveNaturalPaths != null && ActiveNaturalPaths.IsPath(q, r);
+
             // Check O(1) 4x4 Building District first — multi-hex buildings level their foundation pad to anchor elevation!
             bool hasForest = false;
             bool hasBoulder = false;
@@ -1316,7 +1347,7 @@ namespace FactionCommand.World
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
             bool openPlain = IsOpenPlain(seed, q, r);
 
-            if (!hasBuilding && !isRampPass && biome != HexBiome.River && elevation >= 1 && elevation <= 5)
+            if (!hasBuilding && !isRampPass && !hasNaturalPath && biome != HexBiome.River && elevation >= 1 && elevation <= 5)
             {
                 if (biome == HexBiome.Taiga || biome == HexBiome.Jungle || biome == HexBiome.Mangrove)
                 {
@@ -1337,7 +1368,7 @@ namespace FactionCommand.World
                                  biome == HexBiome.Water || biome == HexBiome.DeepOcean || biome == HexBiome.CoralShallows ||
                                  biome == HexBiome.FrozenLake || biome == HexBiome.Volcano || biome == HexBiome.LavaFlow ||
                                  biome == HexBiome.Farmland || biome == HexBiome.Ruins;
-            bool canHostProp = !hasBuilding && !isRampPass && !hasForest && !noDebrisBiome && BiomeRules.GetSpec((int)biome).allowRandomRocksAndCover;
+            bool canHostProp = !hasBuilding && !isRampPass && !hasForest && !hasNaturalPath && !noDebrisBiome && BiomeRules.GetSpec((int)biome).allowRandomRocksAndCover;
             if (terrainProp == HexTerrainProp.None && canHostProp && !openPlain && elevation <= 12 && distOrigin > 1.8f)
             {
                 if (propRoll > 0.93f)
@@ -1446,6 +1477,7 @@ namespace FactionCommand.World
                 HasTunnelMound = hasTunnelMound,
                 IsRampPass = isRampPass,
                 RoadTier = roadTier,
+                HasNaturalPath = hasNaturalPath,
                 RiverFlow = riverFlow,
                 RiverFlowDir = riverFlowDir,
                 IsFord = isFord,

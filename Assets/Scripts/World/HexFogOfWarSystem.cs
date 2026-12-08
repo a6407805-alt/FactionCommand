@@ -109,8 +109,8 @@ namespace FactionCommand.World
             _mr.shadowCastingMode = ShadowCastingMode.Off;
             _mr.receiveShadows = false;
 
-            _matUnexplored = FactionCommandPalette.CreateUrpLit("FogShroudMat", FactionCommandPalette.FogShroud, 0f, 0.05f);
-            _matExplored   = FactionCommandPalette.CreateUrpLit("FogExploredMat", FactionCommandPalette.FogExplored, 0f, 0.10f);
+            _matUnexplored = FactionCommandPalette.CreateUrpLit("FogShroudMat", FactionCommandPalette.BattleFogShroud, 0f, 0.12f, FactionCommandPalette.BattleFogHorizon * 0.25f);
+            _matExplored   = FactionCommandPalette.CreateUrpLit("FogExploredMat", FactionCommandPalette.BattleFogExplored, 0f, 0.14f);
             _mr.sharedMaterials = new[] { _matUnexplored, _matExplored };
 
             _fogMesh = new Mesh { name = "FogShroudMesh", indexFormat = IndexFormat.UInt32 };
@@ -355,10 +355,10 @@ namespace FactionCommand.World
 
                         if (!isExplored)
                         {
-                            // Solid elevated tabletop cloud-bank shroud covering unseen terrain & props
-                            float shroudY = Mathf.Max(2.45f, tile.TopY + 1.95f);
-                            float skirtY = Mathf.Min(tile.TopY - 0.15f, shroudY - 1.8f);
-                            AddFogHexCap(verts, norms, trisUnexplored, wp, shroudY, skirtY, HexMath.HexRadius * 1.02f);
+                            // Soft sunlit atmospheric cloud-mist blanket over unseen terrain (melts into horizon without black walls)
+                            float shroudY = tile.TopY + 0.55f;
+                            float skirtY = tile.TopY - 0.18f;
+                            AddFogHexCap(verts, norms, trisUnexplored, wp, shroudY, skirtY, HexMath.HexRadius * 1.015f);
                         }
                         else
                         {
@@ -432,8 +432,8 @@ namespace FactionCommand.World
                 verts.Add(new Vector3(c.x + UnitHex[n].x * rOut, y, c.z + UnitHex[n].y * rOut));
                 verts.Add(new Vector3(c.x + UnitHex[i].x * rOut, y, c.z + UnitHex[i].y * rOut));
                 norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
-                tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 1);
-                tris.Add(idx); tris.Add(idx + 3); tris.Add(idx + 2);
+                tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
+                tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 3);
             }
         }
     }

@@ -21,6 +21,7 @@ namespace FactionCommand.Menu
         private Light _keyLight;
         private Transform _tableRoot;
         private Transform _orbitalRoot;
+        private Transform _battleSkyDome;
         private Transform _planet;
         private Transform _orbitalRing;
         private Transform _fleetPivot;
@@ -76,6 +77,8 @@ namespace FactionCommand.Menu
 
         public void SetBattleCameraLayer(BattlefieldCameraLayer layer, bool instant = false)
         {
+            if (_battleSkyDome != null && InteractiveCamera)
+                _battleSkyDome.gameObject.SetActive(layer != BattlefieldCameraLayer.Orbital && layer != BattlefieldCameraLayer.Underground);
             switch (layer)
             {
                 case BattlefieldCameraLayer.Underground:
@@ -124,24 +127,27 @@ namespace FactionCommand.Menu
 
             if (_tableRoot != null) _tableRoot.gameObject.SetActive(!inBattle);
             if (_orbitalRoot != null) _orbitalRoot.gameObject.SetActive(!inBattle);
+            BattlefieldCameraLayer curLayer = InfiniteHexWorld.Instance != null ? InfiniteHexWorld.Instance.ActiveCameraLayer : BattlefieldCameraLayer.Ground;
+            if (_battleSkyDome != null)
+                _battleSkyDome.gameObject.SetActive(inBattle && curLayer != BattlefieldCameraLayer.Orbital && curLayer != BattlefieldCameraLayer.Underground);
 
             if (inBattle)
             {
                 RenderSettings.ambientSkyColor = FactionCommandPalette.BattleAmbientSky;
                 RenderSettings.ambientEquatorColor = FactionCommandPalette.BattleAmbientEquator;
                 RenderSettings.ambientGroundColor = FactionCommandPalette.BattleAmbientGround;
-                RenderSettings.ambientIntensity = 1.15f;
+                RenderSettings.ambientIntensity = 1.25f;
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.Linear;
                 if (WeatherAndWindSystem.Instance != null && WeatherAndWindSystem.Instance.IsActive)
                     WeatherAndWindSystem.Instance.ReapplyVisuals();
                 else
                 {
-                    if (_cam != null) _cam.backgroundColor = FactionCommandPalette.BattleFogHorizon;
-                    RenderSettings.fogColor = FactionCommandPalette.BattleFogHorizon;
+                    if (_cam != null) _cam.backgroundColor = FactionCommandPalette.BattleHorizonMist;
+                    RenderSettings.fogColor = FactionCommandPalette.BattleHorizonMist;
                 }
-                RenderSettings.fogStartDistance = _distance + 20f;
-                RenderSettings.fogEndDistance = _distance + 48f;
+                RenderSettings.fogStartDistance = _distance + 18f;
+                RenderSettings.fogEndDistance = _distance + 58f;
             }
             else
             {
@@ -273,6 +279,8 @@ namespace FactionCommand.Menu
             }
             _cam.transform.position = _focus + offset + shakeOffset;
             _cam.transform.LookAt(_focus + shakeOffset * 0.35f);
+            if (_battleSkyDome != null && _battleSkyDome.gameObject.activeSelf)
+                _battleSkyDome.position = _cam.transform.position;
 
             if (_objectiveRings != null)
             {
@@ -358,8 +366,8 @@ namespace FactionCommand.Menu
             // Part C2: Permanent seamless distance fog obscuring any outer map edge before it can be seen
             bool isOrbital = InfiniteHexWorld.Instance != null && InfiniteHexWorld.Instance.ActiveCameraLayer == BattlefieldCameraLayer.Orbital;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = _distance + (isOrbital ? 40f : 20f);
-            RenderSettings.fogEndDistance = _distance + (isOrbital ? 105f : 48f);
+            RenderSettings.fogStartDistance = _distance + (isOrbital ? 42f : 18f);
+            RenderSettings.fogEndDistance = _distance + (isOrbital ? 110f : 58f);
 
             _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-14f * dt));
             _focus.y = Mathf.Lerp(_focus.y, _battleTargetFocusY, 1f - Mathf.Exp(-8.5f * dt));
@@ -404,10 +412,93 @@ namespace FactionCommand.Menu
 
             SetupLighting();
             SetupPostProcessing();
+            BuildBattleSkyDome();
             BuildOrbitalVista();
             BuildWarTableGeometry();
             if (!InteractiveCamera) SetMenuCameraPreset(MenuScreen.Main);
             else SetMenuCameraPreset(MenuScreen.TabletopStaging);
+        }
+
+        private void BuildBattleSkyDome()
+        {
+            var skyGo = new GameObject("BattleSkyDome");
+            skyGo.transform.SetParent(transform, false);
+            _battleSkyDome = skyGo.transform;
+
+            const int lon = 32;
+            const int lat = 16;
+            const float radius = 420f;
+            var verts = new System.Collections.Generic.List<Vector3>();
+            var norms = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var tris = new System.Collections.Generic.List<int>();
+
+            for (int y = 0; y <= lat; y++)
+            {
+                float v = y / (float)lat;
+                float phi = (v - 0.5f) * Mathf.PI;
+                float cosP = Mathf.Cos(phi);
+                float sinP = Mathf.Sin(phi);
+                for (int x = 0; x <= lon; x++)
+                {
+                    float u = x / (float)lon;
+                    float theta = u * Mathf.PI * 2f;
+                    Vector3 n = new Vector3(cosP * Mathf.Cos(theta), sinP, cosP * Mathf.Sin(theta));
+                    verts.Add(n * radius);
+                    norms.Add(-n);
+                    uvs.Add(new Vector2(u, v));
+                }
+            }
+            for (int y = 0; y < lat; y++)
+            {
+                for (int x = 0; x < lon; x++)
+                {
+                    int i0 = y * (lon + 1) + x;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + (lon + 1);
+                    int i3 = i2 + 1;
+                    // Inward-facing triangles
+                    tris.Add(i0); tris.Add(i1); tris.Add(i2);
+                    tris.Add(i1); tris.Add(i3); tris.Add(i2);
+                }
+            }
+
+            var mesh = new Mesh { name = "BattleSkyDomeMesh" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+
+            var tex = new Texture2D(128, 128, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat };
+            for (int py = 0; py < 128; py++)
+            {
+                float vy = py / 127f;
+                float elev = Mathf.Clamp01((vy - 0.46f) / 0.50f);
+                Color baseCol = Color.Lerp(FactionCommandPalette.BattleHorizonMist, FactionCommandPalette.BattleSkyZenith, Mathf.Pow(elev, 0.72f));
+                for (int px = 0; px < 128; px++)
+                {
+                    float u = px / 127f;
+                    float cloudBand = Mathf.PerlinNoise(u * 6.0f + 2.3f, vy * 14.0f + 5.1f) * (1f - Mathf.Abs(elev - 0.28f) * 3.0f);
+                    Color c = cloudBand > 0.36f ? Color.Lerp(baseCol, FactionCommandPalette.IvoryLight, Mathf.Clamp01((cloudBand - 0.36f) * 0.65f)) : baseCol;
+                    tex.SetPixel(px, py, c);
+                }
+            }
+            tex.Apply();
+
+            Material mat = FactionCommandPalette.CreateUrpLit("BattleSkyDomeMat", Color.black, 0f, 0f, FactionCommandPalette.IvoryLight);
+            if (mat != null)
+            {
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+                if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", tex);
+            }
+
+            skyGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer mr = skyGo.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            skyGo.SetActive(false);
         }
 
         private void SetupLighting()

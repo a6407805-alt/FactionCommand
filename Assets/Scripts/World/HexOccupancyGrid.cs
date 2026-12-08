@@ -108,11 +108,11 @@ namespace FactionCommand.World
             var open = new List<Vector2Int> { start };
             var cameFrom = new Dictionary<Vector2Int, Vector2Int>();
             var gScore = new Dictionary<Vector2Int, float> { [start] = 0f };
-            var fScore = new Dictionary<Vector2Int, float> { [start] = HexMath.HexDistance(start, dest) };
+            var fScore = new Dictionary<Vector2Int, float> { [start] = HexMath.HexDistance(start, dest) * 0.35f };
             var closed = new HashSet<Vector2Int>();
             int expanded = 0;
 
-            while (open.Count > 0 && expanded < 320)
+            while (open.Count > 0 && expanded < 420)
             {
                 int bestIdx = 0;
                 float bestF = fScore[open[0]];
@@ -127,13 +127,16 @@ namespace FactionCommand.World
                 {
                     path = new List<Vector2Int>();
                     Vector2Int step = dest;
+                    bool usedBonus = false;
                     while (step != start)
                     {
                         path.Add(step);
+                        HexTileData st = HexMath.SampleTile(seed, preset, step.x, step.y);
+                        if (st.RoadTier == 1 || st.RoadTier == 2 || st.HasNaturalPath) usedBonus = true;
                         step = cameFrom[step];
                     }
                     path.Reverse();
-                    reason = $"VALID ROUTE ({path.Count} HEXES)";
+                    reason = usedBonus ? $"VALID ROUTE ({path.Count} HEXES · ROAD/PATH BONUS)" : $"VALID ROUTE ({path.Count} HEXES)";
                     return true;
                 }
 
@@ -183,8 +186,13 @@ namespace FactionCommand.World
                     WeatherAndWindSystem wx = WeatherAndWindSystem.Instance;
                     if (unit.Profile.domainLayer == UnitDomainLayer.Ground && wx != null && wx.IsActive)
                         stepCost += WeatherFrontField.GroundMovePenalty(wx.GetFrontAt(nb.x, nb.y));
-                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground && nbTile.RoadTier > 0)
-                        stepCost = RoadNetworkRules.MovementStepCost((RoadTier)nbTile.RoadTier, FactionCommandBalanceConfig.Active);
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground)
+                    {
+                        if (nbTile.RoadTier > 0)
+                            stepCost = RoadNetworkRules.MovementStepCost((RoadTier)nbTile.RoadTier, FactionCommandBalanceConfig.Active);
+                        else if (nbTile.HasNaturalPath)
+                            stepCost = Mathf.Min(stepCost, FactionCommandBalanceConfig.Active.NaturalPathStepCost);
+                    }
                     if (unit.Profile.domainLayer == UnitDomainLayer.Space && HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y) == OrbitalObstacleType.SpaceJunk)
                         stepCost = 1.75f;
                     float tentativeG = gScore[cur] + stepCost;
@@ -195,7 +203,7 @@ namespace FactionCommand.World
                     {
                         cameFrom[nb] = cur;
                         gScore[nb] = tentativeG;
-                        fScore[nb] = tentativeG + HexMath.HexDistance(nb, dest);
+                        fScore[nb] = tentativeG + HexMath.HexDistance(nb, dest) * 0.35f;
                         if (!open.Contains(nb)) open.Add(nb);
                     }
                 }

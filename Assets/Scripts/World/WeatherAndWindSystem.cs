@@ -116,6 +116,11 @@ namespace FactionCommand.World
 
         private Transform _cloudsRoot;
         private Transform _smogRoot;
+        private GameObject _allCloudsObj;
+        private MeshFilter _allCloudsMf;
+        private MeshRenderer _allCloudsMr;
+        private Mesh _allCloudsMesh;
+        private Material[] _allCloudsMats;
         private GameObject _weatherOverlayObj;
         private MeshFilter _weatherOverlayMf;
         private MeshRenderer _weatherOverlayMr;
@@ -191,12 +196,30 @@ namespace FactionCommand.World
             _matSnow       = FactionCommandPalette.CreateUrpLit("WeatherSnowMat",FactionCommandPalette.WeatherSnow,       0.05f, 0.45f, FactionCommandPalette.WeatherSnow * 0.50f);
             _matHail       = FactionCommandPalette.CreateUrpLit("WeatherHailMat",FactionCommandPalette.WeatherHail,       0.10f, 0.75f, FactionCommandPalette.WeatherHail * 0.65f);
             _matLightning  = FactionCommandPalette.CreateUrpLit("LightningMat",  FactionCommandPalette.HaloIce,           0.10f, 0.80f, FactionCommandPalette.HaloIce * 3.0f);
-            _matCloudRain       = FactionCommandPalette.CreateUrpLit("CloudRainMat",       FactionCommandPalette.PanelRaised,       0.04f, 0.22f, FactionCommandPalette.HaloBlue * 0.16f);
-            _matCloudRainUnder  = FactionCommandPalette.CreateUrpLit("CloudRainUnderMat",  FactionCommandPalette.WarboardSlate,     0.05f, 0.16f);
-            _matCloudClear      = FactionCommandPalette.CreateUrpLit("CloudClearMat",      FactionCommandPalette.IvoryLight,        0.02f, 0.24f);
+            _matCloudRain       = FactionCommandPalette.CreateUrpLit("CloudRainMat",       FactionCommandPalette.MutedAsh,          0.02f, 0.24f, FactionCommandPalette.BattleHorizonMist * 0.14f);
+            _matCloudRainUnder  = FactionCommandPalette.CreateUrpLit("CloudRainUnderMat",  FactionCommandPalette.BattleFogExplored, 0.04f, 0.18f);
+            _matCloudClear      = FactionCommandPalette.CreateUrpLit("CloudClearMat",      FactionCommandPalette.IvoryLight,        0.02f, 0.24f, FactionCommandPalette.IvoryLight * 0.12f);
             _matCloudClearUnder = FactionCommandPalette.CreateUrpLit("CloudClearUnderMat", FactionCommandPalette.MutedAsh,          0.03f, 0.18f);
             _matCloudSand       = FactionCommandPalette.CreateUrpLit("CloudSandMat",       FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
             _matCloudSnow       = FactionCommandPalette.CreateUrpLit("CloudSnowMat",       FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
+
+            // Batched single-draw-per-material whole-map cloud canopy (ZERO cloud cap / ZERO edge cutoff!)
+            _allCloudsObj = new GameObject("AllMapCloudsBatch");
+            _allCloudsObj.transform.SetParent(transform, false);
+            _allCloudsMf = _allCloudsObj.AddComponent<MeshFilter>();
+            _allCloudsMr = _allCloudsObj.AddComponent<MeshRenderer>();
+            _allCloudsMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _allCloudsMr.receiveShadows = false;
+            _allCloudsMesh = new Mesh { name = "AllMapCloudsMesh", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            _allCloudsMf.sharedMesh = _allCloudsMesh;
+            _allCloudsMats = new[]
+            {
+                _matCloudClear, _matCloudClearUnder,
+                _matCloudRain, _matCloudRainUnder,
+                _matCloudSnow, _matCloudSand, _matSmog
+            };
+            _allCloudsMr.sharedMaterials = _allCloudsMats;
+            _allCloudsObj.SetActive(false);
 
             // Ground weather front overlay markers (opaque URP Lit ring/tile indicators per weather type)
             _weatherOverlayObj = new GameObject("WeatherFrontOverlays");
@@ -228,38 +251,12 @@ namespace FactionCommand.World
             _meshCloudStorm = LoadBlenderCloudMesh("HexMeshes/HexCloud_Storm", out _);
             _cloudMeshRot   = rotA;
 
-            // Pool 260 per-tile Blender 3D cloud objects for wide Part E2 weather visibility
+            // Pool precipitation drops around focus + render ALL map clouds together in _allCloudsObj!
             var rng = new System.Random(4409);
             for (int i = 0; i < 260; i++)
             {
-                var root = new GameObject($"HexCloudTile_{i}");
+                var root = new GameObject($"HexPrecipTile_{i}");
                 root.transform.SetParent(_cloudsRoot, false);
-
-                GameObject meshObj;
-                MeshFilter mf;
-                MeshRenderer mr;
-                if (_meshCloudFair != null)
-                {
-                    meshObj = new GameObject("BlenderCloud3D");
-                    meshObj.transform.SetParent(root.transform, false);
-                    meshObj.transform.localPosition = Vector3.zero;
-                    meshObj.transform.localRotation = _cloudMeshRot * Quaternion.Euler(0f, 0f, (i * 60) % 360);
-                    meshObj.transform.localScale = Vector3.one * 1.15f;
-                    mf = meshObj.AddComponent<MeshFilter>();
-                    mf.sharedMesh = _meshCloudFair;
-                    mr = meshObj.AddComponent<MeshRenderer>();
-                }
-                else
-                {
-                    meshObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    Destroy(meshObj.GetComponent<Collider>());
-                    meshObj.transform.SetParent(root.transform, false);
-                    meshObj.transform.localScale = new Vector3(1.55f, 0.72f, 1.50f);
-                    mf = meshObj.GetComponent<MeshFilter>();
-                    mr = meshObj.GetComponent<MeshRenderer>();
-                }
-                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                mr.receiveShadows = false;
 
                 // 3 localized rain/snow streaks dropping strictly INSIDE this 1 hex tile!
                 var drops = new Transform[3];
@@ -284,8 +281,6 @@ namespace FactionCommand.World
                 _cloudPool.Add(new TileCloudVisual
                 {
                     Root = root,
-                    CloudMf = mf,
-                    CloudMr = mr,
                     Drops = drops,
                     DropMrs = dropMrs,
                     DropY = dropY
@@ -325,6 +320,7 @@ namespace FactionCommand.World
             _smogRoot.gameObject.SetActive(true);
             SetCameraLayer(_cameraLayer);
             ApplyWeatherVisuals();
+            RebuildAllMapCloudsMesh();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -337,6 +333,7 @@ namespace FactionCommand.World
 
             bool showClouds = layer != BattlefieldCameraLayer.Underground;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(showClouds);
+            if (_allCloudsObj != null) _allCloudsObj.SetActive(layer == BattlefieldCameraLayer.Air || layer == BattlefieldCameraLayer.Orbital);
             if (_weatherOverlayObj != null) _weatherOverlayObj.SetActive(layer != BattlefieldCameraLayer.Underground);
 
             if (_smogRoot != null)
@@ -349,6 +346,7 @@ namespace FactionCommand.World
         {
             _active = false;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(false);
+            if (_allCloudsObj != null) _allCloudsObj.SetActive(false);
             if (_smogRoot != null) _smogRoot.gameObject.SetActive(false);
             if (_weatherOverlayObj != null) _weatherOverlayObj.SetActive(false);
         }
@@ -489,6 +487,7 @@ namespace FactionCommand.World
             }
 
             ApplyWeatherVisuals();
+            RebuildAllMapCloudsMesh();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -502,6 +501,7 @@ namespace FactionCommand.World
             JetStream.speed = Mathf.Lerp(6f, 18f, WindStrength);
             JetStream.strength01 = WindStrength;
             ApplyWeatherVisuals();
+            RebuildAllMapCloudsMesh();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
@@ -517,6 +517,7 @@ namespace FactionCommand.World
                 default:                 CurrentWeather = WeatherType.Rainstorm; break;
             }
             ApplyWeatherVisuals();
+            RebuildAllMapCloudsMesh();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
@@ -529,6 +530,7 @@ namespace FactionCommand.World
             FrontField.AdvanceTurn(_seed, _jetRound + 1, wv.x, wv.z, HexMath.ActiveMapBounds, (int)HexMath.ActiveSeason, (int)_preset, HexMath.VolcanoHexes, FactionCommandBalanceConfig.Active);
             RebuildJetStreams(_jetRound);
             ApplyWeatherVisuals();
+            RebuildAllMapCloudsMesh();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -624,45 +626,16 @@ namespace FactionCommand.World
                     vis.Root.transform.position = wp;
                     vis.Root.transform.localScale = Vector3.one * cloudScale;
 
-                    Material cMatTop = _matCloudClear;
-                    Material cMatUnder = _matCloudClearUnder;
                     Material dMat = _matRain;
-                    Mesh cMesh = _meshCloudFair;
                     Vector3 dScale = new Vector3(0.04f, 0.85f, 0.04f);
                     bool precip = ct != HexCloudType.FairCloud;
 
                     switch (ct)
                     {
-                        case HexCloudType.RainCloud:
-                            cMatTop = _matCloudRain; cMatUnder = _matCloudRainUnder;
-                            dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f);
-                            cMesh = ((HexMath.HashHex(_seed, q, r, 73u) % 3u) == 0u && _meshCloudStorm != null) ? _meshCloudStorm : _meshCloudRain;
-                            break;
-                        case HexCloudType.SnowCloud:
-                            cMatTop = _matCloudSnow; cMatUnder = _matCloudClearUnder;
-                            dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f);
-                            cMesh = _meshCloudRain;
-                            break;
-                        case HexCloudType.SandCloud:
-                            cMatTop = _matCloudSand; cMatUnder = _matCloudRainUnder;
-                            dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f);
-                            cMesh = _meshCloudRain;
-                            break;
-                        case HexCloudType.SmogCloud:
-                            cMatTop = _matSmog; cMatUnder = _matCloudRainUnder;
-                            dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f);
-                            cMesh = _meshCloudStorm != null ? _meshCloudStorm : _meshCloudRain;
-                            break;
-                    }
-
-                    bool showCanopy = (_cameraLayer == BattlefieldCameraLayer.Air || _cameraLayer == BattlefieldCameraLayer.Orbital);
-                    if (vis.CloudMf != null && cMesh != null) vis.CloudMf.sharedMesh = cMesh;
-                    if (vis.CloudMr != null)
-                    {
-                        vis.CloudMr.enabled = showCanopy;
-                        vis.CloudMr.sharedMaterials = (cMesh != null && cMesh.subMeshCount >= 2)
-                            ? new[] { cMatTop, cMatUnder }
-                            : new[] { cMatTop };
+                        case HexCloudType.RainCloud:  dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f); break;
+                        case HexCloudType.SnowCloud:  dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f); break;
+                        case HexCloudType.SandCloud:  dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f); break;
+                        case HexCloudType.SmogCloud:  dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f); break;
                     }
                     for (int d = 0; d < vis.Drops.Length; d++)
                     {
@@ -677,11 +650,81 @@ namespace FactionCommand.World
                 _cloudPool[i].Root.SetActive(false);
         }
 
+        /// <summary>Merges EVERY cloud tile across the entire map into one batched GPU mesh so zero cutoff ever appears.</summary>
+        private void RebuildAllMapCloudsMesh()
+        {
+            if (!_active || _allCloudsMesh == null) return;
+            MapBounds b = HexMath.ActiveMapBounds;
+            int margin = b.enabled ? 8 : 25;
+            int minCol = b.enabled ? b.minCol - margin : -25;
+            int maxCol = b.enabled ? b.maxCol + margin : 25;
+            int minR = b.enabled ? b.minR - margin : -25;
+            int maxR = b.enabled ? b.maxR + margin : 25;
+
+            var verts = new List<Vector3>(16384);
+            var norms = new List<Vector3>(16384);
+            var subTris = new List<int>[7];
+            for (int i = 0; i < 7; i++) subTris[i] = new List<int>(2048);
+
+            for (int row = minR; row <= maxR; row++)
+            {
+                for (int col = minCol; col <= maxCol; col++)
+                {
+                    MapBounds.OffsetToAxial(col, row, out int q, out int r);
+                    HexCloudType ct = GetHexCloudType(q, r);
+                    if (ct == HexCloudType.None) continue;
+
+                    Mesh src = _meshCloudFair;
+                    int topSlot = 0, underSlot = 1;
+                    switch (ct)
+                    {
+                        case HexCloudType.RainCloud:
+                            topSlot = 2; underSlot = 3;
+                            src = ((HexMath.HashHex(_seed, q, r, 73u) % 3u) == 0u && _meshCloudStorm != null) ? _meshCloudStorm : _meshCloudRain;
+                            break;
+                        case HexCloudType.SnowCloud:
+                            topSlot = 4; underSlot = 1; src = _meshCloudRain; break;
+                        case HexCloudType.SandCloud:
+                            topSlot = 5; underSlot = 3; src = _meshCloudRain; break;
+                        case HexCloudType.SmogCloud:
+                            topSlot = 6; underSlot = 3; src = _meshCloudStorm != null ? _meshCloudStorm : _meshCloudRain; break;
+                    }
+                    if (src == null) continue;
+
+                    Vector3 wp = HexMath.HexToWorld(q, r, HexMath.AirLayerAltitude);
+                    Quaternion rot = _cloudMeshRot * Quaternion.Euler(0f, 0f, (HexMath.HashHex(_seed, q, r, 31u) % 6u) * 60f);
+                    Vector3[] sv = src.vertices;
+                    Vector3[] sn = src.normals;
+                    int baseIdx = verts.Count;
+                    for (int i = 0; i < sv.Length; i++)
+                    {
+                        verts.Add(wp + rot * (sv[i] * 1.18f));
+                        norms.Add(rot * (i < sn.Length ? sn[i] : Vector3.up));
+                    }
+                    int sc = src.subMeshCount;
+                    for (int s = 0; s < sc; s++)
+                    {
+                        int dstSlot = s == 0 ? topSlot : underSlot;
+                        int[] st = src.GetTriangles(s);
+                        List<int> dst = subTris[dstSlot];
+                        for (int t = 0; t < st.Length; t++) dst.Add(baseIdx + st[t]);
+                    }
+                }
+            }
+
+            _allCloudsMesh.Clear();
+            _allCloudsMesh.subMeshCount = 7;
+            _allCloudsMesh.SetVertices(verts);
+            _allCloudsMesh.SetNormals(norms);
+            for (int i = 0; i < 7; i++) _allCloudsMesh.SetTriangles(subTris[i], i, calculateBounds: false);
+            _allCloudsMesh.RecalculateBounds();
+        }
+
         private void ApplyWeatherVisuals()
         {
             if (!_active) return;
 
-            Color fogCol = FactionCommandPalette.BattleFogHorizon;
+            Color fogCol = FactionCommandPalette.BattleHorizonMist;
             if (_cameraLayer == BattlefieldCameraLayer.Orbital)
                 fogCol = FactionCommandPalette.CosmicAbyss;
             else if (_cameraLayer == BattlefieldCameraLayer.Underground)
@@ -690,9 +733,9 @@ namespace FactionCommand.World
             {
                 switch (CurrentWeather)
                 {
-                    case WeatherType.Sandstorm: fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.HexSandWall, 0.35f); break;
-                    case WeatherType.SmogHaze:  fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.SmogCloud, 0.35f); break;
-                    case WeatherType.Blizzard:  fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.WeatherBlizzard, 0.25f); break;
+                    case WeatherType.Sandstorm: fogCol = Color.Lerp(FactionCommandPalette.BattleHorizonMist, FactionCommandPalette.HexSandWall, 0.30f); break;
+                    case WeatherType.SmogHaze:  fogCol = Color.Lerp(FactionCommandPalette.BattleHorizonMist, FactionCommandPalette.SmogCloud, 0.30f); break;
+                    case WeatherType.Blizzard:  fogCol = Color.Lerp(FactionCommandPalette.BattleHorizonMist, FactionCommandPalette.WeatherBlizzard, 0.25f); break;
                 }
             }
 

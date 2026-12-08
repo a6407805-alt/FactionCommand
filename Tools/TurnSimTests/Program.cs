@@ -68,6 +68,7 @@ internal static class Program
         Run("Nine fixed-size oval weather fronts drift with wind & enforce biome/hazard rules", NineWeatherFrontsTest);
         Run("Civilization-style unit walkthrough (Hold per turn, Skip cycles back, Order marks acted)", UnitWalkthroughStateTest);
         Run("Horizon fog margin & parallel jet-stream invariance (Part C2 & D3)", HorizonMarginAndParallelJetTest);
+        Run("Natural overland path network generates deterministic connected trails with movement bonus", NaturalPathNetworkTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -919,5 +920,29 @@ internal static class Program
         float d1 = js.DistanceToNearestLane(5f + flow.x * 120f, -3f + flow.z * 120f);
         float d2 = js.DistanceToNearestLane(5f - flow.x * 120f, -3f - flow.z * 120f);
         Check(Math.Abs(d0 - d1) < 0.001f && Math.Abs(d0 - d2) < 0.001f, $"Jet stream lanes stay strictly parallel along flow (d0={d0:0.000}, d1={d1:0.000}, d2={d2:0.000})");
+    }
+
+    private static void NaturalPathNetworkTest()
+    {
+        MapBounds bounds = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        NaturalPathNetwork net1 = NaturalPathRules.Generate(
+            12345L,
+            bounds,
+            h => Math.Abs(((h.q % 4) + 4) % 4 - 2),
+            h => Math.Abs(h.q + h.r) % 11 != 5,
+            h => h.q == 6 && h.r == 0,
+            BalanceTuning.Default);
+        NaturalPathNetwork net2 = NaturalPathRules.Generate(
+            12345L,
+            bounds,
+            h => Math.Abs(((h.q % 4) + 4) % 4 - 2),
+            h => Math.Abs(h.q + h.r) % 11 != 5,
+            h => h.q == 6 && h.r == 0,
+            BalanceTuning.Default);
+
+        Check(net1.Count > 25, $"Generated {net1.Count} connected natural trail hexes across map");
+        Check(net1.Count == net2.Count && net1.PathHexes.SetEquals(net2.PathHexes), "Natural path generation is 100% seed-deterministic");
+        Check(BalanceTuning.Default.NaturalPathStepCost < 1.0f && BalanceTuning.Default.RoadT1MoveCost < BalanceTuning.Default.NaturalPathStepCost,
+            $"Natural Path ({BalanceTuning.Default.NaturalPathStepCost:0.00}) beats open ground (1.00) while paved roads ({BalanceTuning.Default.RoadT1MoveCost:0.00}) stay fastest");
     }
 }

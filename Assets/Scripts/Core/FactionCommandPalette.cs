@@ -37,10 +37,15 @@ namespace FactionCommand.Core
         public static readonly Color AmbientEquator      = Hex("#19283D");
         public static readonly Color AmbientGround       = Hex("#0E141F");
         public static readonly Color FogTint             = Hex("#091220");
-        public static readonly Color BattleAmbientSky    = Hex("#6C8CB8");
-        public static readonly Color BattleAmbientEquator= Hex("#4B617A");
-        public static readonly Color BattleAmbientGround = Hex("#2B3442");
-        public static readonly Color BattleFogHorizon    = Hex("#5B7491");
+        public static readonly Color BattleAmbientSky    = Hex("#7899C4");
+        public static readonly Color BattleAmbientEquator= Hex("#526A85");
+        public static readonly Color BattleAmbientGround = Hex("#313B4A");
+        public static readonly Color BattleFogHorizon    = Hex("#9CB6D1");
+        public static readonly Color BattleHorizonMist   = Hex("#9CB6D1");
+        public static readonly Color BattleSkyZenith     = Hex("#487AB5");
+        public static readonly Color BattleFogShroud     = Hex("#8AA2BC");
+        public static readonly Color BattleFogExplored   = Hex("#536880");
+        public static readonly Color HexNaturalPath      = Hex("#A68966");
 
         // Planet, terrain & miniature roles
         public static readonly Color PlanetOcean    = Hex("#143558");
