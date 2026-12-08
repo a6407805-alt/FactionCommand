@@ -1259,7 +1259,7 @@ namespace FactionCommand.Menu
             _hamburgerMenuPanel.SetActive(false);
 
             // 4. Bottom-Left Tactical Minimap + Compact F1-F5 Layer Bar (Parts F1 & F6)
-            UnityEngine.UI.Image mmFrame = MenuUiKit.CreatePanel("MinimapFrame", root, FactionCommandPalette.VoidInk, FactionCommandPalette.HexBorderTrim, 2.5f);
+            UnityEngine.UI.Image mmFrame = MenuUiKit.CreatePanel("MinimapFrame", root, FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.UiBorderTeal, 1.5f);
             mmFrame.raycastTarget = true;
             mmFrame.rectTransform.anchorMin = new Vector2(0f, 0f);
             mmFrame.rectTransform.anchorMax = new Vector2(0f, 0f);

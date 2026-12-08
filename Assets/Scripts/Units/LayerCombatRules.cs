@@ -96,6 +96,28 @@ namespace FactionCommand.Units
             => severity >= 2 ? "STORM CLOUD: -1 DMG, -1 SHOT, -40% RANGE, SLOWER AIM"
              : severity == 1 ? "IN CLOUD: -20% RANGE, SLOWER AIM" : "";
 
+        /// <summary>
+        /// Part D2: Effective aircraft movement budget stacking cloud/storm AirWeatherSeverity debuff
+        /// with smooth directional jet-stream acceleration/penalty (+2x with wind, -0.5 sideways, -1 against).
+        /// </summary>
+        public static float ComputeEffectiveAirMove(TacticalUnitController unit, Vector2Int from, Vector2Int to)
+        {
+            if (unit == null) return 2f;
+            float budget = unit.EffectiveMoveHexes;
+            int sev = AirWeatherSeverity(unit);
+            if (sev >= 2) budget -= 2f;
+            else if (sev == 1) budget -= 1f;
+
+            WeatherAndWindSystem wx = WeatherAndWindSystem.Instance;
+            if (wx != null && wx.IsActive && wx.JetStream != null)
+            {
+                Vector3 sPos = HexMath.HexToWorld(from.x, from.y, 0f);
+                Vector3 dPos = HexMath.HexToWorld(to.x, to.y, 0f);
+                budget = wx.JetStream.AircraftMoveBudget(budget, sPos.x, sPos.z, new SimVec3(dPos.x - sPos.x, 0f, dPos.z - sPos.z), FactionCommandBalanceConfig.Active);
+            }
+            return Mathf.Max(2f, budget);
+        }
+
         public static ManualWeaponSpec GetManualWeapon(TacticalUnitController unit)
         {
             ManualWeaponSpec spec = GetBaseManualWeapon(unit);

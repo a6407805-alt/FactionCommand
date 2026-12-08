@@ -171,12 +171,11 @@ namespace FactionCommand.World
         {
             get
             {
-                if (Biome == HexBiome.River)
-                    return Elevation <= 1 ? HexMath.WaterSurfaceY + 0.04f : Mathf.Max(HexMath.WaterSurfaceY + 0.04f, Elevation * HexMath.StepHeight - 0.16f);
-                if (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Lake ||
-                    Biome == HexBiome.CoralShallows || Biome == HexBiome.FrozenIce || Biome == HexBiome.FrozenLake || Biome == HexBiome.Glacier)
-                    return HexMath.WaterSurfaceY;
                 if (Elevation < 0) return Elevation * HexMath.StepHeight;
+                if (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Lake ||
+                    Biome == HexBiome.CoralShallows || Biome == HexBiome.FrozenIce || Biome == HexBiome.FrozenLake ||
+                    Biome == HexBiome.River)
+                    return Elevation * HexMath.StepHeight;
                 return Mathf.Max(1, Elevation) * HexMath.StepHeight;
             }
         }
@@ -677,7 +676,7 @@ namespace FactionCommand.World
                     // Space / Orbital units cruise WAY higher in Low Orbit above all clouds & mountains!
                     return OrbitalLayerAltitude;
                 case UnitDomainLayer.Naval:
-                    return 0.18f;
+                    return groundTopY + 0.04f;
                 case UnitDomainLayer.Subterranean:
                     return groundTopY;
                 default:
@@ -840,8 +839,10 @@ namespace FactionCommand.World
 
             float cont = Fbm(seed, nx * 0.55f, nz * 0.55f, 11u, 3);
             float detail = Fbm(seed, nx * 1.35f, nz * 1.35f, 53u, 2);
-            moisture = Fbm(seed, nx * 0.85f, nz * 0.85f, 101u, 3);
-            temp = Fbm(seed, nx * 0.55f, nz * 0.55f, 211u, 2);
+            float rawM = Fbm(seed, nx * 0.95f, nz * 0.95f, 101u, 3);
+            float rawT = Fbm(seed, nx * 0.78f, nz * 0.78f, 211u, 2);
+            moisture = SmoothStep01(0.24f, 0.76f, rawM);
+            temp = SmoothStep01(0.24f, 0.76f, rawT);
 
             // Broad gradual mountain massifs rising gently 1 tile per hex up to towering snow peaks (Lv 12..16)!
             float massifRaw = Fbm(seed, nx * 0.58f + 4.2f, nz * 0.58f - 1.9f, 307u, 3);
@@ -1044,6 +1045,8 @@ namespace FactionCommand.World
             else
             {
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 1, 20);
+                if (wetNeighbours > 0 && !inRavineBand && elevF < 2.15f)
+                    elevation = 1;
                 float subRoll = Hash01(seed, q, r, 1511u);
                 if (elevation >= 12 || (elevation >= 8 && (temp < 0.45f || preset == WorldBiomePreset.FrozenPeaks)))
                 {
@@ -1268,7 +1271,17 @@ namespace FactionCommand.World
                 && biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow)
             {
                 biome = HexBiome.River;
-                elevation = Mathf.Max(1, rInfo.elevation);
+                int minBankElev = int.MaxValue;
+                for (int i = 0; i < 6; i++)
+                {
+                    Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
+                    EvaluateBaseTile(seed, preset, nb.x, nb.y, out int nElev, out HexBiome nBiome, out _, out _);
+                    bool nWater = nBiome == HexBiome.Water || nBiome == HexBiome.DeepOcean || nBiome == HexBiome.Lake ||
+                                  nBiome == HexBiome.CoralShallows || nBiome == HexBiome.FrozenIce || nBiome == HexBiome.FrozenLake;
+                    if (!nWater && !ActiveRiverNetwork.TryGetTile(nb.x, nb.y, out _))
+                        if (nElev < minBankElev) minBankElev = nElev;
+                }
+                elevation = minBankElev < int.MaxValue ? Mathf.Max(0, minBankElev - 1) : Mathf.Max(0, rInfo.elevation - 1);
                 riverFlow = rInfo.flow;
                 riverFlowDir = rInfo.flowDirIndex;
                 isFord = rInfo.isFord;

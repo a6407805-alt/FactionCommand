@@ -49,7 +49,7 @@ namespace FactionCommand.Menu
         public void FocusBattleCamera(Vector3 worldPoint)
         {
             float x = worldPoint.x, z = worldPoint.z;
-            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 4f);
+            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 8f);
             _focus.x = x;
             _focus.z = z;
             _targetFocus.x = x;
@@ -61,7 +61,7 @@ namespace FactionCommand.Menu
         public void FocusBattleCameraSmooth(Vector3 worldPoint)
         {
             float x = worldPoint.x, z = worldPoint.z;
-            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 4f);
+            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 8f);
             _targetFocus.x = x;
             _targetFocus.z = z;
         }
@@ -125,20 +125,40 @@ namespace FactionCommand.Menu
             if (_tableRoot != null) _tableRoot.gameObject.SetActive(!inBattle);
             if (_orbitalRoot != null) _orbitalRoot.gameObject.SetActive(!inBattle);
 
-            if (inBattle && WeatherAndWindSystem.Instance != null && WeatherAndWindSystem.Instance.IsActive)
+            if (inBattle)
             {
-                WeatherAndWindSystem.Instance.ReapplyVisuals();
+                RenderSettings.ambientSkyColor = FactionCommandPalette.BattleAmbientSky;
+                RenderSettings.ambientEquatorColor = FactionCommandPalette.BattleAmbientEquator;
+                RenderSettings.ambientGroundColor = FactionCommandPalette.BattleAmbientGround;
+                RenderSettings.ambientIntensity = 1.15f;
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                if (WeatherAndWindSystem.Instance != null && WeatherAndWindSystem.Instance.IsActive)
+                    WeatherAndWindSystem.Instance.ReapplyVisuals();
+                else
+                {
+                    if (_cam != null) _cam.backgroundColor = FactionCommandPalette.BattleFogHorizon;
+                    RenderSettings.fogColor = FactionCommandPalette.BattleFogHorizon;
+                }
+                RenderSettings.fogStartDistance = _distance + 20f;
+                RenderSettings.fogEndDistance = _distance + 48f;
             }
             else
             {
-                if (_cam != null)
-                    _cam.backgroundColor = inBattle ? FactionCommandPalette.AmbientSky : FactionCommandPalette.CosmicAbyss;
-                RenderSettings.fogColor = inBattle ? FactionCommandPalette.AmbientEquator : FactionCommandPalette.FogTint;
-                RenderSettings.fogDensity = inBattle ? 0.0085f : 0.0045f;
+                RenderSettings.ambientSkyColor = FactionCommandPalette.AmbientSky;
+                RenderSettings.ambientEquatorColor = FactionCommandPalette.AmbientEquator;
+                RenderSettings.ambientGroundColor = FactionCommandPalette.AmbientGround;
+                RenderSettings.ambientIntensity = 1.0f;
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogColor = FactionCommandPalette.FogTint;
+                RenderSettings.fogDensity = 0.0045f;
+                if (_cam != null) _cam.backgroundColor = FactionCommandPalette.CosmicAbyss;
             }
+            DynamicGI.UpdateEnvironment();
             if (_keyLight != null)
             {
-                _keyLight.intensity = inBattle ? 1.55f : 1.25f;
+                _keyLight.intensity = inBattle ? 1.85f : 1.25f;
                 _keyLight.transform.rotation = inBattle ? Quaternion.Euler(48f, 36f, 0f) : Quaternion.Euler(36f, 38f, 0f);
             }
 
@@ -292,9 +312,9 @@ namespace FactionCommand.Menu
                 if (kb.qKey.isPressed) _orbitAngle -= 58f * sens * dt;
                 if (kb.eKey.isPressed) _orbitAngle += 58f * sens * dt;
                 if (kb.equalsKey.isPressed || kb.numpadPlusKey.isPressed)
-                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(-1.6f * sens * dt), 4.5f, 88f);
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(-1.6f * sens * dt), 4.5f, 54f);
                 if (kb.minusKey.isPressed || kb.numpadMinusKey.isPressed)
-                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(1.6f * sens * dt), 4.5f, 88f);
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Exp(1.6f * sens * dt), 4.5f, 54f);
             }
 
             if (mouse != null)
@@ -315,7 +335,7 @@ namespace FactionCommand.Menu
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
                     float notches = Mathf.Sign(scroll) * Mathf.Clamp(Mathf.Abs(scroll) / 120f, 0.85f, 4.5f);
-                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Pow(0.76f, notches * Mathf.Clamp(sens, 0.6f, 2.2f)), 4.5f, 88f);
+                    _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Pow(0.76f, notches * Mathf.Clamp(sens, 0.6f, 2.2f)), 4.5f, 54f);
                 }
             }
 
@@ -324,16 +344,22 @@ namespace FactionCommand.Menu
             _focus.x = Mathf.Lerp(_focus.x, _targetFocus.x, jumpLerp);
             _focus.z = Mathf.Lerp(_focus.z, _targetFocus.z, jumpLerp);
 
-            // Part C2: Strictly clamp camera inside the walled map perimeter so no angle peeks outside!
+            // Part C3: Keep camera pan/zoom strictly inside the generated terrain bounds
             if (HexMath.ActiveMapBounds.enabled)
             {
                 float fx = _focus.x, fz = _focus.z;
-                HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, 4f);
+                HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, 8f);
                 _focus.x = fx; _focus.z = fz;
                 float tx = _targetFocus.x, tz = _targetFocus.z;
-                HexMath.ActiveMapBounds.ClampWorld(ref tx, ref tz, 4f);
+                HexMath.ActiveMapBounds.ClampWorld(ref tx, ref tz, 8f);
                 _targetFocus.x = tx; _targetFocus.z = tz;
             }
+
+            // Part C2: Permanent seamless distance fog obscuring any outer map edge before it can be seen
+            bool isOrbital = InfiniteHexWorld.Instance != null && InfiniteHexWorld.Instance.ActiveCameraLayer == BattlefieldCameraLayer.Orbital;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogStartDistance = _distance + (isOrbital ? 40f : 20f);
+            RenderSettings.fogEndDistance = _distance + (isOrbital ? 105f : 48f);
 
             _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-14f * dt));
             _focus.y = Mathf.Lerp(_focus.y, _battleTargetFocusY, 1f - Mathf.Exp(-8.5f * dt));

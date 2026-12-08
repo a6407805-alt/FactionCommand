@@ -92,6 +92,14 @@ namespace FactionCommand.Turns
             return col >= minCol && col <= maxCol && row >= minR && row <= maxR;
         }
 
+        public bool ContainsHexWithMargin(int q, int r, int extraHexes)
+        {
+            if (!enabled) return true;
+            AxialToOffset(q, r, out int col, out int row);
+            return col >= minCol - extraHexes && col <= maxCol + extraHexes
+                && row >= minR - extraHexes && row <= maxR + extraHexes;
+        }
+
         public bool ContainsHex(HexKey h) => ContainsHex(h.q, h.r);
 
         public bool ContainsWorld(float x, float z)

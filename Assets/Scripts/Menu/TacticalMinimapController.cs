@@ -104,7 +104,7 @@ namespace FactionCommand.Menu
             WeatherAndWindSystem wx = _world.Weather;
 
             Color32 cShroud = FactionCommandPalette.FogShroud;
-            Color32 cWall = FactionCommandPalette.HexBorderTrim;
+            Color32 cHorizon = FactionCommandPalette.BattleFogHorizon;
             Color32 cView = FactionCommandPalette.MinimapViewport;
             Color32 cFriendly = FactionCommandPalette.MinimapFriendly;
             Color32 cEnemy = FactionCommandPalette.MinimapEnemy;
@@ -116,37 +116,43 @@ namespace FactionCommand.Menu
                 for (int px = 0; px < TexSize; px++)
                 {
                     int idx = py * TexSize + px;
-                    if (px < 2 || px >= TexSize - 2 || py < 2 || py >= TexSize - 2)
-                    {
-                        _framePixels[idx] = cWall;
-                        continue;
-                    }
+                    float edgeDist = Mathf.Min(Mathf.Min(px, TexSize - 1 - px), Mathf.Min(py, TexSize - 1 - py));
 
                     float u = (px + 0.5f) / TexSize;
                     b.UvToWorld(u, v, out float worldX, out float worldZ);
                     Vector2Int h = HexMath.WorldToHex(new Vector3(worldX, 0f, worldZ));
                     HexVisibilityState vis = fog != null ? fog.GetVisibility(h.x, h.y) : HexVisibilityState.Visible;
 
+                    Color32 baseCol;
                     if (vis == HexVisibilityState.Unexplored)
                     {
-                        _framePixels[idx] = cShroud;
-                        continue;
+                        baseCol = cShroud;
+                    }
+                    else
+                    {
+                        baseCol = _baseTerrainPixels[idx];
+                        if (vis == HexVisibilityState.Explored)
+                        {
+                            baseCol = new Color32((byte)(baseCol.r * 0.42f), (byte)(baseCol.g * 0.42f), (byte)(baseCol.b * 0.46f), 255);
+                        }
+                        else if (wx != null && wx.IsActive)
+                        {
+                            WeatherFrontKind fk = wx.GetFrontAt(h.x, h.y);
+                            if (fk != WeatherFrontKind.Clear)
+                                baseCol = Color32.Lerp(baseCol, MinimapFrontTint(fk), 0.28f);
+                            if (wx.JetStream != null)
+                            {
+                                // Soft jet-stream lane effect wash only (zero drawn lines, consistent with Part D1 & F6)
+                                float jw = wx.JetStream.EdgeWeight01(worldX, worldZ);
+                                if (jw > 0.01f)
+                                    baseCol = Color32.Lerp(baseCol, cJet, jw * 0.14f);
+                            }
+                        }
                     }
 
-                    Color32 baseCol = _baseTerrainPixels[idx];
-                    if (vis == HexVisibilityState.Explored)
-                    {
-                        baseCol = new Color32((byte)(baseCol.r * 0.42f), (byte)(baseCol.g * 0.42f), (byte)(baseCol.b * 0.46f), 255);
-                    }
-                    else if (wx != null && wx.IsActive)
-                    {
-                        // Faint overlay for active weather fronts & jet stream lanes
-                        WeatherFrontKind fk = wx.GetFrontAt(h.x, h.y);
-                        if (fk != WeatherFrontKind.Clear)
-                            baseCol = Color32.Lerp(baseCol, FactionCommandPalette.WeatherRain, 0.24f);
-                        if (wx.JetStream != null && wx.JetStream.Contains(worldX, worldZ))
-                            baseCol = Color32.Lerp(baseCol, cJet, 0.22f);
-                    }
+                    // Part C2 & F6: Minimap outer boundary smoothly fades into permanent horizon fog instead of a border wall
+                    if (edgeDist < 6f)
+                        baseCol = Color32.Lerp(cHorizon, baseCol, Mathf.Clamp01(edgeDist / 6f));
                     _framePixels[idx] = baseCol;
                 }
             }
@@ -191,6 +197,22 @@ namespace FactionCommand.Menu
 
             _tex.SetPixels32(_framePixels);
             _tex.Apply(false);
+        }
+
+        private static Color32 MinimapFrontTint(WeatherFrontKind kind)
+        {
+            switch (kind)
+            {
+                case WeatherFrontKind.Thunderstorm: return FactionCommandPalette.WeatherThunder;
+                case WeatherFrontKind.Hail:         return FactionCommandPalette.WeatherHail;
+                case WeatherFrontKind.Snow:         return FactionCommandPalette.WeatherSnow;
+                case WeatherFrontKind.Blizzard:     return FactionCommandPalette.WeatherBlizzard;
+                case WeatherFrontKind.Fog:          return FactionCommandPalette.WeatherFogTint;
+                case WeatherFrontKind.Sandstorm:    return FactionCommandPalette.WeatherSand;
+                case WeatherFrontKind.Heatwave:     return FactionCommandPalette.WeatherHeatTint;
+                case WeatherFrontKind.AshFall:      return FactionCommandPalette.WeatherAshTint;
+                default:                            return FactionCommandPalette.WeatherRain;
+            }
         }
 
         private void PlotHexDot(int q, int r, Color32 col, int radiusPx)

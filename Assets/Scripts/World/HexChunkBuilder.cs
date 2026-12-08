@@ -286,7 +286,8 @@ namespace FactionCommand.World
                 {
                     int q = qStart + dq;
                     int r = rStart + dr;
-                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(q, r)) continue;
+                    int horizonMargin = FactionCommand.Core.FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
+                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(q, r, horizonMargin)) continue;
 
                     HexTileData tile = HexMath.SampleTile(seed, preset, q, r);
                     Vector3 center = HexMath.HexToWorld(q, r, 0f);
@@ -564,12 +565,12 @@ namespace FactionCommand.World
             List<int> topTris, List<int> wallTris,
             long seed, WorldBiomePreset preset, HexTileData tile, Vector3 c, float topY, bool isFlatWater)
         {
-            const float fullR = HexMath.HexRadius * 1.003f;   // Flush join when combined into one large tile plate!
-            const float innerR = HexMath.HexRadius * 0.905f;  // Bevel inner edge on exposed borders
-            const float outerR = HexMath.HexRadius * 0.992f;  // Stackable tile outer rim
-            const float grooveR = HexMath.HexRadius * 0.938f; // Crisp interlocking horizontal seam between stacked tiles!
-            const float gridGrooveR = HexMath.HexRadius * 0.962f; // Subtle baked hex boundary groove on flat plates (Part A3)
-            const float gridGrooveDrop = 0.022f;
+            const float fullR = HexMath.HexRadius * 1.003f;   // Flush join when combined into one continuous ground plate!
+            const float innerR = HexMath.HexRadius * 0.905f;  // Bevel inner edge on exposed elevation cliffs
+            const float outerR = HexMath.HexRadius * 1.002f;  // Flush outer rim on cliff/bank steps (no black void seams!)
+            const float grooveR = HexMath.HexRadius * 0.938f; // Crisp interlocking horizontal seam between stacked cliff tiles
+            const float gridGrooveR = HexMath.HexRadius * 0.968f; // Subtle baked hex boundary groove on flat ground (Part A3)
+            const float gridGrooveDrop = 0.024f;
 
             // Directional flow UVs for flowing river tiles; world-space continuous UVs elsewhere
             bool isRiver = tile.Biome == HexBiome.River;
@@ -596,13 +597,15 @@ namespace FactionCommand.World
             {
                 int n = (i + 1) % 6;
                 Vector2Int nbCoord = new Vector2Int(tile.Q + EdgeNeighborDirs[i].x, tile.R + EdgeNeighborDirs[i].y);
-                bool nbOut = HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(nbCoord.x, nbCoord.y);
+                int hMargin = FactionCommand.Core.FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
+                bool nbOut = HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(nbCoord.x, nbCoord.y, hMargin);
                 HexTileData nb = nbOut ? tile : HexMath.SampleTile(seed, preset, nbCoord.x, nbCoord.y);
 
                 bool nbIsWater = !nbOut && IsFlatWaterBiome(nb.Biome);
+                // Merge ALL neighboring non-water land hexes sharing the same elevation into continuous ground (Fixes A1c pedestal gaps!)
                 bool samePlate = !nbOut && (
-                    (isFlatWater && nbIsWater && nb.Biome == tile.Biome && Mathf.Abs(nb.TopY - topY) < 0.05f)
-                    || (!isFlatWater && !nbIsWater && nb.Elevation == tile.Elevation && SamePlateGroup(tile.Biome, nb.Biome)));
+                    (isFlatWater && nbIsWater && Mathf.Abs(nb.TopY - topY) < 0.05f)
+                    || (!isFlatWater && !nbIsWater && nb.Elevation == tile.Elevation));
 
                 if (isFlatWater)
                 {
@@ -648,9 +651,9 @@ namespace FactionCommand.World
                     topTris.Add(v0 + 1);
                     topTris.Add(v0);
 
-                    // Recessed edge bevel triangle-pair creating the thin hex-grid seam with natural AO shading normal
+                    // Recessed edge bevel triangle-pair facing +Y (fixes inverted winding so grooves render solid with AO darkening!)
                     Vector2 mid = (UnitHex[i] + UnitHex[n]).normalized;
-                    Vector3 grooveNorm = new Vector3(mid.x * 0.45f, 0.893f, mid.y * 0.45f);
+                    Vector3 grooveNorm = new Vector3(mid.x * 0.55f, 0.835f, mid.y * 0.55f);
                     int gIdx = verts.Count;
                     verts.Add(new Vector3(c.x + pg0.x, topY,                  c.z + pg0.y));
                     verts.Add(new Vector3(c.x + pg1.x, topY,                  c.z + pg1.y));
@@ -661,23 +664,40 @@ namespace FactionCommand.World
                     uvs.Add(TileUv(c.x + pg1.x, c.z + pg1.y));
                     uvs.Add(TileUv(c.x + p1.x,  c.z + p1.y));
                     uvs.Add(TileUv(c.x + p0.x,  c.z + p0.y));
-                    topTris.Add(gIdx); topTris.Add(gIdx + 2); topTris.Add(gIdx + 1);
-                    topTris.Add(gIdx); topTris.Add(gIdx + 3); topTris.Add(gIdx + 2);
+                    topTris.Add(gIdx); topTris.Add(gIdx + 1); topTris.Add(gIdx + 2);
+                    topTris.Add(gIdx); topTris.Add(gIdx + 2); topTris.Add(gIdx + 3);
                 }
                 else
                 {
-                    // Exposed border edge: crisp Heroscape top cap + chamfered bevel rim!
+                    bool flushUnderCliff = !nbOut && !nbIsWater && nb.Elevation > tile.Elevation;
+                    if (flushUnderCliff)
+                    {
+                        Vector2 p0 = UnitHex[i] * fullR;
+                        Vector2 p1 = UnitHex[n] * fullR;
+                        int v0 = verts.Count;
+                        verts.Add(new Vector3(c.x + p0.x, topY, c.z + p0.y));
+                        verts.Add(new Vector3(c.x + p1.x, topY, c.z + p1.y));
+                        norms.Add(Vector3.up); norms.Add(Vector3.up);
+                        uvs.Add(TileUv(c.x + p0.x, c.z + p0.y));
+                        uvs.Add(TileUv(c.x + p1.x, c.z + p1.y));
+                        topTris.Add(centerIdx);
+                        topTris.Add(v0 + 1);
+                        topTris.Add(v0);
+                        continue;
+                    }
+
+                    // Exposed border edge (cliff drop or water bank): solid top cap + chamfered bevel + stacked rock layers
                     Vector2 pi0 = UnitHex[i] * innerR;
                     Vector2 pi1 = UnitHex[n] * innerR;
-                    int v0 = verts.Count;
+                    int v0e = verts.Count;
                     verts.Add(new Vector3(c.x + pi0.x, topY, c.z + pi0.y));
                     verts.Add(new Vector3(c.x + pi1.x, topY, c.z + pi1.y));
                     norms.Add(Vector3.up); norms.Add(Vector3.up);
                     uvs.Add(TileUv(c.x + pi0.x, c.z + pi0.y));
                     uvs.Add(TileUv(c.x + pi1.x, c.z + pi1.y));
                     topTris.Add(centerIdx);
-                    topTris.Add(v0 + 1);
-                    topTris.Add(v0);
+                    topTris.Add(v0e + 1);
+                    topTris.Add(v0e);
 
                     float bevelDrop = 0.065f;
                     Vector2 po0 = UnitHex[i] * outerR;
@@ -688,10 +708,9 @@ namespace FactionCommand.World
                         new Vector3(c.x + po1.x, topY - bevelDrop, c.z + po1.y),
                         new Vector3(c.x + po0.x, topY - bevelDrop, c.z + po0.y));
 
-                    // Build discrete STACKED INTERLOCKING HEX TILES down the exposed cliff face (1 visible tile per layer!)
                     float nbTopY = nbOut ? -3.0f : nb.TopY;
-                    int nbLv = nbOut ? -4 : (nbIsWater ? 0 : nb.Elevation);
-                    if (tile.Elevation > nbLv || nbOut)
+                    int nbLv = nbOut ? -4 : (nbIsWater ? Mathf.RoundToInt(nb.TopY / HexMath.StepHeight) : nb.Elevation);
+                    if (tile.Elevation > nbLv || nbOut || (nbIsWater && topY > nbTopY + 0.02f))
                     {
                         int bottomLv = Mathf.Max(nbLv, tile.Elevation - 16);
                         for (int lv = tile.Elevation; lv > bottomLv; lv--)
@@ -744,7 +763,7 @@ namespace FactionCommand.World
         private static bool IsFlatWaterBiome(HexBiome b)
             => b == HexBiome.Water || b == HexBiome.DeepOcean || b == HexBiome.FrozenIce
             || b == HexBiome.River || b == HexBiome.Lake || b == HexBiome.FrozenLake
-            || b == HexBiome.Glacier || b == HexBiome.CoralShallows;
+            || b == HexBiome.CoralShallows;
 
         private static void AddRiverDetails(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int>[] tris, HexTileData tile, Vector3 c, float topY)
         {
@@ -870,16 +889,31 @@ namespace FactionCommand.World
                         AddHexTopCap(verts, norms, uvs, tris[MatPineLight], c + new Vector3(-0.28f, 0f, 0.22f), topY + 0.04f, 0.18f);
                     break;
                 }
+                case HexBiome.Glacier:
+                {
+                    if ((h % 2u) == 0u)
+                        AddHexBevelRing(verts, norms, uvs, tris[MatFrozenIce], c + new Vector3(0.15f, 0f, -0.10f), topY + 0.36f, 0.06f, topY, 0.22f);
+                    break;
+                }
+                case HexBiome.Swamp:
+                {
+                    if ((h % 2u) == 0u)
+                        AddHexBevelRing(verts, norms, uvs, tris[MatMarshTop], c + new Vector3(-0.18f, 0f, 0.14f), topY + 0.18f, 0.05f, topY, 0.16f);
+                    break;
+                }
+                case HexBiome.Badlands:
+                {
+                    if ((h % 4u) == 0u)
+                        AddHexBevelRing(verts, norms, uvs, tris[MatRavineWall], c + new Vector3(-0.14f, 0f, 0.18f), topY + 0.34f, 0.10f, topY, 0.24f);
+                    break;
+                }
+                case HexBiome.Meadow:
+                {
+                    if ((h % 3u) == 0u)
+                        AddHexTopCap(verts, norms, uvs, tris[MatHazardYellow], c + new Vector3(0.16f, 0f, -0.14f), topY + 0.025f, 0.11f);
+                    break;
+                }
             }
-        }
-
-        private static bool SamePlateGroup(HexBiome a, HexBiome b)
-        {
-            if (a == b) return true;
-            // Grass & Forest share the exact same green grass base plate so forests blend cleanly onto large grass plateaus!
-            if ((a == HexBiome.Grass && b == HexBiome.Forest) || (a == HexBiome.Forest && b == HexBiome.Grass))
-                return true;
-            return false;
         }
 
         /// <summary>

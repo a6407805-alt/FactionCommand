@@ -81,14 +81,7 @@ namespace FactionCommand.World
                     reason = "GROUNDED BY BLIZZARD: AIRCRAFT CANNOT TAKE OFF";
                     return false;
                 }
-                float airBudget = unit.EffectiveMoveHexes;
-                if (wxAir != null && wxAir.IsActive && wxAir.JetStream != null)
-                {
-                    Vector3 sPos = HexMath.HexToWorld(start.x, start.y, 0f);
-                    Vector3 dPos = HexMath.HexToWorld(dest.x, dest.y, 0f);
-                    SimVec3 heading = TurnUnitAdapter.ToSim(dPos - sPos);
-                    airBudget = wxAir.JetStream.AircraftMoveBudget(airBudget, sPos.x, sPos.z, heading, FactionCommandBalanceConfig.Active);
-                }
+                float airBudget = Units.LayerCombatRules.ComputeEffectiveAirMove(unit, start, dest);
                 int airDist = HexMath.HexDistance(start, dest);
                 int maxAir = Mathf.Max(2, Mathf.RoundToInt(airBudget));
                 if (airDist > maxAir)

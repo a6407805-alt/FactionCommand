@@ -43,14 +43,14 @@ namespace FactionCommand.World
         public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
         public event Action<BattlefieldCameraLayer> OnCameraLayerChanged;
 
-        private const int StreamRadiusChunks = 3; // Expanded 7x7 chunk preload around focus (Part A5)
-        private const int MaxChunksPerFrame = 2;
+        private const int StreamRadiusChunks = 5; // Expanded 11x11 chunk preload around focus (Parts A5 & C4)
+        private const int MaxChunksPerFrame = 6;
 
         private Transform _chunksRoot;
         private Transform _unitsRoot;
-        private Transform _borderWallRoot;
         private Transform _hoverRing;
         private Material[] _chunkMaterials;
+        private Color[] _defaultChunkTints;
         private float _riverFlowUvOffset;
         private WeatherAndWindSystem _weather;
         private HexFogOfWarSystem _fog;
@@ -155,6 +155,12 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatFarmlandTop]  = FactionCommandPalette.CreateUrpLitTextured("HexFarmlandTop",  FactionCommandPalette.HexFarmlandTop,  "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.16f, 1.2f, 1.3f);
             _chunkMaterials[HexChunkBuilder.MatBridgeDeck]   = FactionCommandPalette.CreateUrpLit("HexBridgeDeck",   FactionCommandPalette.HexBridgeDeck,   0.08f, 0.24f);
 
+            _defaultChunkTints = new Color[_chunkMaterials.Length];
+            for (int i = 0; i < _chunkMaterials.Length; i++)
+                _defaultChunkTints[i] = _chunkMaterials[i] != null && _chunkMaterials[i].HasProperty("_BaseColor")
+                    ? _chunkMaterials[i].GetColor("_BaseColor")
+                    : FactionCommandPalette.IvoryLight;
+
             _weather = FindFirstObjectByType<WeatherAndWindSystem>();
             if (_weather == null) _weather = new GameObject("WeatherAndWindSystem").AddComponent<WeatherAndWindSystem>();
 
@@ -238,7 +244,6 @@ namespace FactionCommand.World
             HexMath.ConfigureFixedMap(ActiveSeed, ActivePreset, GameSettings.ActiveMapSize);
             HexMath.ActiveSeason = (preset == WorldBiomePreset.FrozenPeaks) ? WorldSeason.Winter : WorldSeason.Spring;
             ApplySeasonMaterials(HexMath.ActiveSeason);
-            BuildMapBorderWall();
 
             _chunksRoot.gameObject.SetActive(true);
             _unitsRoot.gameObject.SetActive(true);
@@ -252,7 +257,7 @@ namespace FactionCommand.World
             _orbital?.InitializeForWorld(ActiveSeed);
             _xray?.InitializeForWorld(ActiveSeed, ActivePreset);
 
-            UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 2);
+            UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 3);
             SpawnCombinedArmsShowcase();
             SetCameraLayer(BattlefieldCameraLayer.Ground);
             RefreshFogOfWar();
@@ -263,62 +268,12 @@ namespace FactionCommand.World
             IsWorldActive = false;
             if (_chunksRoot != null) _chunksRoot.gameObject.SetActive(false);
             if (_unitsRoot != null) _unitsRoot.gameObject.SetActive(false);
-            if (_borderWallRoot != null) _borderWallRoot.gameObject.SetActive(false);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
             _weather?.Deactivate();
             _fog?.HideFog();
             _orbital?.Deactivate();
             _xray?.SetXRayActive(false);
             _ots?.ExitThirdPerson();
-        }
-
-        private void BuildMapBorderWall()
-        {
-            if (_borderWallRoot != null) Destroy(_borderWallRoot.gameObject);
-            if (!HexMath.ActiveMapBounds.enabled) return;
-
-            MapBounds b = HexMath.ActiveMapBounds;
-            _borderWallRoot = new GameObject("MapPerimeterBorderWall").transform;
-            _borderWallRoot.SetParent(transform, false);
-
-            Material wallMat = FactionCommandPalette.CreateUrpLit("MapBorderWallMat", FactionCommandPalette.HexBorderWall, 0.25f, 0.25f);
-            Material trimMat = FactionCommandPalette.CreateUrpLit("MapBorderTrimMat", FactionCommandPalette.HexBorderTrim, 0.55f, 0.45f, FactionCommandPalette.BrassGold * 0.25f);
-
-            float wallThick = 8.0f;
-            float wallH = b.wallHeight + 14.0f;
-            float cy = wallH * 0.5f - 14.0f;
-            float trimY = b.wallHeight - 0.5f;
-            float spanX = (b.maxWorldX - b.minWorldX) + wallThick * 2f;
-            float spanZ = (b.maxWorldZ - b.minWorldZ) + wallThick * 2f;
-            float midX = (b.minWorldX + b.maxWorldX) * 0.5f;
-            float midZ = (b.minWorldZ + b.maxWorldZ) * 0.5f;
-
-            void MakeWall(string name, Vector3 pos, Vector3 size)
-            {
-                GameObject w = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                w.name = name;
-                w.transform.SetParent(_borderWallRoot, false);
-                w.transform.position = pos;
-                w.transform.localScale = size;
-                MeshRenderer wr = w.GetComponent<MeshRenderer>();
-                wr.sharedMaterial = wallMat;
-                wr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-
-                GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                cap.name = name + "_Trim";
-                Destroy(cap.GetComponent<Collider>());
-                cap.transform.SetParent(_borderWallRoot, false);
-                cap.transform.position = new Vector3(pos.x, trimY, pos.z);
-                cap.transform.localScale = new Vector3(size.x + 0.4f, 1.2f, size.z + 0.4f);
-                MeshRenderer cr = cap.GetComponent<MeshRenderer>();
-                cr.sharedMaterial = trimMat;
-                cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-
-            MakeWall("WallNorth", new Vector3(midX, cy, b.maxWorldZ + wallThick * 0.5f), new Vector3(spanX, wallH, wallThick));
-            MakeWall("WallSouth", new Vector3(midX, cy, b.minWorldZ - wallThick * 0.5f), new Vector3(spanX, wallH, wallThick));
-            MakeWall("WallEast",  new Vector3(b.maxWorldX + wallThick * 0.5f, cy, midZ), new Vector3(wallThick, wallH, spanZ));
-            MakeWall("WallWest",  new Vector3(b.minWorldX - wallThick * 0.5f, cy, midZ), new Vector3(wallThick, wallH, spanZ));
         }
 
         public void SetStreamingFocus(Vector3 worldFocus)
@@ -470,30 +425,11 @@ namespace FactionCommand.World
         private void RestoreSurfaceMaterialsForSeason(WorldSeason season)
         {
             if (_chunkMaterials == null || _chunkMaterials.Length < HexChunkBuilder.SubmeshCount) return;
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatWater],       FactionCommandPalette.IvoryLight);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandTop],     FactionCommandPalette.IvoryLight);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandWall],    FactionCommandPalette.HexSandTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatEarthWall],   FactionCommandPalette.IvoryLight);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRockTop],     FactionCommandPalette.IvoryLight);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRockWall],    FactionCommandPalette.HexRockTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSnowTop],     FactionCommandPalette.HexSnowTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatTreeTrunk],   FactionCommandPalette.HexTreeTrunk);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatForestBase],  FactionCommandPalette.HexForestBase);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRavineFloor], FactionCommandPalette.HexRavineFloor);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatRavineWall],  FactionCommandPalette.HexRavineWall);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatDuneTop],     FactionCommandPalette.HexDuneGold);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatDeepOcean],   FactionCommandPalette.HexDeepOcean);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSwampTop],    FactionCommandPalette.HexSwampTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatBadlandsTop], FactionCommandPalette.HexBadlandsTop);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatVolcanoRock],  FactionCommandPalette.HexVolcanoRock);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatFrozenIce],    FactionCommandPalette.HexFrozenIce);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatConcrete],     FactionCommandPalette.BldConcrete);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSteelDark],    FactionCommandPalette.BldSteelDark);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatBrickRed],     FactionCommandPalette.BldBrickRed);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatSandbagTan],   FactionCommandPalette.CoverSandbagTan);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatTimberLog],    FactionCommandPalette.CoverTimberLog);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatWindowGlow],   FactionCommandPalette.BldWindowGlow);
-            SetMatTint(_chunkMaterials[HexChunkBuilder.MatHazardYellow], FactionCommandPalette.BldHazardYellow);
+            if (_defaultChunkTints != null)
+            {
+                for (int i = 0; i < _chunkMaterials.Length && i < _defaultChunkTints.Length; i++)
+                    SetMatTint(_chunkMaterials[i], _defaultChunkTints[i]);
+            }
             ApplySeasonMaterials(season);
         }
 
@@ -1774,7 +1710,7 @@ namespace FactionCommand.World
                         var cc = new Vector2Int(centerChunk.x + dx, centerChunk.y + dy);
                         if (_chunks.ContainsKey(cc) || !ChunkOverlapsMapBounds(cc)) continue;
 
-                        if (ring <= immediateCoreRadius) CreateChunkObject(cc);
+                        if (ring <= immediateCoreRadius || ring <= 2) CreateChunkObject(cc);
                         else if (_queuedSet.Add(cc)) _buildQueue.Enqueue(cc);
                     }
                 }
@@ -1784,15 +1720,16 @@ namespace FactionCommand.World
         private static bool ChunkOverlapsMapBounds(Vector2Int cc)
         {
             if (!HexMath.ActiveMapBounds.enabled) return true;
+            int margin = FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
             int q0 = cc.x * HexMath.ChunkSize;
             int r0 = cc.y * HexMath.ChunkSize;
             for (int dq = 0; dq < HexMath.ChunkSize; dq += 2)
                 for (int dr = 0; dr < HexMath.ChunkSize; dr += 2)
-                    if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + dr)) return true;
+                    if (HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0 + dr, margin)) return true;
             for (int dq = 0; dq < HexMath.ChunkSize; dq++)
             {
-                if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0) ||
-                    HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + HexMath.ChunkSize - 1))
+                if (HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0, margin) ||
+                    HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0 + HexMath.ChunkSize - 1, margin))
                     return true;
             }
             return false;

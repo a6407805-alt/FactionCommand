@@ -94,7 +94,6 @@ namespace FactionCommand.World
                 speed = Mathf.Lerp(6f, 18f, WindStrength),
                 strength01 = WindStrength
             };
-            _jetVisualDirty = true;
         }
 
         public string JetStreamLabel => JetStream != null && JetStream.enabled
@@ -116,7 +115,6 @@ namespace FactionCommand.World
         }
 
         private Transform _cloudsRoot;
-        private Transform _windCurrentsRoot;
         private Transform _smogRoot;
         private GameObject _weatherOverlayObj;
         private MeshFilter _weatherOverlayMf;
@@ -136,7 +134,6 @@ namespace FactionCommand.World
         private Material _matCloudClearUnder;
         private Material _matCloudSand;
         private Material _matCloudSnow;
-        private Material _matWindArrow;
 
         private Mesh _meshCloudFair;
         private Mesh _meshCloudRain;
@@ -166,17 +163,7 @@ namespace FactionCommand.World
             public Vector2Int BoundHex;
             public HexCloudType CloudType;
         }
-        private readonly List<TileCloudVisual> _cloudPool = new List<TileCloudVisual>(160);
-        // Jet-stream lane visuals: Air camera layer only, weaving around dense cloud formations inside MapBounds.
-        private readonly List<LineRenderer> _jetLines = new List<LineRenderer>(96);
-        private Material _matJetEdge;
-        private bool _jetVisualDirty = true;
-        private Vector3 _jetVisualFocus = new Vector3(float.MaxValue, 0f, float.MaxValue);
-        private const int JetLanesShown = 5;
-        private const float JetLaneHalfLength = 70f;
-        private const float JetGroundSampleStep = 0.5f;
-        private const float JetGroundClearance = 0.22f;
-        private const float JetChevronSpacing = 9f;
+        private readonly List<TileCloudVisual> _cloudPool = new List<TileCloudVisual>(260);
 
         private void Awake()
         {
@@ -195,8 +182,6 @@ namespace FactionCommand.World
 
             _cloudsRoot = new GameObject("PerTileHexClouds").transform;
             _cloudsRoot.SetParent(transform, false);
-            _windCurrentsRoot = new GameObject("JetStreamLanes").transform;
-            _windCurrentsRoot.SetParent(transform, false);
             _smogRoot = new GameObject("BuildingSmogPlumes").transform;
             _smogRoot.SetParent(transform, false);
 
@@ -212,8 +197,6 @@ namespace FactionCommand.World
             _matCloudClearUnder = FactionCommandPalette.CreateUrpLit("CloudClearUnderMat", FactionCommandPalette.MutedAsh,          0.03f, 0.18f);
             _matCloudSand       = FactionCommandPalette.CreateUrpLit("CloudSandMat",       FactionCommandPalette.HexSandWall,       0.04f, 0.14f);
             _matCloudSnow       = FactionCommandPalette.CreateUrpLit("CloudSnowMat",       FactionCommandPalette.SeasonWinterGrass, 0.04f, 0.28f);
-            _matWindArrow       = FactionCommandPalette.CreateUrpLit("WindCurrentMat",     FactionCommandPalette.WindCurrent,       0.08f, 0.50f, FactionCommandPalette.WindCurrent * 2.2f);
-            _matJetEdge         = FactionCommandPalette.CreateUrpLit("JetStreamEdgeMat",   FactionCommandPalette.WindCurrent,       0.05f, 0.40f, FactionCommandPalette.WindCurrent * 1.1f);
 
             // Ground weather front overlay markers (opaque URP Lit ring/tile indicators per weather type)
             _weatherOverlayObj = new GameObject("WeatherFrontOverlays");
@@ -245,9 +228,9 @@ namespace FactionCommand.World
             _meshCloudStorm = LoadBlenderCloudMesh("HexMeshes/HexCloud_Storm", out _);
             _cloudMeshRot   = rotA;
 
-            // Pool 160 per-tile Blender 3D cloud objects (covers expanded 13-hex view radius smoothly!)
+            // Pool 260 per-tile Blender 3D cloud objects for wide Part E2 weather visibility
             var rng = new System.Random(4409);
-            for (int i = 0; i < 160; i++)
+            for (int i = 0; i < 260; i++)
             {
                 var root = new GameObject($"HexCloudTile_{i}");
                 root.transform.SetParent(_cloudsRoot, false);
@@ -310,7 +293,6 @@ namespace FactionCommand.World
             }
 
             _cloudsRoot.gameObject.SetActive(false);
-            _windCurrentsRoot.gameObject.SetActive(false);
         }
 
         public void InitializeForWorld(long seed, WorldBiomePreset preset)
@@ -357,11 +339,6 @@ namespace FactionCommand.World
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(showClouds);
             if (_weatherOverlayObj != null) _weatherOverlayObj.SetActive(layer != BattlefieldCameraLayer.Underground);
 
-            // Part D1: Jet-stream lanes render ONLY on the Air camera layer!
-            if (_windCurrentsRoot != null)
-                _windCurrentsRoot.gameObject.SetActive(layer == BattlefieldCameraLayer.Air);
-            _jetVisualDirty = true;
-
             if (_smogRoot != null)
                 _smogRoot.gameObject.SetActive(layer != BattlefieldCameraLayer.Underground);
 
@@ -372,7 +349,6 @@ namespace FactionCommand.World
         {
             _active = false;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(false);
-            if (_windCurrentsRoot != null) _windCurrentsRoot.gameObject.SetActive(false);
             if (_smogRoot != null) _smogRoot.gameObject.SetActive(false);
             if (_weatherOverlayObj != null) _weatherOverlayObj.SetActive(false);
         }
@@ -525,7 +501,6 @@ namespace FactionCommand.World
             WindStrength = Mathf.Max(WindStrength, Mathf.Clamp01(minWindStrength));
             JetStream.speed = Mathf.Lerp(6f, 18f, WindStrength);
             JetStream.strength01 = WindStrength;
-            _jetVisualDirty = true;
             ApplyWeatherVisuals();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
@@ -627,7 +602,7 @@ namespace FactionCommand.World
             float cloudScale = _cameraLayer == BattlefieldCameraLayer.Air ? 1.05f
                              : (_cameraLayer == BattlefieldCameraLayer.Orbital ? 0.92f : 0.78f);
 
-            const int scanR = 13;
+            const int scanR = 17;
             for (int dq = -scanR; dq <= scanR && used < _cloudPool.Count; dq++)
             {
                 int rMin = Mathf.Max(-scanR, -dq - scanR);
@@ -636,7 +611,7 @@ namespace FactionCommand.World
                 {
                     int q = centerHex.x + dq;
                     int r = centerHex.y + dr;
-                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(q, r)) continue;
+                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(q, r, 6)) continue;
                     HexCloudType ct = GetHexCloudType(q, r);
                     if (ct == HexCloudType.None) continue;
 
@@ -706,31 +681,24 @@ namespace FactionCommand.World
         {
             if (!_active) return;
 
-            Color fogCol = FactionCommandPalette.AmbientSky;
-            float fogDens = 0.0055f;
+            Color fogCol = FactionCommandPalette.BattleFogHorizon;
             if (_cameraLayer == BattlefieldCameraLayer.Orbital)
-            {
                 fogCol = FactionCommandPalette.CosmicAbyss;
-                fogDens = 0.0022f;
-            }
             else if (_cameraLayer == BattlefieldCameraLayer.Underground)
-            {
                 fogCol = FactionCommandPalette.VoidInk;
-                fogDens = 0.0090f;
-            }
             else
             {
                 switch (CurrentWeather)
                 {
-                    case WeatherType.Rainstorm: fogCol = FactionCommandPalette.AmbientSky;  fogDens = 0.0075f; break;
-                    case WeatherType.Sandstorm: fogCol = FactionCommandPalette.HexSandWall; fogDens = 0.0110f; break;
-                    case WeatherType.Blizzard:  fogCol = FactionCommandPalette.AmbientSky;  fogDens = 0.0105f; break;
-                    case WeatherType.SmogHaze:  fogCol = FactionCommandPalette.SmogCloud;   fogDens = 0.0105f; break;
+                    case WeatherType.Sandstorm: fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.HexSandWall, 0.35f); break;
+                    case WeatherType.SmogHaze:  fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.SmogCloud, 0.35f); break;
+                    case WeatherType.Blizzard:  fogCol = Color.Lerp(FactionCommandPalette.BattleFogHorizon, FactionCommandPalette.WeatherBlizzard, 0.25f); break;
                 }
             }
 
+            RenderSettings.fogMode = _cameraLayer == BattlefieldCameraLayer.Underground ? FogMode.ExponentialSquared : FogMode.Linear;
             RenderSettings.fogColor = fogCol;
-            RenderSettings.fogDensity = fogDens;
+            if (_cameraLayer == BattlefieldCameraLayer.Underground) RenderSettings.fogDensity = 0.0090f;
             Camera cam = Camera.main;
             if (cam != null) cam.backgroundColor = fogCol;
         }
@@ -803,114 +771,9 @@ namespace FactionCommand.World
                     }
                 }
             }
-
-            // 3. Jet-stream lanes: static, redrawn only when the camera pans a few metres or the streams change.
-            if (_windCurrentsRoot != null && _windCurrentsRoot.gameObject.activeSelf)
-            {
-                Vector3 f = _focus; f.y = 0f;
-                Vector3 last = _jetVisualFocus; last.y = 0f;
-                if (_jetVisualDirty || (f - last).sqrMagnitude > 36f)
-                    RedrawJetStreams();
-            }
         }
 
-        private LineRenderer JetLine(int index, float width)
-        {
-            while (_jetLines.Count <= index)
-            {
-                var go = new GameObject($"JetStreamLine_{_jetLines.Count}");
-                go.transform.SetParent(_windCurrentsRoot, false);
-                LineRenderer lr = go.AddComponent<LineRenderer>();
-                lr.useWorldSpace = true;
-                lr.numCapVertices = 1;
-                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                lr.receiveShadows = false;
-                _jetLines.Add(lr);
-            }
-            LineRenderer l = _jetLines[index];
-            l.gameObject.SetActive(true);
-            l.widthMultiplier = width;
-            return l;
-        }
-
-        private void RedrawJetStreams()
-        {
-            _jetVisualDirty = false;
-            _jetVisualFocus = _focus;
-            int used = 0;
-            JetStreamField js = JetStream;
-            // Part D1: Render jet streams ONLY when camera is on Air layer!
-            if (_cameraLayer == BattlefieldCameraLayer.Air && js != null && js.enabled && js.period > 0.1f)
-            {
-                Vector3 dir = new Vector3(js.dirX, 0f, js.dirZ).normalized;
-                Vector3 across = new Vector3(-dir.z, 0f, dir.x);
-                Vector3 focus = new Vector3(_focus.x, 0f, _focus.z);
-                float along0 = Vector3.Dot(focus, dir);
-                float acrossFocus = Vector3.Dot(focus, across);
-                int k0 = Mathf.FloorToInt((acrossFocus - js.phase) / js.period);
-                float edgeWidth = 0.075f;
-                int samples = 44;
-                float yAir = HexMath.AirLayerAltitude + 0.35f;
-                float bendStrength = FactionCommandBalanceConfig.Active.JetCloudBendStrength;
-                MapBounds bounds = HexMath.ActiveMapBounds;
-
-                Vector3 BendForClouds(Vector3 rawPos)
-                {
-                    // Part D2: Sample cloud density slightly left/right across the flow and push stream toward clearest gap!
-                    float dPlus = GetCloudDensityAtWorld(rawPos.x + across.x * 2.2f, rawPos.z + across.z * 2.2f);
-                    float dMinus = GetCloudDensityAtWorld(rawPos.x - across.x * 2.2f, rawPos.z - across.z * 2.2f);
-                    float dHere = GetCloudDensityAtWorld(rawPos.x, rawPos.z);
-                    float cloudPush = Mathf.Clamp((dMinus - dPlus) * (dHere > 0.56f ? 2.2f : 1.0f), -1.2f, 1.2f);
-                    Vector3 shifted = rawPos + across * (cloudPush * bendStrength);
-                    if (bounds.enabled)
-                    {
-                        float sx = shifted.x, sz = shifted.z;
-                        bounds.ClampWorld(ref sx, ref sz, 1.5f);
-                        shifted.x = sx; shifted.z = sz;
-                    }
-                    shifted.y = yAir;
-                    return shifted;
-                }
-
-                for (int lane = -JetLanesShown / 2; lane <= JetLanesShown / 2; lane++)
-                {
-                    float centre = js.phase + (k0 + lane) * js.period;
-                    for (int side = -1; side <= 1; side += 2)
-                    {
-                        LineRenderer lr = JetLine(used++, edgeWidth);
-                        lr.sharedMaterial = _matJetEdge;
-                        lr.positionCount = samples;
-                        for (int i = 0; i < samples; i++)
-                        {
-                            float a = along0 - JetLaneHalfLength + 2f * JetLaneHalfLength * i / (samples - 1);
-                            Vector3 raw = dir * a + across * (centre + side * js.halfWidth);
-                            lr.SetPosition(i, BendForClouds(raw));
-                        }
-                    }
-
-                    float startA = Mathf.Ceil((along0 - JetLaneHalfLength) / JetChevronSpacing) * JetChevronSpacing;
-                    float wing = Mathf.Min(js.halfWidth * 0.55f, 1.1f);
-                    for (float a = startA; a <= along0 + JetLaneHalfLength; a += JetChevronSpacing)
-                    {
-                        Vector3 centerRaw = dir * a + across * centre;
-                        if (bounds.enabled && !bounds.ContainsWorld(centerRaw.x, centerRaw.z)) continue;
-                        LineRenderer ch = JetLine(used++, edgeWidth * 1.6f);
-                        ch.sharedMaterial = _matWindArrow;
-                        Vector3 tip = BendForClouds(centerRaw);
-                        Vector3 l = tip - dir * wing + across * wing;
-                        Vector3 r = tip - dir * wing - across * wing;
-                        l.y = yAir; r.y = yAir;
-                        ch.positionCount = 3;
-                        ch.SetPosition(0, l);
-                        ch.SetPosition(1, tip);
-                        ch.SetPosition(2, r);
-                    }
-                }
-            }
-            for (int i = used; i < _jetLines.Count; i++) _jetLines[i].gameObject.SetActive(false);
-        }
-
-        /// <summary>Rebuilds batched opaque hex overlay rings on every tile inside an active weather front (Part E2).</summary>
+        /// <summary>Rebuilds batched opaque inset hex markers on every tile inside an active weather front (Part E2).</summary>
         public void RebuildWeatherOverlays()
         {
             if (_weatherOverlayMesh == null || FrontField.Fronts.Count == 0)
@@ -925,8 +788,8 @@ namespace FactionCommand.World
 
             MapBounds b = HexMath.ActiveMapBounds;
             var visited = new HashSet<Vector2Int>();
-            const float rIn = HexMath.HexRadius * 0.68f;
-            const float rOut = HexMath.HexRadius * 0.85f;
+            const float rIn = HexMath.HexRadius * 0.22f;
+            const float rOut = HexMath.HexRadius * 0.34f;
 
             for (int f = 0; f < FrontField.Fronts.Count; f++)
             {
@@ -950,7 +813,7 @@ namespace FactionCommand.World
                         HexTileData tile = HexMath.SampleTile(_seed, _preset, h.x, h.y);
                         if (!WeatherFrontField.IsAllowedInBiome(wf.kind, (int)tile.Biome, IsNearVolcano(h.x, h.y))) continue;
 
-                        float y = tile.TopY + 0.045f;
+                        float y = tile.TopY + 0.035f;
                         for (int edge = 0; edge < 6; edge++)
                         {
                             float a0 = (60f * edge - 30f) * Mathf.Deg2Rad;
@@ -961,8 +824,8 @@ namespace FactionCommand.World
                             verts.Add(new Vector3(wp.x + Mathf.Cos(a1) * rOut, y, wp.z + Mathf.Sin(a1) * rOut));
                             verts.Add(new Vector3(wp.x + Mathf.Cos(a0) * rOut, y, wp.z + Mathf.Sin(a0) * rOut));
                             norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
-                            subTris[slot].Add(idx); subTris[slot].Add(idx + 2); subTris[slot].Add(idx + 1);
-                            subTris[slot].Add(idx); subTris[slot].Add(idx + 3); subTris[slot].Add(idx + 2);
+                            subTris[slot].Add(idx); subTris[slot].Add(idx + 1); subTris[slot].Add(idx + 2);
+                            subTris[slot].Add(idx); subTris[slot].Add(idx + 2); subTris[slot].Add(idx + 3);
                         }
                     }
                 }
@@ -974,26 +837,6 @@ namespace FactionCommand.World
             _weatherOverlayMesh.SetNormals(norms);
             for (int i = 0; i < 9; i++) _weatherOverlayMesh.SetTriangles(subTris[i], i, calculateBounds: false);
             _weatherOverlayMesh.RecalculateBounds();
-        }
-
-        /// <summary>
-        /// Flight altitude in Air view; just above the terrain in Ground / 3rd-person view. On the ground it takes the
-        /// highest tile top under the point and half a step either way along the line, so a segment that crosses a
-        /// terrace edge stays above the upper tile instead of clipping into its wall.
-        /// </summary>
-        private float JetHeight(Vector3 p, bool air, Vector3 dir, float step)
-        {
-            if (air) return HexMath.AirLayerAltitude + 0.3f;
-            float h = TileTopAt(p);
-            h = Mathf.Max(h, TileTopAt(p - dir * (step * 0.5f)));
-            h = Mathf.Max(h, TileTopAt(p + dir * (step * 0.5f)));
-            return h + JetGroundClearance;
-        }
-
-        private float TileTopAt(Vector3 p)
-        {
-            Vector2Int hex = HexMath.WorldToHex(p);
-            return HexMath.SampleTile(_seed, _preset, hex.x, hex.y).TopY;
         }
 
         private static Mesh LoadBlenderCloudMesh(string resourcePath, out Quaternion rot)

@@ -171,10 +171,12 @@ namespace FactionCommand.Turns
         public int MapLargeHalfExtent = 75;
         /// <summary>TUNABLE GUESS: world height in metres of the impassable map border wall.</summary>
         public float BorderWallHeightMetres = 90f;
-        /// <summary>TUNABLE GUESS: chunk preload radius around camera focus (chunks of 10x10 hexes).</summary>
-        public int ChunkPreloadRadius = 3;
+        /// <summary>PROVISIONAL: chunk preload radius around camera focus (chunks of 10x10 hexes).</summary>
+        public int ChunkPreloadRadius = 5;
+        /// <summary>PROVISIONAL: extra hex margin beyond playable bounds rendered into seamless horizon fog (Part C2).</summary>
+        public int HorizonFogMarginHexes = 24;
         /// <summary>TUNABLE GUESS: extra hex margin beyond viewport camera focus preloaded.</summary>
-        public int PreloadHexMargin = 6;
+        public int PreloadHexMargin = 10;
 
         // ---------------- River Network & Bridges (Pass 1 Part A2) ----------------
         /// <summary>TUNABLE GUESS: minimum terrain elevation for high-altitude river headwaters.</summary>

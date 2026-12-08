@@ -32,11 +32,15 @@ namespace FactionCommand.Core
         public static readonly Color ConfirmEmerald = Hex("#42C87A");
 
         // Scene lighting & orbital environment
-        public static readonly Color KeyLightWarm   = Hex("#FFE9CC");
-        public static readonly Color AmbientSky     = Hex("#24456E");
-        public static readonly Color AmbientEquator = Hex("#19283D");
-        public static readonly Color AmbientGround  = Hex("#0E141F");
-        public static readonly Color FogTint        = Hex("#091220");
+        public static readonly Color KeyLightWarm        = Hex("#FFE9CC");
+        public static readonly Color AmbientSky          = Hex("#24456E");
+        public static readonly Color AmbientEquator      = Hex("#19283D");
+        public static readonly Color AmbientGround       = Hex("#0E141F");
+        public static readonly Color FogTint             = Hex("#091220");
+        public static readonly Color BattleAmbientSky    = Hex("#6C8CB8");
+        public static readonly Color BattleAmbientEquator= Hex("#4B617A");
+        public static readonly Color BattleAmbientGround = Hex("#2B3442");
+        public static readonly Color BattleFogHorizon    = Hex("#5B7491");
 
         // Planet, terrain & miniature roles
         public static readonly Color PlanetOcean    = Hex("#143558");

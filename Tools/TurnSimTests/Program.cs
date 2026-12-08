@@ -67,6 +67,7 @@ internal static class Program
         Run("Jet stream directional speed dot product (2x aligned, -0.5 perp, -1 opposed)", JetStreamDirectionalSpeedTest);
         Run("Nine fixed-size oval weather fronts drift with wind & enforce biome/hazard rules", NineWeatherFrontsTest);
         Run("Civilization-style unit walkthrough (Hold per turn, Skip cycles back, Order marks acted)", UnitWalkthroughStateTest);
+        Run("Horizon fog margin & parallel jet-stream invariance (Part C2 & D3)", HorizonMarginAndParallelJetTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -902,5 +903,21 @@ internal static class Program
 
         wt.BeginNewTurn();
         Check(!wt.IsHeld(20) && wt.RemainingCount(ids) == 3, "Hold does NOT carry over to next turn");
+    }
+
+    private static void HorizonMarginAndParallelJetTest()
+    {
+        MapBounds small = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        Check(!small.ContainsHex(31, 0), "Hex 31 outside playable Small bounds");
+        Check(small.ContainsHexWithMargin(31, 0, 24), "Hex 31 inside 24-hex horizon fog margin");
+        Check(!small.ContainsHexWithMargin(56, 0, 24), "Hex 56 outside playable+horizon margin");
+
+        var js = new JetStreamField { enabled = true, dirX = 0.6f, dirZ = 0.8f, period = 30f, phase = 4f, halfWidth = 3f, speed = 12f, strength01 = 0.7f };
+        // Moving arbitrarily far along the parallel jet flow direction must preserve exact distance to lane centre (no radial convergence!)
+        SimVec3 flow = js.Direction;
+        float d0 = js.DistanceToNearestLane(5f, -3f);
+        float d1 = js.DistanceToNearestLane(5f + flow.x * 120f, -3f + flow.z * 120f);
+        float d2 = js.DistanceToNearestLane(5f - flow.x * 120f, -3f - flow.z * 120f);
+        Check(Math.Abs(d0 - d1) < 0.001f && Math.Abs(d0 - d2) < 0.001f, $"Jet stream lanes stay strictly parallel along flow (d0={d0:0.000}, d1={d1:0.000}, d2={d2:0.000})");
     }
 }
