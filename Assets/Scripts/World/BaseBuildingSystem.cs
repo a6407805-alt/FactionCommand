@@ -277,10 +277,19 @@ namespace FactionCommand.World
         public bool IsBuildableTerrain(Vector2Int hex)
         {
             if (_world == null) return false;
+            if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(hex.x, hex.y)) return false;
             HexTileData t = HexMath.SampleTile(_world.ActiveSeed, _world.ActivePreset, hex.x, hex.y);
-            if (t.IsWaterNavigable || t.Biome == HexBiome.FrozenIce || t.IsLavaHazard || t.IsImpassableForGround) return false;
+            if (!BiomeRules.GetSpec((int)t.Biome).isBuildable || t.IsLavaHazard || t.IsImpassableForGround) return false;
             if (t.HasBuilding) return false; // map ruins / districts stay as they are
             return true;
+        }
+
+        public bool IsBridgeSite(Vector2Int hex)
+        {
+            if (_world == null) return false;
+            if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(hex.x, hex.y)) return false;
+            HexTileData t = HexMath.SampleTile(_world.ActiveSeed, _world.ActivePreset, hex.x, hex.y);
+            return BiomeRules.IsBridgeableSite((int)t.Biome) && !t.HasBridge;
         }
 
         public static string ResourceLabel(ResourceKind k)
@@ -311,7 +320,7 @@ namespace FactionCommand.World
         public bool CanPlace(int teamId, BaseBuildingType type, Vector2Int site, Vector2Int builderHex, bool isCombatEngineer, out string why)
         {
             return BaseBuildingRules.CanPlace(teamId, type, TurnUnitAdapter.ToKey(site), TurnUnitAdapter.ToKey(builderHex), GetStock(teamId),
-                IsBuildableTerrain(site), ResourceAt(site), _buildings, _territory, isCombatEngineer, out why);
+                IsBuildableTerrain(site), ResourceAt(site), _buildings, _territory, isCombatEngineer, IsBridgeSite(site), out why);
         }
 
         public bool StartConstruction(int teamId, BaseBuildingType type, Vector2Int site, out string feedback)
@@ -370,7 +379,19 @@ namespace FactionCommand.World
         public string EndOfTurn(MatchEconomyAndVictorySystem economy, int localTeamId)
         {
             List<PlacedBuilding> finished = BaseBuildingRules.AdvanceConstruction(_buildings);
-            foreach (PlacedBuilding b in finished) RebuildVisual(b);
+            foreach (PlacedBuilding b in finished)
+            {
+                if (b.type == BaseBuildingType.Bridge)
+                {
+                    Vector2Int bh = TurnUnitAdapter.ToHex(b.hex);
+                    HexMath.StampBridge(bh, true);
+                    _world?.RebuildChunksAndUnits(new HashSet<Vector2Int>
+                    {
+                        new Vector2Int(HexMath.FloorDiv(bh.x, HexMath.ChunkSize), HexMath.FloorDiv(bh.y, HexMath.ChunkSize))
+                    });
+                }
+                RebuildVisual(b);
+            }
 
             List<RoadTileRecord> roadsDone = RoadNetworkRules.AdvanceRoadConstruction(_roads.Values, FactionCommandBalanceConfig.Active);
             foreach (RoadTileRecord r in roadsDone)
@@ -456,6 +477,9 @@ namespace FactionCommand.World
                     case BaseBuildingType.GoldMine:
                         Part(PrimitiveType.Cube, "Headframe", new Vector3(0f, 0.45f, 0f), new Vector3(0.5f, 0.9f, 0.5f), _matScaffold, root.transform);
                         Part(PrimitiveType.Sphere, "Ore", new Vector3(0.38f, 0.18f, 0.2f), Vector3.one * 0.36f, body, root.transform);
+                        break;
+                    case BaseBuildingType.Bridge:
+                        // Terrain mesh renders the spanned bridge deck once HexMath.StampBridge is applied
                         break;
                     default:
                         Part(PrimitiveType.Cube, "Body", new Vector3(0f, 0.3f, 0f), new Vector3(0.9f, 0.6f, 0.9f), body, root.transform);

@@ -16,6 +16,12 @@ namespace FactionCommand.Turns
         int WeatherPenaltyAt(HexKey hex);
     }
 
+    /// <summary>Optional extension on IVisionMap for fixed walled maps: nothing past MapBounds is visible.</summary>
+    public interface IBoundedVisionMap : IVisionMap
+    {
+        bool IsInBounds(HexKey hex);
+    }
+
     /// <summary>Open, level map with no weather: every hex is elevation 0. Used by tests and as a fallback.</summary>
     public sealed class FlatVisionMap : IVisionMap
     {
@@ -125,6 +131,7 @@ namespace FactionCommand.Turns
         {
             var set = new HashSet<HexKey>();
             if (!u.alive) return set;
+            var bounded = map as IBoundedVisionMap;
             int radius = Radius(u, map);
             if (radius <= 0) return set;
             bool los = map != null && UsesTerrainLineOfSight(u.layer);
@@ -135,6 +142,7 @@ namespace FactionCommand.Turns
                 for (int dr = rMin; dr <= rMax; dr++)
                 {
                     var h = new HexKey(u.hex.q + dq, u.hex.r + dr);
+                    if (bounded != null && !bounded.IsInBounds(h)) continue;
                     if (!los || HasLineOfSight(u.hex, h, map)) set.Add(h);
                 }
             }
@@ -189,6 +197,7 @@ namespace FactionCommand.Turns
         public static bool UnitDetects(VisionUnit viewer, VisionUnit target, IVisionMap map)
         {
             if (!viewer.alive || !target.alive) return false;
+            if (map is IBoundedVisionMap bounded && !bounded.IsInBounds(target.hex)) return false;
             if (viewer.unitId == target.unitId) return true;
             if (IsHiddenUnderground(target))
                 return HasSonar(viewer) && HexKey.Distance(viewer.hex, target.hex) <= SonarRadius;

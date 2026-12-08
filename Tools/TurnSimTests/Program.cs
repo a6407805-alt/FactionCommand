@@ -61,6 +61,12 @@ internal static class Program
         Run("Orbital fuel burn, Airfield refuel, permanent satellite & Space Station crash countdown", OrbitalFuelAndStationCrash);
         Run("Roads network: Builder & Road-Layer build/upgrade, speed bonus, raid & blast damage", RoadsNetworkRulesTest);
         Run("Population cap split: 250 total, 200 Combat/Support, 50 Logistics/Eng, 10 Builder cap", SplitPopCapTest);
+        Run("Fixed map bounds & impassable border wall stop projectiles and clip vision", MapBoundsAndWallTest);
+        Run("River network traces downhill deterministically, merges tributaries, fords & Bridges", RiverNetworkAndBridgeTest);
+        Run("Full 38-biome rule table (resources, movement, cover, hazards)", FullBiomeRulesTest);
+        Run("Jet stream directional speed dot product (2x aligned, -0.5 perp, -1 opposed)", JetStreamDirectionalSpeedTest);
+        Run("Nine fixed-size oval weather fronts drift with wind & enforce biome/hazard rules", NineWeatherFrontsTest);
+        Run("Civilization-style unit walkthrough (Hold per turn, Skip cycles back, Order marks acted)", UnitWalkthroughStateTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -760,5 +766,141 @@ internal static class Program
         };
         Check(!PopulationCapRules.CanAddUnit(snapMaxBuilders, UnitRoleTag.Builder, 1, out _), "Builders hard-capped at 10");
         Check(PopulationCapRules.CanAddUnit(snapMaxBuilders, UnitRoleTag.Logistics, 1, out _), "Non-builder Logistics allowed at 10 Builders");
+    }
+
+    private sealed class BoundedFlatVisionMap : IBoundedVisionMap
+    {
+        public MapBounds Bounds;
+        public int ElevationAt(HexKey hex) => 0;
+        public int SightBlockAt(HexKey hex) => 0;
+        public int WeatherPenaltyAt(HexKey hex) => 0;
+        public bool IsInBounds(HexKey hex) => Bounds.ContainsHex(hex);
+    }
+
+    private static void MapBoundsAndWallTest()
+    {
+        MapBounds sm = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        MapBounds md = MapBounds.ForPreset(MapSizePreset.Medium, BalanceTuning.Default);
+        MapBounds lg = MapBounds.ForPreset(MapSizePreset.Large, BalanceTuning.Default);
+        Check(sm.WidthHexes == 61 && md.WidthHexes == 101 && lg.WidthHexes == 151, $"Map sizes: {sm.WidthHexes}/{md.WidthHexes}/{lg.WidthHexes}");
+        Check(sm.ContainsHex(0, 0) && !sm.ContainsHex(200, 0), "Hex bounds filter out-of-wall coords");
+
+        // Projectile stops at the Border Wall even when beam range exceeds map width
+        var env = new BattleEnvironment { mapBounds = sm };
+        var beam = new WeaponBallistics { label = "ORBITAL", isBeam = true, muzzleSpeed = 3000f, maxRange = 400f, damage = 5 };
+        BallisticResult hitWall = BallisticsSolver.Fly(new SimVec3(sm.maxWorldX - 2f, 5f, 0f), new SimVec3(3000f, 0f, 0f), beam, env, null, -1, null, new FlatTerrain(-5f));
+        Check(hitWall.hitGround && hitWall.impactPoint.x <= sm.maxWorldX + 0.01f, $"Beam stops at border wall (impact.x={hitWall.impactPoint.x:0.00}, wallX={sm.maxWorldX:0.00})");
+
+        // Bounded vision clips strictly at map wall
+        var vmap = new BoundedFlatVisionMap { Bounds = sm };
+        var unitOnEdge = new VisionUnit { unitId = 1, teamId = 0, unitClass = 0, layer = SimLayer.Ground, hex = new HexKey(sm.maxCol, 0), alive = true };
+        var vis = VisionRules.VisibleHexes(unitOnEdge, vmap);
+        Check(vis.Count > 0 && vis.All(h => sm.ContainsHex(h)), "Bounded vision never leaks outside border wall");
+    }
+
+    private static void RiverNetworkAndBridgeTest()
+    {
+        MapBounds bounds = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        int Elev(HexKey h)
+        {
+            // Sloping valley descending southward toward lake at r = -12
+            if (h.r <= -12) return 0;
+            return Math.Max(1, (h.r + 12) / 2);
+        }
+        bool Sink(HexKey h) => h.r <= -12;
+
+        RiverNetworkData r1 = RiverNetworkRules.Generate(12345L, bounds, Elev, Sink, BalanceTuning.Default);
+        RiverNetworkData r2 = RiverNetworkRules.Generate(12345L, bounds, Elev, Sink, BalanceTuning.Default);
+        Check(r1.Tiles.Count > 10 && r1.Tiles.Count == r2.Tiles.Count, $"Deterministic river network generated {r1.Tiles.Count} river tiles");
+        Check(r1.Tiles.Values.Any(t => t.isFord), "River network places crossable natural fords");
+
+        // Bridge placement: allowed on River, rejected on open grass
+        var stock = new ResourceStock(200, 200, 200);
+        var terr = new Dictionary<HexKey, int> { { new HexKey(0, 0), 0 } };
+        Check(!BaseBuildingRules.CanPlace(0, BaseBuildingType.Bridge, new HexKey(1, 0), new HexKey(0, 0), stock, true, ResourceKind.Production, null, terr, false, false, out _), "Bridge blocked on normal dry land");
+        Check(BaseBuildingRules.CanPlace(0, BaseBuildingType.Bridge, new HexKey(1, 0), new HexKey(0, 0), stock, false, ResourceKind.None, null, terr, false, true, out _), "Bridge allowed by Builder on River/Ravine site");
+    }
+
+    private static void FullBiomeRulesTest()
+    {
+        for (int b = 0; b < BiomeRules.BiomeCount; b++)
+        {
+            BiomeSpec sp = BiomeRules.GetSpec(b);
+            Check(sp.id == b && !string.IsNullOrEmpty(sp.name), $"Biome {b} ({sp?.name}) valid");
+        }
+        Check(BaseBuildingRules.ResourceForTerrain(BiomeRules.CrystalField, false, 0.99f) == ResourceKind.Gold, "Crystal Field always yields Gold");
+        Check(BiomeRules.GetSpec(BiomeRules.Farmland).productionMultiplier >= 2.0f, "Farmland doubles Production yield");
+        Check(BiomeRules.GetSpec(BiomeRules.Mangrove).blocksHeavyVehicles && !BiomeRules.GetSpec(BiomeRules.Mangrove).navalPassable, "Mangrove blocks heavy armor & ships");
+        Check(BiomeRules.GetSpec(BiomeRules.Glacier).requiresIcebreakerForNaval, "Glacier requires Icebreaker class for Naval");
+        Check(BiomeRules.GetSpec(BiomeRules.CoralShallows).navalHullHazard, "Coral Shallows inflicts naval hull hazard");
+        Check(BiomeRules.GetSpec(BiomeRules.FrozenLake).cracksUnderHeavyUnit, "Frozen Lake risks cracking under heavy units");
+    }
+
+    private static void JetStreamDirectionalSpeedTest()
+    {
+        var js = new JetStreamField { enabled = true, dirX = 1f, dirZ = 0f, period = 30f, phase = 0f, halfWidth = 3f, speed = 12f, strength01 = 0.8f };
+        float baseMove = 6f;
+        float aligned = js.AircraftMoveBudget(baseMove, 0f, 0f, new SimVec3(1f, 0f, 0f), BalanceTuning.Default);
+        float perp = js.AircraftMoveBudget(baseMove, 0f, 0f, new SimVec3(0f, 0f, 1f), BalanceTuning.Default);
+        float opposed = js.AircraftMoveBudget(baseMove, 0f, 0f, new SimVec3(-1f, 0f, 0f), BalanceTuning.Default);
+        float edge = js.AircraftMoveBudget(baseMove, 0f, 3.0f, new SimVec3(1f, 0f, 0f), BalanceTuning.Default);
+
+        Check(Math.Abs(aligned - 12f) < 0.01f, $"Aligned aircraft speed 2x ({aligned:0.00})");
+        Check(Math.Abs(perp - 5.5f) < 0.01f, $"Perpendicular penalty -0.5 ({perp:0.00})");
+        Check(Math.Abs(opposed - 5.0f) < 0.01f, $"Opposed penalty -1.0 ({opposed:0.00})");
+        Check(Math.Abs(edge - baseMove) < 0.01f, $"Edge fades smoothly back to base ({edge:0.00})");
+    }
+
+    private static void NineWeatherFrontsTest()
+    {
+        MapBounds bounds = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        var wf = new WeatherFrontField();
+        var volcs = new[] { new HexKey(5, 5) };
+        wf.Initialize(42L, bounds, 0, 0, volcs, BalanceTuning.Default);
+        Check(wf.Fronts.Count >= 3, $"Spawned {wf.Fronts.Count} fixed-size fronts");
+        float origMaj = wf.Fronts[0].radiusMajor, origMin = wf.Fronts[0].radiusMinor;
+        float x0 = wf.Fronts[0].centerX, z0 = wf.Fronts[0].centerZ;
+        wf.AdvanceTurn(42L, 2, 1f, 0f, bounds, 0, 0, volcs, BalanceTuning.Default);
+        if (wf.Fronts.Count > 0 && wf.Fronts[0].id == 1)
+        {
+            Check(Math.Abs(wf.Fronts[0].radiusMajor - origMaj) < 0.001f && Math.Abs(wf.Fronts[0].radiusMinor - origMin) < 0.001f, "Weather front maintains exact fixed size across drift");
+            Check(wf.Fronts[0].centerX > x0 && Math.Abs(wf.Fronts[0].centerZ - z0) < 0.001f, "Weather front drifts strictly downwind");
+        }
+        // Biome restrictions
+        Check(!WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.Sandstorm, BiomeRules.Grass, false), "Sandstorm restricted to dry biomes");
+        Check(WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.Sandstorm, BiomeRules.Desert, false), "Sandstorm active on Desert");
+        Check(WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.Heatwave, BiomeRules.SandDune, false) && !WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.Heatwave, BiomeRules.Badlands, false), "Heatwave restricted to desert-type biomes");
+        Check(WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.AshFall, BiomeRules.Grass, true) && !WeatherFrontField.IsAllowedInBiome(WeatherFrontKind.AshFall, BiomeRules.Grass, false), "Ash Fall restricted to volcanic proximity");
+        Check(WeatherFrontField.GroundsAircraft(WeatherFrontKind.Blizzard), "Blizzard grounds aircraft");
+        Check(WeatherFrontField.VisionPenalty(WeatherFrontKind.Fog) > WeatherFrontField.VisionPenalty(WeatherFrontKind.Rain), "Fog drops vision sharper than Rain");
+        Check(WeatherFrontField.InfantryDamagePerTurn(WeatherFrontKind.Heatwave, false, BalanceTuning.Default) > 0 && WeatherFrontField.InfantryDamagePerTurn(WeatherFrontKind.Heatwave, true, BalanceTuning.Default) == 0, "Heatwave harms exposed infantry, safe near shade/water");
+    }
+
+    private static void UnitWalkthroughStateTest()
+    {
+        var wt = new UnitWalkthroughState();
+        var ids = new List<int> { 10, 20, 30 };
+        wt.BeginNewTurn();
+        Check(wt.RemainingCount(ids) == 3, "Start of turn: all 3 units pending");
+
+        int first = wt.GetNextPendingUnit(ids);
+        Check(first == 10, "Walkthrough picks unit 10");
+        wt.SkipUnit(10);
+        int second = wt.GetNextPendingUnit(ids, 10);
+        Check(second == 20, "Skipping 10 visits 20 first");
+        wt.MarkHeld(20);
+        Check(wt.IsHeld(20) && wt.RemainingCount(ids) == 2, "Holding 20 removes it from this turn's walkthrough");
+
+        int third = wt.GetNextPendingUnit(ids, 20);
+        Check(third == 30, "Next un-skipped unit is 30");
+        wt.MarkActed(30);
+        int revisitSkipped = wt.GetNextPendingUnit(ids, 30);
+        Check(revisitSkipped == 10, "Skipped unit 10 cycles back after 20/30 handled");
+
+        wt.MarkActed(10);
+        Check(wt.AllUnitsHandled(ids), "All units handled -> ready to end turn");
+
+        wt.BeginNewTurn();
+        Check(!wt.IsHeld(20) && wt.RemainingCount(ids) == 3, "Hold does NOT carry over to next turn");
     }
 }

@@ -45,8 +45,44 @@ namespace FactionCommand.Turns
             return m <= period * 0.5f ? m : m - period;
         }
 
+        /// <summary>Smooth fade from 1.0 at the lane center down to 0.0 at |dist| &gt;= halfWidth.</summary>
+        public float EdgeWeight01(float x, float z)
+        {
+            if (!enabled || halfWidth <= 0.001f) return 0f;
+            float d = Math.Abs(DistanceToNearestLane(x, z));
+            if (d >= halfWidth) return 0f;
+            float t = 1f - d / halfWidth;
+            return t * t * (3f - 2f * t);
+        }
+
         public bool Contains(float x, float z)
             => enabled && Math.Abs(DistanceToNearestLane(x, z)) <= halfWidth;
+
+        /// <summary>
+        /// Smooth directional aircraft movement budget inside a jet stream (Part D3):
+        ///   - Aligned downwind (dot = +1): baseMove * JetAlignedMultiplier (x2)
+        ///   - Perpendicular (dot = 0):     baseMove - JetPerpendicularPenalty (-0.5)
+        ///   - Opposed (dot = -1):          baseMove - JetOpposedPenalty (-1.0)
+        /// Blended smoothly across [-1..+1] and faded toward lane edges (no hard angle thresholds).
+        /// </summary>
+        public float AircraftMoveBudget(float baseMoveHexes, float x, float z, SimVec3 heading, BalanceTuning tuning = null)
+        {
+            tuning ??= BalanceTuning.Default;
+            float w = EdgeWeight01(x, z);
+            if (w <= 0f) return baseMoveHexes;
+
+            float dot = Alignment(heading);
+            float alignedTarget = baseMoveHexes * tuning.JetAlignedMultiplier;
+            float perpTarget = baseMoveHexes - tuning.JetPerpendicularPenalty;
+            float opposedTarget = baseMoveHexes - tuning.JetOpposedPenalty;
+
+            float insideTarget = dot >= 0f
+                ? perpTarget + (alignedTarget - perpTarget) * dot
+                : perpTarget + (opposedTarget - perpTarget) * (-dot);
+
+            float blended = baseMoveHexes + (insideTarget - baseMoveHexes) * w;
+            return Math.Max(1f, blended);
+        }
 
         /// <summary>Air velocity at a point: the stream's flow inside a lane, still air outside.</summary>
         public SimVec3 WindAt(SimVec3 p) => Contains(p.x, p.z) ? Direction * speed : SimVec3.Zero;

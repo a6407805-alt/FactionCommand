@@ -186,7 +186,7 @@ namespace FactionCommand.Turns
         /// </summary>
         public static BattleEnvironment CurrentEnvironment()
         {
-            var env = new BattleEnvironment();
+            var env = new BattleEnvironment { mapBounds = HexMath.ActiveMapBounds };
             WeatherAndWindSystem w = WeatherAndWindSystem.Instance;
             if (w == null) return env;
             env.weather = (int)w.CurrentWeather;

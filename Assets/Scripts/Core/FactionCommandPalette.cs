@@ -73,6 +73,44 @@ namespace FactionCommand.Core
         public static readonly Color HexLavaGlow    = Hex("#FF5514");
         public static readonly Color HexFrozenIce   = Hex("#9BD4F0");
         public static readonly Color HexTunnelEarth = Hex("#6B4E31");
+        // Pass 1 Extended Biome & Structural Palette
+        public static readonly Color HexMeadowTop     = Hex("#6D9B45");
+        public static readonly Color HexHillsTop      = Hex("#768C48");
+        public static readonly Color HexPineForestTop = Hex("#3A592B");
+        public static readonly Color HexDesertTop     = Hex("#DFC186");
+        public static readonly Color HexSavannaTop    = Hex("#B59B4C");
+        public static readonly Color HexRiverWater    = Hex("#4284D6");
+        public static readonly Color HexLakeWater     = Hex("#2C64AD");
+        public static readonly Color HexMarshTop      = Hex("#5B7847");
+        public static readonly Color HexCoastBeach    = Hex("#D4B980");
+        public static readonly Color HexMangroveTop   = Hex("#2F5A45");
+        public static readonly Color HexSnowPlains    = Hex("#E3ECF4");
+        public static readonly Color HexTundraTop     = Hex("#9CA8A6");
+        public static readonly Color HexTaigaTop      = Hex("#8EB2A4");
+        public static readonly Color HexGlacierIce    = Hex("#B2E4FA");
+        public static readonly Color HexFrozenLake    = Hex("#8EC5DF");
+        public static readonly Color HexMountainTop   = Hex("#5E646E");
+        public static readonly Color HexVolcanicSlope = Hex("#362B2B");
+        public static readonly Color HexJungleTop     = Hex("#256A36");
+        public static readonly Color HexTropicalBeach = Hex("#EBDDBA");
+        public static readonly Color HexCoralShallows = Hex("#38BFBA");
+        public static readonly Color HexRuinsTop      = Hex("#7E7A72");
+        public static readonly Color HexBattleScar    = Hex("#322923");
+        public static readonly Color HexCrystalTop    = Hex("#477B9B");
+        public static readonly Color HexCrystalGlow   = Hex("#48F0E8");
+        public static readonly Color HexFarmlandTop   = Hex("#786538");
+        public static readonly Color HexBorderWall    = Hex("#1C222D");
+        public static readonly Color HexBorderTrim    = Hex("#9A752E");
+        public static readonly Color HexBridgeDeck    = Hex("#7A5635");
+        public static readonly Color MinimapFriendly  = Hex("#4DA8FF");
+        public static readonly Color MinimapEnemy     = Hex("#E34E4E");
+        public static readonly Color MinimapViewport  = Hex("#F2C265");
+        public static readonly Color WeatherThunder   = Hex("#4A5C88");
+        public static readonly Color WeatherHail      = Hex("#B9DCF2");
+        public static readonly Color WeatherBlizzard  = Hex("#F0F6FC");
+        public static readonly Color WeatherFogTint   = Hex("#9EB0BE");
+        public static readonly Color WeatherHeatTint  = Hex("#F58833");
+        public static readonly Color WeatherAshTint   = Hex("#5E5250");
         public static readonly Color BldConcrete     = Hex("#8E959E");
         public static readonly Color BldSteelDark    = Hex("#3C4654");
         public static readonly Color BldBrickRed     = Hex("#9E4632");
@@ -162,6 +200,10 @@ namespace FactionCommand.Core
             }
 
             mat.name = name;
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 1f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 2f);
+            mat.renderQueue = 2000;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
@@ -190,6 +232,10 @@ namespace FactionCommand.Core
             if (mat == null) return null;
 
             mat.name = name;
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 1f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 2f);
+            mat.renderQueue = 2000;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
@@ -233,6 +279,52 @@ namespace FactionCommand.Core
             if (_cachedBumpTemplate == null)
                 _cachedBumpTemplate = Resources.Load<Material>("FC_UrpLitBump");
             return _cachedBumpTemplate ?? LoadLitTemplate();
+        }
+
+        public static Color MinimapBiomeColor(int biomeId)
+        {
+            switch (biomeId)
+            {
+                case 0:  return HexWater;
+                case 1:  return HexSandTop;
+                case 2:  return HexGrassTop;
+                case 3:  return HexPineDark;
+                case 4:  return HexRockTop;
+                case 5:  return HexSnowTop;
+                case 6:  return HexRavineFloor;
+                case 7:  return HexDuneGold;
+                case 8:  return HexDeepOcean;
+                case 9:  return HexSwampTop;
+                case 10: return HexBadlandsTop;
+                case 11: return HexVolcanoRock;
+                case 12: return HexLavaGlow;
+                case 13: return HexFrozenIce;
+                case 14: return HexMeadowTop;
+                case 15: return HexHillsTop;
+                case 16: return HexPineForestTop;
+                case 17: return HexDesertTop;
+                case 18: return HexSavannaTop;
+                case 19: return HexRiverWater;
+                case 20: return HexLakeWater;
+                case 21: return HexMarshTop;
+                case 22: return HexCoastBeach;
+                case 23: return HexMangroveTop;
+                case 24: return HexSnowPlains;
+                case 25: return HexTundraTop;
+                case 26: return HexTaigaTop;
+                case 27: return HexGlacierIce;
+                case 28: return HexFrozenLake;
+                case 29: return HexMountainTop;
+                case 30: return HexVolcanicSlope;
+                case 31: return HexJungleTop;
+                case 32: return HexTropicalBeach;
+                case 33: return HexCoralShallows;
+                case 34: return HexRuinsTop;
+                case 35: return HexBattleScar;
+                case 36: return HexCrystalGlow;
+                case 37: return HexFarmlandTop;
+                default: return HexGrassTop;
+            }
         }
     }
 }

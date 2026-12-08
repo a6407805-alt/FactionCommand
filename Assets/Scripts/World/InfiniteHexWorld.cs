@@ -34,21 +34,24 @@ namespace FactionCommand.World
 
         public readonly HexOccupancyGrid Occupancy = new HexOccupancyGrid();
         public readonly List<TacticalUnitController> Units = new List<TacticalUnitController>();
+        public readonly List<TacticalUnitController> SelectedUnits = new List<TacticalUnitController>();
         public TacticalUnitController SelectedUnit { get; private set; }
-        public string LastActionFeedback { get; private set; } = "Click a unit to select, click a hex to move, or press 1-4 to switch camera layers.";
+        public string LastActionFeedback { get; private set; } = "Click a unit to select, drag to box-select, right-click to move/attack, F1-F5 camera layers.";
         public BattlefieldCameraLayer ActiveCameraLayer { get; private set; } = BattlefieldCameraLayer.Ground;
 
         public event Action<HexTileData> OnHoveredTileChanged;
         public event Action<TacticalUnitController, string> OnUnitSelectionOrFeedbackChanged;
         public event Action<BattlefieldCameraLayer> OnCameraLayerChanged;
 
-        private const int StreamRadiusChunks = 2; // 5x5 = 25 chunks (2,500 hexes) — fills full viewport at 2x-4x higher FPS!
-        private const int MaxChunksPerFrame = 1;  // Stream 1 chunk/frame while panning for butter-smooth zero-hitch frame pacing!
+        private const int StreamRadiusChunks = 3; // Expanded 7x7 chunk preload around focus (Part A5)
+        private const int MaxChunksPerFrame = 2;
 
         private Transform _chunksRoot;
         private Transform _unitsRoot;
+        private Transform _borderWallRoot;
         private Transform _hoverRing;
         private Material[] _chunkMaterials;
+        private float _riverFlowUvOffset;
         private WeatherAndWindSystem _weather;
         private HexFogOfWarSystem _fog;
         private NaturalDisasterSystem _disasters;
@@ -108,8 +111,8 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatPineLight]  = FactionCommandPalette.CreateUrpLitTextured("HexPineLight",  FactionCommandPalette.IvoryLight,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.20f, 1.35f, 1.6f);
             _chunkMaterials[HexChunkBuilder.MatForestBase]  = FactionCommandPalette.CreateUrpLit("HexForestBase", FactionCommandPalette.HexForestBase, 0.18f, 0.38f);
             _chunkMaterials[HexChunkBuilder.MatObjective]   = FactionCommandPalette.CreateUrpLit("HexObjective",  FactionCommandPalette.TacticalTeal,  0.10f, 0.50f, FactionCommandPalette.TacticalTeal * 1.9f);
-            _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.06f, 0.22f, 1.30f, 1.2f);
-            _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_RockSlate_Albedo",  "HexTextures/Tex_RockSlate_Normal",  0.06f, 0.24f, 1.25f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRavineFloor] = FactionCommandPalette.CreateUrpLitTextured("HexRavineFloor", FactionCommandPalette.HexRavineFloor, "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal",  0.06f, 0.22f, 1.30f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRavineWall]  = FactionCommandPalette.CreateUrpLitTextured("HexRavineWall",  FactionCommandPalette.HexRavineWall,  "HexTextures/Tex_EarthCliff_Albedo", "HexTextures/Tex_EarthCliff_Normal",  0.06f, 0.24f, 1.25f, 1.2f);
             _chunkMaterials[HexChunkBuilder.MatDuneTop]     = FactionCommandPalette.CreateUrpLitTextured("HexDuneTop",     FactionCommandPalette.HexDuneGold,    "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.03f, 0.24f, 1.25f, 1.3f);
             _chunkMaterials[HexChunkBuilder.MatDeepOcean]   = FactionCommandPalette.CreateUrpLitTextured("HexDeepOcean",   FactionCommandPalette.HexDeepOcean,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.18f, 0.90f, 1.10f, 1.1f, FactionCommandPalette.HexWaterGlow * 0.20f);
             _chunkMaterials[HexChunkBuilder.MatSwampTop]    = FactionCommandPalette.CreateUrpLitTextured("HexSwampTop",    FactionCommandPalette.HexSwampTop,    "HexTextures/Tex_GrassFlock_Albedo", "HexTextures/Tex_GrassFlock_Normal", 0.06f, 0.42f, 1.15f, 1.3f);
@@ -125,6 +128,32 @@ namespace FactionCommand.World
             _chunkMaterials[HexChunkBuilder.MatTimberLog]    = FactionCommandPalette.CreateUrpLit("CoverTimberLog",  FactionCommandPalette.CoverTimberLog,  0.02f, 0.16f);
             _chunkMaterials[HexChunkBuilder.MatWindowGlow]   = FactionCommandPalette.CreateUrpLit("BldWindowGlow",           FactionCommandPalette.BldWindowGlow,   0.10f, 0.55f, FactionCommandPalette.BldWindowGlow * 2.2f);
             _chunkMaterials[HexChunkBuilder.MatHazardYellow] = FactionCommandPalette.CreateUrpLit("BldHazardYellow",         FactionCommandPalette.BldHazardYellow, 0.22f, 0.42f);
+            _chunkMaterials[HexChunkBuilder.MatMeadowTop]    = FactionCommandPalette.CreateUrpLitTextured("HexMeadowTop",    FactionCommandPalette.HexMeadowTop,    "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.16f, 1.2f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatHillsTop]     = FactionCommandPalette.CreateUrpLitTextured("HexHillsTop",     FactionCommandPalette.HexHillsTop,     "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.02f, 0.16f, 1.2f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatPineForestTop]= FactionCommandPalette.CreateUrpLitTextured("HexPineForestTop",FactionCommandPalette.HexPineForestTop,"HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.01f, 0.15f, 1.3f, 1.4f);
+            _chunkMaterials[HexChunkBuilder.MatDesertTop]    = FactionCommandPalette.CreateUrpLitTextured("HexDesertTop",    FactionCommandPalette.HexDesertTop,    "HexTextures/Tex_SandCarved_Albedo",   "HexTextures/Tex_SandCarved_Normal",   0.01f, 0.16f, 1.0f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatSavannaTop]   = FactionCommandPalette.CreateUrpLitTextured("HexSavannaTop",   FactionCommandPalette.HexSavannaTop,   "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.14f, 1.1f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatRiverWater]   = FactionCommandPalette.CreateUrpLitTextured("HexRiverWater",   FactionCommandPalette.HexRiverWater,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.16f, 0.88f, 1.2f, 1.4f, FactionCommandPalette.HexWaterGlow * 0.45f);
+            _chunkMaterials[HexChunkBuilder.MatLakeWater]    = FactionCommandPalette.CreateUrpLitTextured("HexLakeWater",    FactionCommandPalette.HexLakeWater,    "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.15f, 0.88f, 1.1f, 1.2f, FactionCommandPalette.HexWaterGlow * 0.30f);
+            _chunkMaterials[HexChunkBuilder.MatMarshTop]     = FactionCommandPalette.CreateUrpLitTextured("HexMarshTop",     FactionCommandPalette.HexMarshTop,     "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.04f, 0.35f, 1.1f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatCoastBeach]   = FactionCommandPalette.CreateUrpLitTextured("HexCoastBeach",   FactionCommandPalette.HexCoastBeach,   "HexTextures/Tex_SandCarved_Albedo",   "HexTextures/Tex_SandCarved_Normal",   0.02f, 0.22f, 1.0f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatMangroveTop]  = FactionCommandPalette.CreateUrpLitTextured("HexMangroveTop",  FactionCommandPalette.HexMangroveTop,  "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.04f, 0.32f, 1.2f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatSnowPlains]   = FactionCommandPalette.CreateUrpLit("HexSnowPlains",   FactionCommandPalette.HexSnowPlains,   0.02f, 0.48f);
+            _chunkMaterials[HexChunkBuilder.MatTundraTop]    = FactionCommandPalette.CreateUrpLitTextured("HexTundraTop",    FactionCommandPalette.HexTundraTop,    "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.04f, 0.22f, 1.1f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatTaigaTop]     = FactionCommandPalette.CreateUrpLitTextured("HexTaigaTop",     FactionCommandPalette.HexTaigaTop,     "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.02f, 0.28f, 1.2f, 1.4f);
+            _chunkMaterials[HexChunkBuilder.MatGlacierIce]   = FactionCommandPalette.CreateUrpLitTextured("HexGlacierIce",   FactionCommandPalette.HexGlacierIce,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.10f, 0.85f, 0.8f, 1.0f, FactionCommandPalette.HaloIce * 0.20f);
+            _chunkMaterials[HexChunkBuilder.MatFrozenLake]   = FactionCommandPalette.CreateUrpLitTextured("HexFrozenLake",   FactionCommandPalette.HexFrozenLake,   "HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.10f, 0.80f, 0.7f, 1.0f, FactionCommandPalette.HaloIce * 0.16f);
+            _chunkMaterials[HexChunkBuilder.MatMountainTop]  = FactionCommandPalette.CreateUrpLitTextured("HexMountainTop",  FactionCommandPalette.HexMountainTop,  "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.10f, 0.25f, 1.35f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatVolcanicSlope]= FactionCommandPalette.CreateUrpLitTextured("HexVolcSlope",    FactionCommandPalette.HexVolcanicSlope,"HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.12f, 0.20f, 1.35f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatJungleTop]    = FactionCommandPalette.CreateUrpLitTextured("HexJungleTop",    FactionCommandPalette.HexJungleTop,    "HexTextures/Tex_PineFlock_Albedo",    "HexTextures/Tex_PineFlock_Normal",    0.02f, 0.24f, 1.35f, 1.5f);
+            _chunkMaterials[HexChunkBuilder.MatTropicalBeach]= FactionCommandPalette.CreateUrpLitTextured("HexTropBeach",    FactionCommandPalette.HexTropicalBeach,"HexTextures/Tex_SandCarved_Albedo",   "HexTextures/Tex_SandCarved_Normal",   0.02f, 0.22f, 0.9f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatCoralShallows]= FactionCommandPalette.CreateUrpLitTextured("HexCoralShallows",FactionCommandPalette.HexCoralShallows,"HexTextures/Tex_WaterRipples_Albedo", "HexTextures/Tex_WaterRipples_Normal", 0.14f, 0.86f, 1.1f, 1.3f, FactionCommandPalette.TacticalTeal * 0.35f);
+            _chunkMaterials[HexChunkBuilder.MatRuinsTop]     = FactionCommandPalette.CreateUrpLitTextured("HexRuinsTop",     FactionCommandPalette.HexRuinsTop,     "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.05f, 0.20f, 1.2f, 1.2f);
+            _chunkMaterials[HexChunkBuilder.MatBattleScar]   = FactionCommandPalette.CreateUrpLitTextured("HexBattleScar",   FactionCommandPalette.HexBattleScar,   "HexTextures/Tex_EarthCliff_Albedo",   "HexTextures/Tex_EarthCliff_Normal",   0.04f, 0.12f, 1.3f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatCrystalTop]   = FactionCommandPalette.CreateUrpLitTextured("HexCrystalTop",   FactionCommandPalette.HexCrystalTop,   "HexTextures/Tex_RockSlate_Albedo",    "HexTextures/Tex_RockSlate_Normal",    0.18f, 0.45f, 1.2f, 1.1f);
+            _chunkMaterials[HexChunkBuilder.MatCrystalGlow]  = FactionCommandPalette.CreateUrpLit("HexCrystalGlow",  FactionCommandPalette.HexCrystalGlow,  0.25f, 0.78f, FactionCommandPalette.HexCrystalGlow * 2.1f);
+            _chunkMaterials[HexChunkBuilder.MatFarmlandTop]  = FactionCommandPalette.CreateUrpLitTextured("HexFarmlandTop",  FactionCommandPalette.HexFarmlandTop,  "HexTextures/Tex_GrassFlock_Albedo",   "HexTextures/Tex_GrassFlock_Normal",   0.01f, 0.16f, 1.2f, 1.3f);
+            _chunkMaterials[HexChunkBuilder.MatBridgeDeck]   = FactionCommandPalette.CreateUrpLit("HexBridgeDeck",   FactionCommandPalette.HexBridgeDeck,   0.08f, 0.24f);
 
             _weather = FindFirstObjectByType<WeatherAndWindSystem>();
             if (_weather == null) _weather = new GameObject("WeatherAndWindSystem").AddComponent<WeatherAndWindSystem>();
@@ -206,8 +235,10 @@ namespace FactionCommand.World
             _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
 
             HexMath.ClearMutations();
+            HexMath.ConfigureFixedMap(ActiveSeed, ActivePreset, GameSettings.ActiveMapSize);
             HexMath.ActiveSeason = (preset == WorldBiomePreset.FrozenPeaks) ? WorldSeason.Winter : WorldSeason.Spring;
             ApplySeasonMaterials(HexMath.ActiveSeason);
+            BuildMapBorderWall();
 
             _chunksRoot.gameObject.SetActive(true);
             _unitsRoot.gameObject.SetActive(true);
@@ -221,7 +252,7 @@ namespace FactionCommand.World
             _orbital?.InitializeForWorld(ActiveSeed);
             _xray?.InitializeForWorld(ActiveSeed, ActivePreset);
 
-            UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 1);
+            UpdateStreamingCenter(Vector3.zero, immediateCoreRadius: 2);
             SpawnCombinedArmsShowcase();
             SetCameraLayer(BattlefieldCameraLayer.Ground);
             RefreshFogOfWar();
@@ -232,12 +263,62 @@ namespace FactionCommand.World
             IsWorldActive = false;
             if (_chunksRoot != null) _chunksRoot.gameObject.SetActive(false);
             if (_unitsRoot != null) _unitsRoot.gameObject.SetActive(false);
+            if (_borderWallRoot != null) _borderWallRoot.gameObject.SetActive(false);
             if (_hoverRing != null) _hoverRing.gameObject.SetActive(false);
             _weather?.Deactivate();
             _fog?.HideFog();
             _orbital?.Deactivate();
             _xray?.SetXRayActive(false);
             _ots?.ExitThirdPerson();
+        }
+
+        private void BuildMapBorderWall()
+        {
+            if (_borderWallRoot != null) Destroy(_borderWallRoot.gameObject);
+            if (!HexMath.ActiveMapBounds.enabled) return;
+
+            MapBounds b = HexMath.ActiveMapBounds;
+            _borderWallRoot = new GameObject("MapPerimeterBorderWall").transform;
+            _borderWallRoot.SetParent(transform, false);
+
+            Material wallMat = FactionCommandPalette.CreateUrpLit("MapBorderWallMat", FactionCommandPalette.HexBorderWall, 0.25f, 0.25f);
+            Material trimMat = FactionCommandPalette.CreateUrpLit("MapBorderTrimMat", FactionCommandPalette.HexBorderTrim, 0.55f, 0.45f, FactionCommandPalette.BrassGold * 0.25f);
+
+            float wallThick = 8.0f;
+            float wallH = b.wallHeight + 14.0f;
+            float cy = wallH * 0.5f - 14.0f;
+            float trimY = b.wallHeight - 0.5f;
+            float spanX = (b.maxWorldX - b.minWorldX) + wallThick * 2f;
+            float spanZ = (b.maxWorldZ - b.minWorldZ) + wallThick * 2f;
+            float midX = (b.minWorldX + b.maxWorldX) * 0.5f;
+            float midZ = (b.minWorldZ + b.maxWorldZ) * 0.5f;
+
+            void MakeWall(string name, Vector3 pos, Vector3 size)
+            {
+                GameObject w = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                w.name = name;
+                w.transform.SetParent(_borderWallRoot, false);
+                w.transform.position = pos;
+                w.transform.localScale = size;
+                MeshRenderer wr = w.GetComponent<MeshRenderer>();
+                wr.sharedMaterial = wallMat;
+                wr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+                GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cap.name = name + "_Trim";
+                Destroy(cap.GetComponent<Collider>());
+                cap.transform.SetParent(_borderWallRoot, false);
+                cap.transform.position = new Vector3(pos.x, trimY, pos.z);
+                cap.transform.localScale = new Vector3(size.x + 0.4f, 1.2f, size.z + 0.4f);
+                MeshRenderer cr = cap.GetComponent<MeshRenderer>();
+                cr.sharedMaterial = trimMat;
+                cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            MakeWall("WallNorth", new Vector3(midX, cy, b.maxWorldZ + wallThick * 0.5f), new Vector3(spanX, wallH, wallThick));
+            MakeWall("WallSouth", new Vector3(midX, cy, b.minWorldZ - wallThick * 0.5f), new Vector3(spanX, wallH, wallThick));
+            MakeWall("WallEast",  new Vector3(b.maxWorldX + wallThick * 0.5f, cy, midZ), new Vector3(wallThick, wallH, spanZ));
+            MakeWall("WallWest",  new Vector3(b.minWorldX - wallThick * 0.5f, cy, midZ), new Vector3(wallThick, wallH, spanZ));
         }
 
         public void SetStreamingFocus(Vector3 worldFocus)
@@ -638,6 +719,7 @@ namespace FactionCommand.World
                 NotifyFeedback($"TURN {battleRound} STARTED — ALL UNITS REFRESHED (1/1 AP) · {HexMath.ActiveSeason.ToString().ToUpperInvariant()} · WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}°");
             }
             _disasters?.AdvanceDisastersForNewTurn(battleRound, _streamFocus, this);
+            ResolveTurnEndBiomeAndWeatherHazards(battleRound);
             if (_turns == null || !_turns.IsMatchActive)
             {
                 if (_economy != null)
@@ -663,7 +745,6 @@ namespace FactionCommand.World
                 if (!tile.IsLavaHazard) continue;
 
                 string dmgMsg = u.ApplyHazardDamage(2, "SPREADING LAVA");
-                // Emergency retreat to the nearest safe adjacent hex if available
                 for (int d = 0; d < 6; d++)
                 {
                     Vector2Int escape = u.AnchorHex + HexMath.AxialDirections[d];
@@ -677,6 +758,105 @@ namespace FactionCommand.World
                 }
                 NotifyFeedback(dmgMsg);
             }
+        }
+
+        /// <summary>Applies per-turn hazards for Pass 1 biomes (Coral Shallows, Frozen Lake cracking, Volcanic Slope heat) and the 9 weather fronts.</summary>
+        public void ResolveTurnEndBiomeAndWeatherHazards(int battleRound)
+        {
+            BalanceTuning tuning = FactionCommandBalanceConfig.Active;
+            var chunksDirty = new HashSet<Vector2Int>();
+
+            for (int i = Units.Count - 1; i >= 0; i--)
+            {
+                TacticalUnitController u = Units[i];
+                if (u == null || u.CurrentWounds <= 0) continue;
+
+                Vector2Int hx = u.AnchorHex;
+                HexTileData tile = HexMath.SampleTile(ActiveSeed, ActivePreset, hx.x, hx.y);
+                BiomeSpec bSpec = BiomeRules.GetSpec((int)tile.Biome);
+                UnitDomainLayer layer = u.Profile.domainLayer;
+
+                if (bSpec.cracksUnderHeavyUnit && layer == UnitDomainLayer.Ground &&
+                    (u.Profile.unitClass == UnitClass.Tank || u.Profile.unitClass == UnitClass.Walker || u.Profile.footprint != UnitFootprint.SingleHex))
+                {
+                    HexMath.ApplyMutation(hx, new HexTileMutation { HasBiomeOverride = true, BiomeOverride = HexBiome.Lake });
+                    chunksDirty.Add(new Vector2Int(HexMath.FloorDiv(hx.x, HexMath.ChunkSize), HexMath.FloorDiv(hx.y, HexMath.ChunkSize)));
+                    string cMsg = u.ApplyHazardDamage(2, "CRACKED FROZEN LAKE");
+                    if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(cMsg); continue; }
+                    NotifyFeedback(cMsg);
+                }
+
+                if (bSpec.navalHullHazard && layer == UnitDomainLayer.Naval)
+                {
+                    string nMsg = u.ApplyHazardDamage(1, "CORAL REEF HULL SCRAPE");
+                    if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(nMsg); continue; }
+                    NotifyFeedback(nMsg);
+                }
+
+                if (bSpec.heatHazard && tile.Biome == HexBiome.VolcanicSlope && layer == UnitDomainLayer.Ground)
+                {
+                    bool adjLava = false;
+                    for (int d = 0; d < 6 && !adjLava; d++)
+                    {
+                        Vector2Int nb = hx + HexMath.AxialDirections[d];
+                        if (HexMath.SampleTile(ActiveSeed, ActivePreset, nb.x, nb.y).IsLavaHazard) adjLava = true;
+                    }
+                    if (adjLava)
+                    {
+                        string hMsg = u.ApplyHazardDamage(1, "VOLCANIC THERMAL HEAT");
+                        if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(hMsg); continue; }
+                        NotifyFeedback(hMsg);
+                    }
+                }
+
+                if (_weather != null && _weather.IsActive && layer != UnitDomainLayer.Space && layer != UnitDomainLayer.Subterranean)
+                {
+                    WeatherFrontKind fk = _weather.GetFrontAt(hx.x, hx.y);
+                    if (WeatherFrontField.HasLightningRisk(fk))
+                    {
+                        float roll = HexMath.Hash01(ActiveSeed, battleRound * 31 + u.UnitId, hx.x ^ hx.y, 1777u);
+                        if (roll < tuning.ThunderstormStrikeChance)
+                        {
+                            string lMsg = u.ApplyHazardDamage(tuning.ThunderstormLightningDamage, "LIGHTNING STRIKE");
+                            if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(lMsg); continue; }
+                            NotifyFeedback(lMsg);
+                        }
+                    }
+                    if (fk == WeatherFrontKind.Hail)
+                    {
+                        int dmg = 0;
+                        if (layer == UnitDomainLayer.Air) dmg = WeatherFrontField.AircraftDamagePerTurn(fk, tuning);
+                        else if (u.Profile.unitClass == UnitClass.Infantry) dmg = WeatherFrontField.InfantryDamagePerTurn(fk, false, tuning);
+                        else if (u.Profile.unitClass == UnitClass.Tank && u.Profile.unitCostValue <= 45) dmg = WeatherFrontField.LightVehicleDamagePerTurn(fk, tuning);
+                        if (dmg > 0)
+                        {
+                            string haMsg = u.ApplyHazardDamage(dmg, "HAIL STORM");
+                            if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(haMsg); continue; }
+                            NotifyFeedback(haMsg);
+                        }
+                    }
+                    if (fk == WeatherFrontKind.Heatwave && layer == UnitDomainLayer.Ground && u.Profile.unitClass == UnitClass.Infantry)
+                    {
+                        bool hasRelief = tile.HasForest || bSpec.isShadeOrWater;
+                        for (int d = 0; d < 6 && !hasRelief; d++)
+                        {
+                            Vector2Int nb = hx + HexMath.AxialDirections[d];
+                            HexTileData nt = HexMath.SampleTile(ActiveSeed, ActivePreset, nb.x, nb.y);
+                            if (nt.HasForest || BiomeRules.GetSpec((int)nt.Biome).isShadeOrWater) hasRelief = true;
+                        }
+                        int hdmg = WeatherFrontField.InfantryDamagePerTurn(fk, hasRelief, tuning);
+                        if (hdmg > 0)
+                        {
+                            string hwMsg = u.ApplyHazardDamage(hdmg, "DESERT HEATWAVE");
+                            if (u.CurrentWounds <= 0) { DestroyUnit(u); NotifyFeedback(hwMsg); continue; }
+                            NotifyFeedback(hwMsg);
+                        }
+                    }
+                }
+            }
+
+            if (chunksDirty.Count > 0)
+                RebuildChunksAndUnits(chunksDirty);
         }
 
         /// <summary>Constructs biome-matched 3D Deployable Cover on an open hex and rebuilds its chunk immediately.</summary>
@@ -707,6 +887,15 @@ namespace FactionCommand.World
         private void Update()
         {
             if (!IsWorldActive) return;
+
+            // Animate flowing river surface UVs aligned with downhill directional UVs (Part A2)
+            if (_chunkMaterials != null && _chunkMaterials.Length > HexChunkBuilder.MatRiverWater && _chunkMaterials[HexChunkBuilder.MatRiverWater] != null)
+            {
+                _riverFlowUvOffset = (_riverFlowUvOffset - Time.deltaTime * 0.42f) % 10f;
+                Material rm = _chunkMaterials[HexChunkBuilder.MatRiverWater];
+                if (rm.HasProperty("_BaseMap")) rm.SetTextureOffset("_BaseMap", new Vector2(0f, _riverFlowUvOffset));
+                if (rm.HasProperty("_BumpMap")) rm.SetTextureOffset("_BumpMap", new Vector2(0f, _riverFlowUvOffset));
+            }
 
             UpdateStreamingCenter(_streamFocus, immediateCoreRadius: 0);
 
@@ -751,7 +940,6 @@ namespace FactionCommand.World
             InvalidateHover();
             UpdateHexHover();
 
-            // Simultaneous turns: while picking a start, a click picks the hovered hex.
             bool inMatch = _turns != null && _turns.IsMatchActive;
 
             if (PendingRoadLay && HasHoveredTile && CanLayRoads(SelectedUnit))
@@ -777,7 +965,6 @@ namespace FactionCommand.World
                 return;
             }
 
-            // BUILD placement: the click picks the site for the selected Builder or Combat Engineer.
             if (PendingBuild != BaseBuildingType.None)
             {
                 if (HasHoveredTile && CanPlaceBuildings(SelectedUnit))
@@ -797,6 +984,10 @@ namespace FactionCommand.World
                 if (HasHoveredTile) _turns.TryPickStart(new Vector2Int(HoveredTile.Q, HoveredTile.R));
                 return;
             }
+
+            // UnitSelectionController (Pass 2 Part F1) drives box/single/double-click, control groups, marker clicks & right-click orders when active
+            if (UnitSelectionController.Instance != null && UnitSelectionController.Instance.IsHandlingBattleInput)
+                return;
 
             Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
             // 1. Check direct click on any 3D unit (Ground, Air, or Space!)
@@ -927,16 +1118,100 @@ namespace FactionCommand.World
 
         public void SelectUnit(TacticalUnitController unit, string message)
         {
+            SelectedUnits.Clear();
+            if (unit != null) SelectedUnits.Add(unit);
             for (int i = 0; i < Units.Count; i++)
                 if (Units[i] != null) Units[i].SetSelected(Units[i] == unit);
             SelectedUnit = unit;
-            // Each unit has its own fog of war: Unit view follows the selection.
             if (_fog != null)
             {
                 _fog.SetViewedUnit(unit);
                 RefreshFogOfWar();
             }
             NotifyFeedback(message);
+        }
+
+        public void SelectGroup(IReadOnlyList<TacticalUnitController> group, string message)
+        {
+            SelectedUnits.Clear();
+            var set = new HashSet<TacticalUnitController>();
+            if (group != null)
+            {
+                for (int i = 0; i < group.Count; i++)
+                    if (group[i] != null && group[i].CurrentWounds > 0 && set.Add(group[i]))
+                        SelectedUnits.Add(group[i]);
+            }
+            SelectedUnit = SelectedUnits.Count > 0 ? SelectedUnits[0] : null;
+            for (int i = 0; i < Units.Count; i++)
+                if (Units[i] != null) Units[i].SetSelected(set.Contains(Units[i]));
+            if (_fog != null)
+            {
+                _fog.SetViewedUnit(SelectedUnit);
+                RefreshFogOfWar();
+            }
+            NotifyFeedback(message);
+        }
+
+        public void IssueGroupMoveOrder(Vector2Int dest)
+        {
+            if (SelectedUnits.Count == 0 && SelectedUnit != null) SelectedUnits.Add(SelectedUnit);
+            if (SelectedUnits.Count == 0) return;
+
+            bool inMatch = _turns != null && _turns.IsMatchActive;
+            int issued = 0;
+            for (int i = 0; i < SelectedUnits.Count; i++)
+            {
+                TacticalUnitController u = SelectedUnits[i];
+                if (u == null || u.TeamId != LocalTeamId || u.CurrentWounds <= 0) continue;
+                Vector2Int targetHex = dest;
+                if (i > 0)
+                {
+                    foreach (Vector2Int cand in HexRing(dest, i <= 6 ? 1 : 2))
+                    {
+                        if (Occupancy.FindTraversablePath(u, cand, ActiveSeed, ActivePreset, out _, out _))
+                        { targetHex = cand; break; }
+                    }
+                }
+                if (targetHex == u.AnchorHex) continue;
+                if (inMatch)
+                {
+                    QueuePlannedMove(u, targetHex);
+                    issued++;
+                }
+                else if (u.CanActThisTurn && Occupancy.FindTraversablePath(u, targetHex, ActiveSeed, ActivePreset, out List<Vector2Int> p, out string why))
+                {
+                    u.TryConsumeAction(out _);
+                    Occupancy.RegisterUnit(u, targetHex, u.Facing);
+                    u.MoveAlongPath(p, ActiveSeed, ActivePreset);
+                    u.MarkMovedThisRound();
+                    issued++;
+                }
+                else if (i == 0 && !u.CanActThisTurn)
+                {
+                    NotifyFeedback($"{u.DisplayName.ToUpperInvariant()} HAS 0/1 ACTIONS LEFT THIS TURN.");
+                }
+            }
+            if (!inMatch && issued > 0) RefreshFogOfWar();
+        }
+
+        public void IssueGroupAttackOrder(TacticalUnitController target)
+        {
+            if (target == null) return;
+            if (SelectedUnits.Count == 0 && SelectedUnit != null) SelectedUnits.Add(SelectedUnit);
+            bool inMatch = _turns != null && _turns.IsMatchActive;
+            for (int i = 0; i < SelectedUnits.Count; i++)
+            {
+                TacticalUnitController u = SelectedUnits[i];
+                if (u == null || u.TeamId != LocalTeamId || u.CurrentWounds <= 0) continue;
+                if (inMatch) _turns.QueueShootAt(u, target);
+                else if (LayerCombatRules.CanAttack(u, target, out string why) && u.TryConsumeAction(out _))
+                {
+                    u.FireWeaponAt(target.transform.position);
+                    NotifyFeedback($"{u.DisplayName} FIRING ON {target.DisplayName}!");
+                }
+                else if (i == 0 && !string.IsNullOrEmpty(why))
+                    NotifyFeedback(why);
+            }
         }
 
         /// <summary>[V] / HUD VIEW: switch between the selected unit's own fog and the combined Commander fog.</summary>
@@ -1497,13 +1772,30 @@ namespace FactionCommand.World
                     {
                         if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) != ring) continue;
                         var cc = new Vector2Int(centerChunk.x + dx, centerChunk.y + dy);
-                        if (_chunks.ContainsKey(cc)) continue;
+                        if (_chunks.ContainsKey(cc) || !ChunkOverlapsMapBounds(cc)) continue;
 
                         if (ring <= immediateCoreRadius) CreateChunkObject(cc);
                         else if (_queuedSet.Add(cc)) _buildQueue.Enqueue(cc);
                     }
                 }
             }
+        }
+
+        private static bool ChunkOverlapsMapBounds(Vector2Int cc)
+        {
+            if (!HexMath.ActiveMapBounds.enabled) return true;
+            int q0 = cc.x * HexMath.ChunkSize;
+            int r0 = cc.y * HexMath.ChunkSize;
+            for (int dq = 0; dq < HexMath.ChunkSize; dq += 2)
+                for (int dr = 0; dr < HexMath.ChunkSize; dr += 2)
+                    if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + dr)) return true;
+            for (int dq = 0; dq < HexMath.ChunkSize; dq++)
+            {
+                if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0) ||
+                    HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + HexMath.ChunkSize - 1))
+                    return true;
+            }
+            return false;
         }
 
         private void CreateChunkObject(Vector2Int cc)

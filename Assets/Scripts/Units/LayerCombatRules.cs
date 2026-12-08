@@ -1,4 +1,5 @@
 using UnityEngine;
+using FactionCommand.Core;
 using FactionCommand.Factions;
 using FactionCommand.Turns;
 using FactionCommand.World;
@@ -110,6 +111,18 @@ namespace FactionCommand.Units
                     spec.ShotsPerRound = Mathf.Max(1, spec.ShotsPerRound - 1);
                 }
                 spec.Label += sev >= 2 ? " (STORM CLOUD)" : " (IN CLOUD)";
+            }
+
+            // Dense Fog (Part E3): Snipers and Artillery lose effective weapon range inside a Fog front
+            WeatherAndWindSystem wx = WeatherAndWindSystem.Instance;
+            if (unit != null && wx != null && wx.IsActive && wx.GetFrontAt(unit.AnchorHex.x, unit.AnchorHex.y) == WeatherFrontKind.Fog)
+            {
+                string rId = (unit.Profile?.rosterId ?? "").ToLowerInvariant();
+                if (rId.Contains("sniper") || rId.Contains("artillery") || rId.Contains("mortar") || rId.Contains("marksman"))
+                {
+                    spec.MaxRange *= WeatherFrontField.LongRangeMultiplier(WeatherFrontKind.Fog, FactionCommandBalanceConfig.Active);
+                    spec.Label += " (FOG -RANGE)";
+                }
             }
             return spec;
         }

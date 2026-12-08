@@ -161,5 +161,87 @@ namespace FactionCommand.Turns
         public int CcT5WoodCost = 140;
         public int CcT5StoneCost = 220;
         public int CcT5GoldCost = 140;
+
+        // ---------------- Map Size, Border Wall & Preload (Pass 1 Parts A5, C1, C2) ----------------
+        /// <summary>TUNABLE GUESS: half-extent in hexes for Small fixed map (61x61 tiles).</summary>
+        public int MapSmallHalfExtent = 30;
+        /// <summary>TUNABLE GUESS: half-extent in hexes for Medium fixed map (101x101 tiles).</summary>
+        public int MapMediumHalfExtent = 50;
+        /// <summary>TUNABLE GUESS: half-extent in hexes for Large fixed map (151x151 tiles).</summary>
+        public int MapLargeHalfExtent = 75;
+        /// <summary>TUNABLE GUESS: world height in metres of the impassable map border wall.</summary>
+        public float BorderWallHeightMetres = 90f;
+        /// <summary>TUNABLE GUESS: chunk preload radius around camera focus (chunks of 10x10 hexes).</summary>
+        public int ChunkPreloadRadius = 3;
+        /// <summary>TUNABLE GUESS: extra hex margin beyond viewport camera focus preloaded.</summary>
+        public int PreloadHexMargin = 6;
+
+        // ---------------- River Network & Bridges (Pass 1 Part A2) ----------------
+        /// <summary>TUNABLE GUESS: minimum terrain elevation for high-altitude river headwaters.</summary>
+        public int RiverSourceMinElevation = 6;
+        /// <summary>TUNABLE GUESS: minimum hex spacing between river source springs.</summary>
+        public int RiverSourceMinSpacing = 10;
+        /// <summary>TUNABLE GUESS: upstream tributary flow count needed for a wide river visual/channel.</summary>
+        public int RiverWideFlowThreshold = 3;
+        /// <summary>TUNABLE GUESS: minimum accumulated flow for a river hex to be navigable by naval craft.</summary>
+        public int RiverNavalMinFlow = 2;
+        /// <summary>TUNABLE GUESS: maximum flow allowed on natural shallow ford crossings.</summary>
+        public int RiverFordMaxFlow = 2;
+        /// <summary>TUNABLE GUESS: step interval along shallow rivers for placing natural crossable fords.</summary>
+        public int RiverFordSpacing = 7;
+        /// <summary>TUNABLE GUESS: Wood cost for Builder/Engineer to construct a 1-hex Bridge.</summary>
+        public int BridgeWoodCost = 20;
+        /// <summary>TUNABLE GUESS: Stone cost for Builder/Engineer to construct a 1-hex Bridge.</summary>
+        public int BridgeStoneCost = 30;
+        /// <summary>TUNABLE GUESS: Turns required to build a Bridge across a river or dry ravine.</summary>
+        public int BridgeBuildTurns = 1;
+
+        // ---------------- Jet Streams Directional Speed (Pass 1 Part D2 & D3) ----------------
+        /// <summary>TUNABLE GUESS: aircraft speed multiplier when aligned directly downwind inside a jet stream.</summary>
+        public float JetAlignedMultiplier = 2.0f;
+        /// <summary>TUNABLE GUESS: hex speed penalty when flying perpendicular across a jet stream.</summary>
+        public float JetPerpendicularPenalty = 0.5f;
+        /// <summary>TUNABLE GUESS: hex speed penalty when flying directly against a jet stream.</summary>
+        public float JetOpposedPenalty = 1.0f;
+        /// <summary>TUNABLE GUESS: lateral displacement strength in metres when bending jet streams around cloud density.</summary>
+        public float JetCloudBendStrength = 2.6f;
+
+        // ---------------- Weather Fronts (Pass 1 Part E1-E3) ----------------
+        /// <summary>TUNABLE GUESS: fixed semi-major radius of an oval weather front in hexes.</summary>
+        public float WeatherFrontMajorRadiusHex = 6.5f;
+        /// <summary>TUNABLE GUESS: fixed semi-minor radius of an oval weather front in hexes.</summary>
+        public float WeatherFrontMinorRadiusHex = 4.5f;
+        /// <summary>TUNABLE GUESS: downwind drift distance of each weather front per turn (hexes).</summary>
+        public float WeatherFrontDriftHexesPerTurn = 2.0f;
+        /// <summary>TUNABLE GUESS: standard lifespan in turns of a spawned weather front before dissipation.</summary>
+        public int WeatherFrontDurationTurns = 5;
+        /// <summary>TUNABLE GUESS: short violent lifespan in turns for Hail fronts.</summary>
+        public int HailFrontDurationTurns = 2;
+        /// <summary>TUNABLE GUESS: lightning damage dealt to exposed units in active Thunderstorm fronts.</summary>
+        public int ThunderstormLightningDamage = 3;
+        /// <summary>TUNABLE GUESS: per-turn probability a unit inside a Thunderstorm front takes a lightning strike.</summary>
+        public float ThunderstormStrikeChance = 0.25f;
+        /// <summary>TUNABLE GUESS: hail damage per turn to exposed infantry inside a Hail front.</summary>
+        public int HailInfantryDamage = 2;
+        /// <summary>TUNABLE GUESS: hail damage per turn to light vehicles inside a Hail front.</summary>
+        public int HailLightVehicleDamage = 1;
+        /// <summary>TUNABLE GUESS: hail damage per turn to aircraft inside a Hail front.</summary>
+        public int HailAirDamage = 1;
+        /// <summary>TUNABLE GUESS: heatwave HP damage per turn to infantry not adjacent to water or forest/shade.</summary>
+        public int HeatwaveInfantryDamage = 1;
+        /// <summary>TUNABLE GUESS: radius in hexes around active Volcano/Lava tiles where Ash Fall fronts can form.</summary>
+        public int AshFallVolcanoRadius = 8;
+        /// <summary>TUNABLE GUESS: range multiplier applied to snipers/artillery standing inside Fog fronts.</summary>
+        public float FogLongRangeMultiplier = 0.55f;
+
+        // ---------------- Pass 2 UI / Unit Control Timings (Part F) ----------------
+        /// <summary>TUNABLE GUESS: screen pixel drag threshold before left-click becomes box-selection.</summary>
+        public float BoxDragThresholdPx = 8f;
+        /// <summary>TUNABLE GUESS: max seconds between clicks to trigger on-screen unit-type double-click selection.</summary>
+        public float DoubleClickWindowSeconds = 0.35f;
+        /// <summary>TUNABLE GUESS: camera jump smoothing rate when cycling walkthrough units or clicking minimap.</summary>
+        public float CameraJumpSpeed = 8.5f;
+        /// <summary>TUNABLE GUESS: world hit radius in metres when clicking or hovering persistent order markers.</summary>
+        public float OrderMarkerHoverRadius = 0.95f;
     }
 }

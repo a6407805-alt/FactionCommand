@@ -71,12 +71,33 @@ namespace FactionCommand.World
                 return true;
             }
 
-            // Air units fly straight over ground terrain (weaving through clouds/wind);
+            // Air units fly straight over ground terrain (checking Blizzard grounding + Jet Stream directional budget);
             // Space units now A* pathfind around Orbital Satellites & Asteroids!
             if (unit.Profile.domainLayer == UnitDomainLayer.Air)
             {
+                WeatherAndWindSystem wxAir = WeatherAndWindSystem.Instance;
+                if (wxAir != null && wxAir.IsActive && WeatherFrontField.GroundsAircraft(wxAir.GetFrontAt(unit.AnchorHex.x, unit.AnchorHex.y)))
+                {
+                    reason = "GROUNDED BY BLIZZARD: AIRCRAFT CANNOT TAKE OFF";
+                    return false;
+                }
+                float airBudget = unit.EffectiveMoveHexes;
+                if (wxAir != null && wxAir.IsActive && wxAir.JetStream != null)
+                {
+                    Vector3 sPos = HexMath.HexToWorld(start.x, start.y, 0f);
+                    Vector3 dPos = HexMath.HexToWorld(dest.x, dest.y, 0f);
+                    SimVec3 heading = TurnUnitAdapter.ToSim(dPos - sPos);
+                    airBudget = wxAir.JetStream.AircraftMoveBudget(airBudget, sPos.x, sPos.z, heading, FactionCommandBalanceConfig.Active);
+                }
+                int airDist = HexMath.HexDistance(start, dest);
+                int maxAir = Mathf.Max(2, Mathf.RoundToInt(airBudget));
+                if (airDist > maxAir)
+                {
+                    reason = $"TOO FAR ({airDist} HEXES — AIR RANGE {maxAir} HEXES WITH CURRENT WIND)";
+                    return false;
+                }
                 path = new List<Vector2Int> { dest };
-                reason = "AIR FLIGHT PATH (CLOUD ALTITUDE)";
+                reason = $"AIR FLIGHT PATH ({airDist}/{maxAir} HEXES)";
                 return true;
             }
 
@@ -132,20 +153,23 @@ namespace FactionCommand.World
                 {
                     Vector2Int nb = cur + HexMath.AxialDirections[d];
                     if (closed.Contains(nb)) continue;
+                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(nb.x, nb.y)) continue;
                     if (HexMath.HexDistance(start, nb) > distLimit + 4) continue;
 
                     HexTileData nbTile = HexMath.SampleTile(seed, preset, nb.x, nb.y);
+                    BiomeSpec bSpec = BiomeRules.GetSpec((int)nbTile.Biome);
 
                     // Enforce unit traversal & slope climbing limitations!
                     if (unit.Profile.domainLayer == UnitDomainLayer.Ground)
                     {
                         if (nbTile.IsImpassableForGround) continue;
-                        if (unit.Profile.unitClass == UnitClass.Tank && nbTile.HasForest) continue;
+                        if (unit.Profile.unitClass == UnitClass.Tank && (nbTile.HasForest || bSpec.blocksHeavyVehicles)) continue;
                         if (Mathf.Abs(nbTile.Elevation - curTile.Elevation) > maxClimb) continue;
                     }
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Naval)
                     {
-                        if (!nbTile.IsWaterNavigable) continue;
+                        bool icebreaker = unit.Profile.rosterId != null && unit.Profile.rosterId.Contains("icebreaker");
+                        if (!nbTile.IsWaterNavigable && !(bSpec.requiresIcebreakerForNaval && icebreaker)) continue;
                     }
                     else if (unit.Profile.domainLayer == UnitDomainLayer.Subterranean)
                     {
@@ -162,7 +186,10 @@ namespace FactionCommand.World
                         continue;
 
                     float stepCost = nbTile.IsRampPass ? 0.85f
-                                   : (nbTile.Biome == HexBiome.Swamp || nbTile.Biome == HexBiome.SandDune ? 1.35f : 1.0f);
+                                   : (unit.Profile.unitClass == UnitClass.Infantry ? bSpec.infantryMoveCost : bSpec.groundMoveCost);
+                    WeatherAndWindSystem wx = WeatherAndWindSystem.Instance;
+                    if (unit.Profile.domainLayer == UnitDomainLayer.Ground && wx != null && wx.IsActive)
+                        stepCost += WeatherFrontField.GroundMovePenalty(wx.GetFrontAt(nb.x, nb.y));
                     if (unit.Profile.domainLayer == UnitDomainLayer.Ground && nbTile.RoadTier > 0)
                         stepCost = RoadNetworkRules.MovementStepCost((RoadTier)nbTile.RoadTier, FactionCommandBalanceConfig.Active);
                     if (unit.Profile.domainLayer == UnitDomainLayer.Space && HexMath.SampleOrbitalObstacle(seed, nb.x, nb.y) == OrbitalObstacleType.SpaceJunk)
@@ -272,21 +299,28 @@ namespace FactionCommand.World
             for (int i = 0; i < footprint.Count; i++)
             {
                 Vector2Int c = footprint[i];
-                HexTileData tile = HexMath.SampleTile(seed, preset, c.x, c.y);
-
-                // Ground units cannot enter water, deep ocean, ravines, lava, volcanoes, or sheer Lv 9+ peaks
-                if (layer == UnitDomainLayer.Ground && tile.IsImpassableForGround)
+                if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(c.x, c.y))
                 {
-                    reason = $"BLOCKED: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation}) AT ({c.x},{c.y}) IS IMPASSABLE FOR GROUND";
+                    reason = $"BLOCKED BY MAP BORDER WALL AT ({c.x},{c.y})";
+                    return false;
+                }
+                HexTileData tile = HexMath.SampleTile(seed, preset, c.x, c.y);
+                BiomeSpec spec = BiomeRules.GetSpec((int)tile.Biome);
+
+                // Ground units cannot enter water, deep ocean, lakes, unbridged rivers without fords, lava, or volcanoes
+                if (layer == UnitDomainLayer.Ground && (tile.IsImpassableForGround || (unit.Profile.unitClass == UnitClass.Tank && spec.blocksHeavyVehicles)))
+                {
+                    reason = $"BLOCKED: {tile.Biome.ToString().ToUpperInvariant()} (LV {tile.Elevation}) AT ({c.x},{c.y}) IS IMPASSABLE FOR {unit.Profile.unitClass.ToString().ToUpperInvariant()}";
                     return false;
                 }
 
-                // Naval units require Water or Deep Ocean (blocked by land or Winter Frozen Ice!)
-                if (layer == UnitDomainLayer.Naval && !tile.IsWaterNavigable)
+                // Naval units require navigable water (Water, Deep Ocean, Lake, Coral Shallows, deep River), or Icebreaker on Glacier/FrozenIce
+                bool icebreaker = unit.Profile.rosterId != null && unit.Profile.rosterId.Contains("icebreaker");
+                if (layer == UnitDomainLayer.Naval && !tile.IsWaterNavigable && !(spec.requiresIcebreakerForNaval && icebreaker))
                 {
-                    reason = tile.Biome == HexBiome.FrozenIce
-                        ? $"BLOCKED: WINTER ICE AT ({c.x},{c.y}) BLOCKS NAVAL VESSEL — WAIT FOR THAW OR USE DEEP OCEAN"
-                        : $"BLOCKED: NAVAL VESSEL REQUIRES WATER / DEEP OCEAN AT ({c.x},{c.y})";
+                    reason = tile.Biome == HexBiome.FrozenIce || tile.Biome == HexBiome.Glacier
+                        ? $"BLOCKED: ICE AT ({c.x},{c.y}) REQUIRES ICEBREAKER VESSEL OR OPEN WATER"
+                        : $"BLOCKED: NAVAL VESSEL REQUIRES WATER / LAKE / DEEP RIVER AT ({c.x},{c.y})";
                     return false;
                 }
 

@@ -23,10 +23,13 @@ namespace FactionCommand.Core
         public static readonly int[] FrameCaps = { 30, 60, 90, 120, 144, 165, 240, 0 };
         public static readonly string[] CombatRulesNames = { "DETERMINISTIC MATH", "CLASSIC DICE ROLLS" };
         public static readonly int[] PlanningTimerOptions = { 0, 60, 90, 120 }; // 0 = OFF
+        public static readonly string[] MapSizeNames = { "SMALL (61x61)", "MEDIUM (101x101)", "LARGE (151x151)" };
 
         public static int CombatRulesMode = 1;       // 0 = Deterministic Tactical Math, 1 = Classic Stat/Dice Rolls (Two-Roll Hit + Scatter)
         public static bool StartWithBasicInfantry = true; // Spawn 2 Assault Rifle infantry at match start alongside Command HQ + Builder
         public static int PlanningTimerIndex = 0;    // 0 = OFF, 1 = 60s, 2 = 90s, 3 = 120s
+        public static int MapSizeIndex = 0;          // 0 = Small, 1 = Medium, 2 = Large
+        public static FactionCommand.Turns.MapSizePreset ActiveMapSize => (FactionCommand.Turns.MapSizePreset)Mathf.Clamp(MapSizeIndex, 0, 2);
         public static int PlanningTimerSeconds => PlanningTimerOptions[Mathf.Clamp(PlanningTimerIndex, 0, PlanningTimerOptions.Length - 1)];
 
         public static float MasterVolume = 1f;
@@ -77,6 +80,7 @@ namespace FactionCommand.Core
             CombatRulesMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "CombatRules", 1), 0, CombatRulesNames.Length - 1);
             StartWithBasicInfantry = PlayerPrefs.GetInt(Prefix + "StartInfantry", 1) == 1;
             PlanningTimerIndex = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "PlanningTimer", 0), 0, PlanningTimerOptions.Length - 1);
+            MapSizeIndex = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "MapSize", 0), 0, MapSizeNames.Length - 1);
 
             _loaded = true;
         }
@@ -101,6 +105,7 @@ namespace FactionCommand.Core
             PlayerPrefs.SetInt(Prefix + "CombatRules", CombatRulesMode);
             PlayerPrefs.SetInt(Prefix + "StartInfantry", StartWithBasicInfantry ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "PlanningTimer", PlanningTimerIndex);
+            PlayerPrefs.SetInt(Prefix + "MapSize", MapSizeIndex);
             PlayerPrefs.Save();
         }
 

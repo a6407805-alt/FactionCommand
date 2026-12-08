@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using FactionCommand.Core;
 using FactionCommand.Factions;
+using FactionCommand.Turns;
 
 namespace FactionCommand.World
 {
@@ -20,7 +22,32 @@ namespace FactionCommand.World
         Badlands = 10,
         Volcano = 11,
         LavaFlow = 12,
-        FrozenIce = 13
+        FrozenIce = 13,
+        // Appended Part B biomes (14..37 — append-only for network serialization)
+        Meadow = 14,
+        Hills = 15,
+        PineForest = 16,
+        Desert = 17,
+        Savanna = 18,
+        River = 19,
+        Lake = 20,
+        Marsh = 21,
+        CoastBeach = 22,
+        Mangrove = 23,
+        SnowPlains = 24,
+        Tundra = 25,
+        Taiga = 26,
+        Glacier = 27,
+        FrozenLake = 28,
+        Mountain = 29,
+        VolcanicSlope = 30,
+        Jungle = 31,
+        TropicalBeach = 32,
+        CoralShallows = 33,
+        Ruins = 34,
+        BattlefieldScar = 35,
+        CrystalField = 36,
+        Farmland = 37
     }
 
     public enum WorldSeason
@@ -110,6 +137,8 @@ namespace FactionCommand.World
         public DeployableCoverType CoverOverride;
         public bool HasRoadOverride;
         public int RoadTier; // 0 = None, 1 = Stone/Dirt Road, 2 = Paved Highway, 3 = Damaged
+        public bool HasBridgeOverride;
+        public bool HasBridge;
     }
 
     public struct HexTileData
@@ -132,18 +161,35 @@ namespace FactionCommand.World
         public bool HasTunnelMound; // Underground burrowing trail marker
         public bool IsRampPass;     // Carved gradual access ramp up a mountain or down into a ravine
         public int RoadTier;        // 0=None, 1=Dirt/Stone Road, 2=Paved Highway, 3=Damaged
+        public int RiverFlow;       // Accumulated upstream flow count (>0 if River)
+        public int RiverFlowDir;    // Axial direction 0..5 of downstream flow (-1 = mouth)
+        public bool IsFord;         // Shallow crossable river hex
+        public bool HasBridge;      // Built Bridge structure spanning this River/Ravine hex
         public int TreeVariant;
 
-        public float TopY => (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.FrozenIce)
-            ? 0.14f
-            : (Elevation < 0 ? Elevation * HexMath.StepHeight : (Elevation == 0 ? 0.14f : Elevation * HexMath.StepHeight));
+        public float TopY
+        {
+            get
+            {
+                if (Biome == HexBiome.River)
+                    return Elevation <= 1 ? HexMath.WaterSurfaceY + 0.04f : Mathf.Max(HexMath.WaterSurfaceY + 0.04f, Elevation * HexMath.StepHeight - 0.16f);
+                if (Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Lake ||
+                    Biome == HexBiome.CoralShallows || Biome == HexBiome.FrozenIce || Biome == HexBiome.FrozenLake || Biome == HexBiome.Glacier)
+                    return HexMath.WaterSurfaceY;
+                if (Elevation < 0) return Elevation * HexMath.StepHeight;
+                return Mathf.Max(1, Elevation) * HexMath.StepHeight;
+            }
+        }
 
         public bool HasCoverTerrain => TerrainProp != HexTerrainProp.None || CoverType != DeployableCoverType.None || HasBuilding;
-        public bool IsWaterNavigable => Biome == HexBiome.Water || Biome == HexBiome.DeepOcean;
+        public bool IsWaterNavigable =>
+            Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Lake ||
+            Biome == HexBiome.CoralShallows || (Biome == HexBiome.River && RiverFlow >= FactionCommandBalanceConfig.Active.RiverNavalMinFlow);
         public bool IsLavaHazard => Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
         public bool IsImpassableForGround =>
-            Biome == HexBiome.Water || Biome == HexBiome.DeepOcean ||
-            Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
+            Biome == HexBiome.Water || Biome == HexBiome.DeepOcean || Biome == HexBiome.Lake || Biome == HexBiome.CoralShallows ||
+            Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano ||
+            (Biome == HexBiome.River && !IsFord && !HasBridge);
         public bool IsImpassableForUnderground =>
             Biome == HexBiome.DeepOcean || Biome == HexBiome.LavaFlow || Biome == HexBiome.Volcano;
 
@@ -173,10 +219,15 @@ namespace FactionCommand.World
             {
                 if (Biome == HexBiome.Volcano)   return "ACTIVE VOLCANO CALDERA (LETHAL LAVA HAZARD)";
                 if (Biome == HexBiome.LavaFlow)  return "SPREADING MOLTEN LAVA (LETHAL HAZARD)";
-                if (Biome == HexBiome.Ravine)    return IsRampPass ? "RAVINE ACCESS RAMP (GROUND TRAVERSABLE)" : "DEEP RAVINE FLOOR (ENTER VIA RAMP)";
+                if (Biome == HexBiome.River)     return HasBridge ? "BRIDGED RIVER (GROUND TRAVERSABLE)" : (IsFord ? "RIVER FORD (SHALLOW GROUND CROSSING)" : (RiverFlow >= FactionCommandBalanceConfig.Active.RiverNavalMinFlow ? "DEEP FLOWING RIVER (NAVAL · BUILD BRIDGE)" : "FLOWING RIVER (BUILD BRIDGE TO CROSS)"));
+                if (Biome == HexBiome.Ravine)    return HasBridge ? "BRIDGED RAVINE (GROUND TRAVERSABLE)" : (IsRampPass ? "RAVINE ACCESS RAMP (GROUND TRAVERSABLE)" : "DEEP RAVINE FLOOR (ENTER VIA RAMP OR BRIDGE)");
                 if (Biome == HexBiome.DeepOcean) return "DEEP OCEAN (NAVAL/AIR/SPACE)";
                 if (Biome == HexBiome.Water)     return "COASTAL WATER (NAVAL/AIR/SPACE)";
-                if (Biome == HexBiome.FrozenIce) return "WINTER FROZEN ICE (GROUND CROSSABLE)";
+                if (Biome == HexBiome.Lake)      return "INLAND LAKE (NAVAL/AIR/SPACE)";
+                if (Biome == HexBiome.CoralShallows) return "CORAL SHALLOWS (NAVAL HULL HAZARD)";
+                if (Biome == HexBiome.FrozenIce) return "WINTER FROZEN ICE (GROUND · ICEBREAKER ONLY NAVAL)";
+                if (Biome == HexBiome.FrozenLake)return "FROZEN LAKE (GROUND SHORTCUT · CRACKS UNDER HEAVY)";
+                if (Biome == HexBiome.Glacier)   return "GLACIER ICE FIELD (-1 MOVE · ICEBREAKER NAVAL)";
                 if (IsRampPass)                  return "SWITCHBACK RAMP (ALL GROUND UNITS CAN CLIMB)";
                 if (Elevation >= 10)             return "HIGH ALPINE SUMMIT (+2 VISION · CLIMB VIA RAMP)";
                 if (HasBuilding)
@@ -186,13 +237,20 @@ namespace FactionCommand.World
                 }
                 if (CoverType != DeployableCoverType.None)
                     return $"DEPLOYABLE COVER — {HexMath.CoverTypeLabel(CoverType)} (+2 SAVE)";
-                if (HasForest)                   return "DENSE COVER (+1 SAVE · OBSCURING)";
+                if (HasForest)                   return Biome == HexBiome.PineForest || Biome == HexBiome.Jungle ? "DENSE CANOPY (+2 COVER · BLOCKS SIGHT)" : "DENSE COVER (+1 SAVE · OBSCURING)";
                 if (HasBoulder)                  return "HARD COVER (+1 SAVE)";
-                if (Biome == HexBiome.Swamp)     return "SWAMP MARSH (-1 MOVE · CONCEALMENT)";
-                if (Biome == HexBiome.Badlands)  return "BADLANDS MESA (ROUGH TERRAIN)";
-                if (Biome == HexBiome.SandDune)  return "SHIFTING DUNE CREST (-1 MOVE · LIGHT COVER)";
+                if (Biome == HexBiome.Mangrove)  return "MANGROVE THICKET (BLOCKS HEAVY ARMOR & SHIPS)";
+                if (Biome == HexBiome.Swamp)     return "SWAMP MARSH (HEAVY SLOW · CONCEALMENT)";
+                if (Biome == HexBiome.Marsh)     return "WET MARSH (SLOWS MOVEMENT · +1 COVER)";
+                if (Biome == HexBiome.Badlands)  return "BADLANDS MESA (ROUGH TERRAIN · STONE)";
+                if (Biome == HexBiome.SandDune)  return "SHIFTING DUNE CREST (SLOW · BLOCKS SIGHT)";
+                if (Biome == HexBiome.Ruins)     return "ANCIENT RUINS (+2 HEAVY COVER · URBAN COMBAT)";
+                if (Biome == HexBiome.BattlefieldScar) return "BATTLEFIELD SCAR (SCORCHED CRATER GROUND)";
+                if (Biome == HexBiome.CrystalField)    return "CRYSTAL FIELD (HIGH-VALUE GOLD VEIN)";
+                if (Biome == HexBiome.Farmland)        return "FERTILE FARMLAND (2x PRODUCTION YIELD)";
+                if (Biome == HexBiome.VolcanicSlope)   return "VOLCANIC SLOPE (HEAT HAZARD · STONE)";
                 if (Elevation >= 4)              return "HIGH GROUND (+1 TO HIT · +1 VISION)";
-                return "OPEN GROUND";
+                return BiomeRules.GetSpec((int)Biome).name;
             }
         }
     }
@@ -205,10 +263,54 @@ namespace FactionCommand.World
     {
         public const float HexRadius = 1.0f;
         public const float StepHeight = 0.62f; // Bold dramatic verticality (Lv 18 mountain = 11.2m tall, Lv -8 ravine = -5.0m deep!)
+        public const float WaterSurfaceY = 0.14f;
         public const int ChunkSize = 10; // 10x10 hexes per streamed chunk
         public const float AirLayerAltitude = 10.6f;        // Exact altitude of Air units, Per-Tile Clouds, and Wind Currents!
         public const float OrbitalLayerAltitude = 28.0f;    // High Orbital layer WAY above Air & Mountains!
         public const float UndergroundTileDepthUnit = 1.65f;// One tile worth of depth underground (-1 TILE = -1.65m sub-surface)
+
+        public static MapBounds ActiveMapBounds { get; private set; }
+        public static RiverNetworkData ActiveRiverNetwork { get; private set; }
+        public static readonly List<HexKey> VolcanoHexes = new List<HexKey>();
+
+        public static void ConfigureFixedMap(long seed, WorldBiomePreset preset, MapSizePreset size)
+        {
+            ActiveMapBounds = MapBounds.ForPreset(size, FactionCommandBalanceConfig.Active);
+            _baseTileCache.Clear();
+            _tileCache.Clear();
+            VolcanoHexes.Clear();
+            _cacheSeed = seed;
+            _cachePreset = preset;
+            _cacheSeason = ActiveSeason;
+
+            // Sample base elevation without rivers first so RiverNetworkRules traces downhill deterministically
+            ActiveRiverNetwork = null;
+            int step = ActiveMapBounds.WidthHexes > 110 ? 2 : 1;
+            for (int r = ActiveMapBounds.minR; r <= ActiveMapBounds.maxR; r += step)
+            {
+                for (int col = ActiveMapBounds.minCol; col <= ActiveMapBounds.maxCol; col += step)
+                {
+                    MapBounds.OffsetToAxial(col, r, out int q, out int row);
+                    EvaluateBaseTile(seed, preset, q, row, out _, out HexBiome b, out _, out _);
+                    if (b == HexBiome.Volcano || b == HexBiome.LavaFlow)
+                        VolcanoHexes.Add(new HexKey(q, row));
+                }
+            }
+
+            ActiveRiverNetwork = RiverNetworkRules.Generate(
+                seed,
+                ActiveMapBounds,
+                h => { EvaluateBaseTile(seed, preset, h.q, h.r, out int el, out _, out _, out _); return el; },
+                h =>
+                {
+                    EvaluateBaseTile(seed, preset, h.q, h.r, out _, out HexBiome bb, out _, out _);
+                    return bb == HexBiome.Water || bb == HexBiome.DeepOcean || bb == HexBiome.Lake || bb == HexBiome.CoralShallows || bb == HexBiome.FrozenLake;
+                },
+                FactionCommandBalanceConfig.Active);
+
+            // Clear base cache so river tiles resolve cleanly via SampleTile
+            _tileCache.Clear();
+        }
 
         private static readonly float Sqrt3 = Mathf.Sqrt(3f);
 
@@ -311,6 +413,15 @@ namespace FactionCommand.World
             Mutations.TryGetValue(hex, out HexTileMutation cur);
             cur.HasRoadOverride = true;
             cur.RoadTier = Mathf.Clamp(roadTier, 0, 3);
+            Mutations[hex] = cur;
+            InvalidateCachedTile(hex);
+        }
+
+        public static void StampBridge(Vector2Int hex, bool hasBridge = true)
+        {
+            Mutations.TryGetValue(hex, out HexTileMutation cur);
+            cur.HasBridgeOverride = true;
+            cur.HasBridge = hasBridge;
             Mutations[hex] = cur;
             InvalidateCachedTile(hex);
         }
@@ -720,7 +831,8 @@ namespace FactionCommand.World
 
         private static void EvaluateSmoothTerrainField(long seed, WorldBiomePreset preset, int q, int r, Vector3 wp,
             out float elevF, out float moisture, out float temp, out float duneWave,
-            out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay)
+            out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out bool isRampPass, out bool isShowcaseBay,
+            out bool inRavineBand)
         {
             // Broad, gentle topographic frequency so hills, mountains & canyons step smoothly ±1 stacked tile per hex (ZERO sheer pits!)
             float nx = wp.x * 0.017f;
@@ -819,7 +931,8 @@ namespace FactionCommand.World
 
             // Wide gradual terraced Canyon Ravine to the west — descends smoothly Lv 2 -> 1 -> 0 -> -1 -> -2 -> -3 -> -4 (NEVER a black pit!)
             isRavine = false;
-            if (!inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f)
+            inRavineBand = !inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f;
+            if (inRavineBand)
             {
                 float depth01 = 1f - SmoothStep01(0.010f, ravineWidth, faultDist);
                 float targetDepth = Mathf.Lerp(-4.0f, -1.2f, rampStrength * 0.65f);
@@ -860,8 +973,11 @@ namespace FactionCommand.World
             Vector3 wp = HexToWorld(q, r);
             EvaluateSmoothTerrainField(seed, preset, q, r, wp,
                 out float elevF, out moisture, out float temp, out float duneWave,
-                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out isRampPass, out bool isShowcaseBay);
+                out bool isRavine, out bool isVolcanoCenter, out bool isVolcanoSlope, out isRampPass, out bool isShowcaseBay,
+                out bool inRavineBand);
 
+            // Neighbours that are open water (raw field), used to drop stray one-hex puddles and slivers.
+            int wetNeighbours = 0;
             if (!isShowcaseBay && !isVolcanoCenter)
             {
                 float sum = elevF * 2.5f;
@@ -869,8 +985,9 @@ namespace FactionCommand.World
                 {
                     Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
                     EvaluateSmoothTerrainField(seed, preset, nb.x, nb.y, HexToWorld(nb.x, nb.y),
-                        out float nElev, out _, out _, out _, out _, out _, out _, out _, out _);
+                        out float nElev, out _, out _, out _, out _, out _, out _, out _, out _, out bool nBand);
                     sum += nElev;
+                    if (nElev < WaterLevelField && !nBand) wetNeighbours++;
                 }
                 elevF = sum / 8.5f;
             }
@@ -888,43 +1005,108 @@ namespace FactionCommand.World
             else if (isVolcanoSlope)
             {
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 5, 17);
-                biome = (Hash01(seed, q, r, 887u) > 0.56f && !isRampPass) ? HexBiome.LavaFlow : HexBiome.Highland;
+                biome = (Hash01(seed, q, r, 887u) > 0.54f && !isRampPass) ? HexBiome.LavaFlow : HexBiome.VolcanicSlope;
             }
-            else if (isRavine)
+            else if (isRavine || (inRavineBand && elevF < -0.35f))
             {
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), -8, -1);
                 biome = HexBiome.Ravine;
+            }
+            else if (elevF < WaterLevelField && (inRavineBand || wetNeighbours < MinWaterNeighbours))
+            {
+                // Inland Lake depressions or coastal/arid transition without stray sea-level slivers along canyon walls
+                if (!inRavineBand && wetNeighbours == 1 && elevF < -0.15f && temp > 0.25f)
+                {
+                    elevation = 0;
+                    biome = (temp < 0.34f || preset == WorldBiomePreset.FrozenPeaks) ? HexBiome.FrozenLake : HexBiome.Lake;
+                }
+                else
+                {
+                    elevation = 1;
+                    if (inRavineBand) biome = HexBiome.Badlands;
+                    else if (moisture > 0.66f && temp > 0.34f) biome = HexBiome.Marsh;
+                    else biome = temp > 0.60f ? HexBiome.TropicalBeach : HexBiome.CoastBeach;
+                }
             }
             else if (elevF < -0.9f)
             {
                 elevation = 0;
                 biome = HexBiome.DeepOcean;
             }
-            else if (elevF < 0.35f)
+            else if (elevF < WaterLevelField)
             {
                 elevation = 0;
-                biome = HexBiome.Water;
+                if (temp > 0.68f && elevF > -0.18f)
+                    biome = HexBiome.CoralShallows;
+                else
+                    biome = HexBiome.Water;
             }
             else
             {
                 elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 1, 20);
-                if (elevation >= 11 || (elevation >= 8 && (temp < 0.45f || preset == WorldBiomePreset.FrozenPeaks)))
-                    biome = HexBiome.SnowPeak;
-                else if (elevation >= 6)
-                    biome = (temp > 0.65f && moisture < 0.42f && elevation <= 9) ? HexBiome.Badlands : HexBiome.Highland;
-                else if (moisture > 0.66f && elevation <= 2 && temp > 0.34f)
-                    biome = HexBiome.Swamp;
-                else if (temp > 0.64f && moisture < 0.42f && elevation >= 3)
-                    biome = HexBiome.Badlands;
-                else if (moisture < 0.37f || preset == WorldBiomePreset.DesertCanyon)
+                float subRoll = Hash01(seed, q, r, 1511u);
+                if (elevation >= 12 || (elevation >= 8 && (temp < 0.45f || preset == WorldBiomePreset.FrozenPeaks)))
+                {
+                    biome = (temp < 0.28f && elevation >= 9 && subRoll > 0.62f) ? HexBiome.Glacier : HexBiome.SnowPeak;
+                }
+                else if (elevation >= 8)
+                {
+                    biome = (temp > 0.66f && moisture < 0.42f) ? HexBiome.Badlands : HexBiome.Mountain;
+                }
+                else if (elevation >= 5)
+                {
+                    if (temp > 0.65f && moisture < 0.42f) biome = HexBiome.Badlands;
+                    else if (subRoll < 0.04f && moisture < 0.48f) biome = HexBiome.CrystalField;
+                    else biome = HexBiome.Highland;
+                }
+                else if (temp < 0.34f || preset == WorldBiomePreset.FrozenPeaks)
+                {
+                    if (elevation >= 2 && moisture < 0.44f) biome = HexBiome.Tundra;
+                    else if (moisture > 0.60f) biome = HexBiome.Taiga;
+                    else if (temp < 0.22f && subRoll > 0.72f) biome = HexBiome.Glacier;
+                    else biome = HexBiome.SnowPlains;
+                }
+                else if (moisture > 0.72f && elevation <= 2)
+                {
+                    if (temp > 0.68f && elevation == 1) biome = HexBiome.Mangrove;
+                    else if (subRoll < 0.45f) biome = HexBiome.Swamp;
+                    else biome = HexBiome.Marsh;
+                }
+                else if (temp > 0.66f && moisture > 0.56f && elevation <= 4)
+                {
+                    biome = HexBiome.Jungle;
+                }
+                else if (moisture < 0.36f || preset == WorldBiomePreset.DesertCanyon)
                 {
                     if (elevation <= 5) elevation = Mathf.Clamp(elevation + Mathf.RoundToInt((duneWave - 0.4f) * 2f), 1, 6);
-                    biome = duneWave > 0.52f ? HexBiome.SandDune : HexBiome.Sand;
+                    if (duneWave > 0.56f) biome = HexBiome.SandDune;
+                    else if (temp > 0.56f) biome = HexBiome.Desert;
+                    else biome = HexBiome.Sand;
                 }
-                else if (elevation == 1 && moisture < 0.50f)
-                    biome = HexBiome.Sand;
+                else if (temp > 0.56f && moisture < 0.46f)
+                {
+                    biome = HexBiome.Savanna;
+                }
+                else if (elevation == 1 && moisture < 0.54f)
+                {
+                    biome = temp > 0.62f ? HexBiome.TropicalBeach : HexBiome.CoastBeach;
+                }
+                else if (elevation >= 3)
+                {
+                    biome = subRoll < 0.03f ? HexBiome.CrystalField : HexBiome.Hills;
+                }
                 else
-                    biome = HexBiome.Grass;
+                {
+                    float distOrig = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
+                    if (distOrig > 4f && distOrig < 15f && moisture > 0.48f && subRoll < 0.16f && !isRampPass)
+                        biome = HexBiome.Farmland;
+                    else if (subRoll < 0.06f && distOrig > 5f)
+                        biome = HexBiome.Ruins;
+                    else if (moisture > 0.53f && subRoll > 0.55f)
+                        biome = HexBiome.Meadow;
+                    else
+                        biome = HexBiome.Grass;
+                }
             }
 
             if (_baseTileCache.Count > 24000) _baseTileCache.Clear();
@@ -937,12 +1119,16 @@ namespace FactionCommand.World
             };
         }
 
+        /// <summary>Raw terrain-field value below which a hex is open water.</summary>
+        private const float WaterLevelField = 0.35f;
+        /// <summary>A water hex needs at least this many water neighbours, or it becomes shore (no 1-hex puddles).</summary>
+        private const int MinWaterNeighbours = 2;
+
         private static bool IsBuildableFoundation(HexBiome biome, int elev, bool isRampPass)
         {
             if (isRampPass) return false;
             if (elev < 1 || elev > 8) return false;
-            return biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
-                   biome != HexBiome.Ravine && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
+            return BiomeRules.GetSpec((int)biome).isBuildable;
         }
 
         /// <summary>
@@ -1074,6 +1260,20 @@ namespace FactionCommand.World
             Vector3 wp = HexToWorld(q, r);
             EvaluateBaseTile(seed, preset, q, r, out int elevation, out HexBiome biome, out float moisture, out bool isRampPass);
 
+            // Part A2: Apply seeded flowing river channel (ties into valley/ravine routes)
+            int riverFlow = 0;
+            int riverFlowDir = -1;
+            bool isFord = false;
+            if (ActiveRiverNetwork != null && ActiveRiverNetwork.TryGetTile(q, r, out RiverTileInfo rInfo)
+                && biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow)
+            {
+                biome = HexBiome.River;
+                elevation = Mathf.Max(1, rInfo.elevation);
+                riverFlow = rInfo.flow;
+                riverFlowDir = rInfo.flowDirIndex;
+                isFord = rInfo.isFord;
+            }
+
             // Check O(1) 4x4 Building District first — multi-hex buildings level their foundation pad to anchor elevation!
             bool hasForest = false;
             bool hasBoulder = false;
@@ -1086,7 +1286,7 @@ namespace FactionCommand.World
             DeployableCoverType coverType = DeployableCoverType.None;
             HexTerrainProp terrainProp = HexTerrainProp.None;
 
-            if (TrySampleDistrictBuilding(seed, preset, q, r,
+            if (biome != HexBiome.River && TrySampleDistrictBuilding(seed, preset, q, r,
                 out buildingType, out buildingAnchor, out buildingDir, out buildingFootprint, out int padElev))
             {
                 elevation = padElev;
@@ -1095,7 +1295,7 @@ namespace FactionCommand.World
                 terrainProp = HexTerrainProp.RuinedBuilding;
             }
 
-            // Slot 2 Terrain Props: Forests, Biome-Matched Deployable Cover, and Boulders (keep ramps & buildings clear!)
+            // Slot 2 Terrain Props: Forests (Deciduous / Pine / Taiga / Jungle), Biome-Matched Cover, and Boulders (keep ravines, water, rivers & ramps clear!)
             float distOrigin = Mathf.Sqrt(wp.x * wp.x + wp.z * wp.z);
             float nx = wp.x * 0.052f;
             float nz = wp.z * 0.052f;
@@ -1103,27 +1303,36 @@ namespace FactionCommand.World
             float forestNoise = Fbm(seed, nx * 1.9f, nz * 1.9f, 409u, 2);
             bool openPlain = IsOpenPlain(seed, q, r);
 
-            if (!hasBuilding && !isRampPass && (biome == HexBiome.Grass || biome == HexBiome.Swamp) && elevation >= 1 && elevation <= 4)
+            if (!hasBuilding && !isRampPass && biome != HexBiome.River && elevation >= 1 && elevation <= 5)
             {
-                if (!openPlain && moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.24f && distOrigin > 2.2f) // was 0.34
+                if (biome == HexBiome.Taiga || biome == HexBiome.Jungle || biome == HexBiome.Mangrove)
                 {
                     hasForest = true;
-                    biome = HexBiome.Forest;
+                    terrainProp = HexTerrainProp.PineForest;
+                }
+                else if ((biome == HexBiome.Grass || biome == HexBiome.Meadow || biome == HexBiome.Hills || biome == HexBiome.Swamp)
+                    && !openPlain && moisture > 0.42f && forestNoise > 0.48f && propRoll < 0.24f && distOrigin > 2.2f)
+                {
+                    hasForest = true;
+                    biome = (forestNoise > 0.62f || elevation >= 3) ? HexBiome.PineForest : HexBiome.Forest;
                     terrainProp = HexTerrainProp.PineForest;
                 }
             }
 
-            bool canHostProp = !hasBuilding && !isRampPass && biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
-                               biome != HexBiome.Volcano && biome != HexBiome.LavaFlow;
+            // Part A4: Exclude boulders/cover/sandbags on Ravine, Water, DeepOcean, River, Lake, CoralShallows, FrozenLake, Volcano, LavaFlow
+            bool noDebrisBiome = biome == HexBiome.Ravine || biome == HexBiome.River || biome == HexBiome.Lake ||
+                                 biome == HexBiome.Water || biome == HexBiome.DeepOcean || biome == HexBiome.CoralShallows ||
+                                 biome == HexBiome.FrozenLake || biome == HexBiome.Volcano || biome == HexBiome.LavaFlow ||
+                                 biome == HexBiome.Farmland || biome == HexBiome.Ruins;
+            bool canHostProp = !hasBuilding && !isRampPass && !hasForest && !noDebrisBiome && BiomeRules.GetSpec((int)biome).allowRandomRocksAndCover;
             if (terrainProp == HexTerrainProp.None && canHostProp && !openPlain && elevation <= 12 && distOrigin > 1.8f)
             {
-                if (propRoll > 0.93f) // was 0.875
+                if (propRoll > 0.93f)
                 {
-                    // Biome- & Season-matched Deployable Cover (Sandbags, Logs, Snow Pile, Rock Pile, Brick Pile, Sand Pile, Barricade!)
                     coverType = SelectBiomeCover(biome, seed, q, r);
                     terrainProp = HexTerrainProp.DeployableCover;
                 }
-                else if (propRoll > 0.90f && biome != HexBiome.Ravine && elevation <= 8) // was 0.815
+                else if (propRoll > 0.90f && elevation <= 8)
                 {
                     hasBoulder = true;
                     terrainProp = HexTerrainProp.Boulder;
@@ -1142,9 +1351,10 @@ namespace FactionCommand.World
                 else if (q == 0 && r == 2)  { hasBuilding = true; buildingType = HexBuildingType.HouseVilla;     buildingAnchor = new Vector2Int(q, r); buildingFootprint = 1; isBuildingAnchor = true; buildingDir = 2; terrainProp = HexTerrainProp.RuinedBuilding; hasBoulder = false; }
             }
 
-            // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel, Roads & Player-Deployed Cover!
+            // Apply persistent Natural Disaster, Spreading Lava, Artillery, Underground Tunnel, Roads, Bridges & Player Cover!
             bool hasTunnelMound = false;
             int roadTier = 0;
+            bool hasBridge = false;
             if (Mutations.TryGetValue(new Vector2Int(q, r), out HexTileMutation mut))
             {
                 elevation = Mathf.Clamp(elevation + mut.ElevationDelta, -8, 20);
@@ -1169,30 +1379,29 @@ namespace FactionCommand.World
                 }
                 hasTunnelMound = mut.HasTunnelMound;
                 if (mut.HasRoadOverride) roadTier = mut.RoadTier;
+                if (mut.HasBridgeOverride) hasBridge = mut.HasBridge;
             }
 
-            // Apply live 4-Season terraforming (Winter freezes coastal water, drops snowline & snow-covers ground props!)
+            // Apply live 4-Season terraforming (Winter freezes coastal water & lakes, drops snowline!)
             if (ActiveSeason == WorldSeason.Winter)
             {
-                if (biome == HexBiome.Water)
-                    biome = HexBiome.FrozenIce;
-                else if (biome == HexBiome.Highland && elevation >= 5)
-                    biome = HexBiome.SnowPeak;
-                else if (biome == HexBiome.Grass && elevation >= 4 && !hasForest)
-                    biome = HexBiome.SnowPeak;
+                if (biome == HexBiome.Water) biome = HexBiome.FrozenIce;
+                else if (biome == HexBiome.Lake) biome = HexBiome.FrozenLake;
+                else if (biome == HexBiome.Highland && elevation >= 5) biome = HexBiome.SnowPeak;
+                else if ((biome == HexBiome.Grass || biome == HexBiome.Meadow) && elevation >= 4 && !hasForest) biome = HexBiome.SnowPlains;
 
-                // Natural Sand/Rock cover piles in snowed-over hexes morph into Packed Snow Piles in Winter!
-                if (coverType == DeployableCoverType.SandPile && biome == HexBiome.SnowPeak)
+                if (coverType == DeployableCoverType.SandPile && (biome == HexBiome.SnowPeak || biome == HexBiome.SnowPlains))
                     coverType = DeployableCoverType.SnowPile;
             }
             else if (ActiveSeason == WorldSeason.Summer)
             {
-                if (biome == HexBiome.SnowPeak && elevation < 13)
-                    biome = HexBiome.Highland;
+                if (biome == HexBiome.SnowPeak && elevation < 13) biome = HexBiome.Highland;
+                else if (biome == HexBiome.FrozenLake) biome = HexBiome.Lake;
             }
 
             bool hasObjective = false;
-            bool canHostObj = biome != HexBiome.Water && biome != HexBiome.DeepOcean &&
+            bool canHostObj = biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Lake &&
+                              biome != HexBiome.River && biome != HexBiome.CoralShallows &&
                               biome != HexBiome.Volcano && biome != HexBiome.LavaFlow && elevation <= 9 && terrainProp == HexTerrainProp.None;
             if (canHostObj)
             {
@@ -1224,6 +1433,10 @@ namespace FactionCommand.World
                 HasTunnelMound = hasTunnelMound,
                 IsRampPass = isRampPass,
                 RoadTier = roadTier,
+                RiverFlow = riverFlow,
+                RiverFlowDir = riverFlowDir,
+                IsFord = isFord,
+                HasBridge = hasBridge,
                 TreeVariant = (int)(HashHex(seed, q, r, 331u) % 3u)
             };
             if (_tileCache.Count > 24000) _tileCache.Clear();

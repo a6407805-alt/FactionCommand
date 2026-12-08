@@ -126,7 +126,7 @@ namespace FactionCommand.World
                 if (cur.HasBuilding || tier >= BlastTier.Shell)
                 {
                     m.HasBiomeOverride = true;
-                    m.BiomeOverride = HexBiome.Badlands; // rubble / cratered earth
+                    m.BiomeOverride = HexBiome.BattlefieldScar; // scorched cratered earth
                     if (cur.HasBuilding)
                     {
                         m.HasCoverOverride = true;
@@ -148,12 +148,12 @@ namespace FactionCommand.World
                 if (cur.HasBuilding)
                 {
                     m.HasBiomeOverride = true;
-                    m.BiomeOverride = HexBiome.Badlands;
+                    m.BiomeOverride = HexBiome.BattlefieldScar;
                 }
-                else if (tier >= BlastTier.Orbital && (cur.Biome == HexBiome.Grass || cur.Biome == HexBiome.Forest))
+                else if (tier >= BlastTier.Orbital && (cur.Biome == HexBiome.Grass || cur.Biome == HexBiome.Meadow || cur.Biome == HexBiome.Forest || cur.Biome == HexBiome.Farmland))
                 {
                     m.HasBiomeOverride = true;
-                    m.BiomeOverride = HexBiome.Badlands; // scorched
+                    m.BiomeOverride = HexBiome.BattlefieldScar; // scorched battlefield scar
                 }
                 return m.StripProps || m.HasBiomeOverride;
             }

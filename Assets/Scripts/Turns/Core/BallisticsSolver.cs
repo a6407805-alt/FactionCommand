@@ -52,7 +52,7 @@ namespace FactionCommand.Turns
                 while (!done && travelled < w.maxRange)
                 {
                     SimVec3 next = pos + aimDir * seg;
-                    done = TestSegment(pos, next, units, shooterUnitId, canHit, terrain, ref result);
+                    done = TestSegment(pos, next, env, units, shooterUnitId, canHit, terrain, ref result);
                     travelled += seg;
                     pos = done ? result.impactPoint : next;
                     raw.Add(pos);
@@ -82,7 +82,7 @@ namespace FactionCommand.Turns
                 SimVec3 next = pos + vel * StepSeconds;
                 t += StepSeconds;
 
-                done = TestSegment(pos, next, units, shooterUnitId, canHit, terrain, ref result);
+                done = TestSegment(pos, next, env, units, shooterUnitId, canHit, terrain, ref result);
                 SimVec3 end = done ? result.impactPoint : next;
                 travelled += (end - pos).Length;
                 pos = end;
@@ -99,13 +99,30 @@ namespace FactionCommand.Turns
             return result;
         }
 
-        private static bool TestSegment(SimVec3 a, SimVec3 b, IReadOnlyList<SimUnit> units, int shooterUnitId,
+        private static bool TestSegment(SimVec3 a, SimVec3 b, BattleEnvironment env, IReadOnlyList<SimUnit> units, int shooterUnitId,
                                         TargetFilter canHit, ITerrainQuery terrain, ref BallisticResult result)
         {
             float bestT = float.MaxValue;
             int bestId = -1;
             SimVec3 d = b - a;
             float segLenSq = d.SqrLength;
+
+            // Perimeter Border Wall (Part C2): no round can cross or fly over the walled map bounds.
+            if (env != null && env.mapBounds.enabled && !env.mapBounds.ContainsWorld(b.x, b.z))
+            {
+                float wallT = 1f;
+                if (d.x > 1e-5f && b.x > env.mapBounds.maxWorldX)
+                    wallT = Math.Min(wallT, Clamp01((env.mapBounds.maxWorldX - a.x) / d.x));
+                else if (d.x < -1e-5f && b.x < env.mapBounds.minWorldX)
+                    wallT = Math.Min(wallT, Clamp01((env.mapBounds.minWorldX - a.x) / d.x));
+                if (d.z > 1e-5f && b.z > env.mapBounds.maxWorldZ)
+                    wallT = Math.Min(wallT, Clamp01((env.mapBounds.maxWorldZ - a.z) / d.z));
+                else if (d.z < -1e-5f && b.z < env.mapBounds.minWorldZ)
+                    wallT = Math.Min(wallT, Clamp01((env.mapBounds.minWorldZ - a.z) / d.z));
+                result.hitGround = true;
+                result.impactPoint = a + d * wallT;
+                return true;
+            }
 
             if (units != null)
             {

@@ -512,9 +512,9 @@ namespace FactionCommand.World
                 case NaturalDisasterType.Wildfire:
                 {
                     // Raging 3-hex wildfire front: incinerates trees, logs, buildings & grass into scorched Badlands ash!
-                    ShatterTouchedTile(h, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.Badlands, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
-                    ShatterTouchedTile(h + flankA, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.Badlands, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
-                    ShatterTouchedTile(h + flankB, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.Badlands, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
+                    ShatterTouchedTile(h, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.BattlefieldScar, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
+                    ShatterTouchedTile(h + flankA, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.BattlefieldScar, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
+                    ShatterTouchedTile(h + flankB, NaturalDisasterType.Wildfire, elevDelta: 0, biomeOverride: HexBiome.BattlefieldScar, leaveDebrisCover: false, burnToAsh: true, world, chunks, struck);
                     break;
                 }
 
@@ -531,7 +531,7 @@ namespace FactionCommand.World
                         Vector2Int nb = h + HexMath.AxialDirections[i];
                         bool lavaTile = (i % 2 == 0) || d.StepsTaken == 0;
                         ShatterTouchedTile(nb, NaturalDisasterType.VolcanicEruption,
-                            elevDelta: -1, biomeOverride: lavaTile ? HexBiome.LavaFlow : HexBiome.Badlands,
+                            elevDelta: -1, biomeOverride: lavaTile ? HexBiome.LavaFlow : HexBiome.BattlefieldScar,
                             leaveDebrisCover: !lavaTile, burnToAsh: true, world, chunks, struck);
                     }
                     break;
@@ -550,10 +550,11 @@ namespace FactionCommand.World
             bool leaveDebrisCover, bool burnToAsh,
             InfiniteHexWorld world, HashSet<Vector2Int> chunks, List<Vector2Int> struck)
         {
+            if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(h.x, h.y)) return;
             HexTileData cur = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.x, h.y);
             if (cur.Biome == HexBiome.DeepOcean || (cur.Biome == HexBiome.Volcano && type != NaturalDisasterType.VolcanicEruption))
                 return;
-            if (type == NaturalDisasterType.Wildfire && (cur.Biome == HexBiome.Water || cur.Biome == HexBiome.FrozenIce))
+            if (type == NaturalDisasterType.Wildfire && (cur.Biome == HexBiome.Water || cur.Biome == HexBiome.FrozenIce || cur.Biome == HexBiome.River || cur.Biome == HexBiome.Lake))
                 return;
 
             Vector3 wp = HexMath.HexToWorld(h.x, h.y, cur.TopY);

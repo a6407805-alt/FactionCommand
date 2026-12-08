@@ -225,6 +225,8 @@ namespace FactionCommand.Turns
         public JetStreamField jetStream = new JetStreamField();
         /// <summary>FactionCommand.World.WeatherType value: 0 Clear, 1 Rainstorm, 2 Sandstorm, 3 Blizzard, 4 SmogHaze.</summary>
         public int weather;
+        /// <summary>Optional fixed map bounds: rounds reaching the perimeter border wall stop there (Part C2).</summary>
+        public MapBounds mapBounds;
         public float gravity = 9.81f;
 
         public SimVec3 Wind => new SimVec3(windX, 0f, windZ);

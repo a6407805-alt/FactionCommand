@@ -10,7 +10,7 @@ namespace FactionCommand.World
     /// The live hex map as the pure VisionRules see it: terrain level (craters and disasters included), forest and
     /// building sight blocks, and local weather. Used by the fog of war and by the host when it resolves a turn.
     /// </summary>
-    public sealed class HexVisionMap : IVisionMap
+    public sealed class HexVisionMap : IBoundedVisionMap
     {
         /// <summary>GUESS: forests hide what's behind them like 1 extra level of terrain, buildings like 2. Boulders don't block.</summary>
         public const int ForestSightBlock = 1;
@@ -36,10 +36,13 @@ namespace FactionCommand.World
             return t;
         }
 
+        public bool IsInBounds(HexKey hex)
+            => !HexMath.ActiveMapBounds.enabled || HexMath.ActiveMapBounds.ContainsHex(hex);
+
         public int ElevationAt(HexKey hex)
         {
             HexTileData t = Tile(hex);
-            if (t.IsWaterNavigable || t.Biome == HexBiome.FrozenIce) return 0;
+            if (t.IsWaterNavigable || t.Biome == HexBiome.FrozenIce || t.Biome == HexBiome.FrozenLake || t.Biome == HexBiome.Glacier) return 0;
             return t.Elevation;
         }
 
@@ -47,8 +50,9 @@ namespace FactionCommand.World
         {
             HexTileData t = Tile(hex);
             if (t.HasBuilding) return BuildingSightBlock;
-            if (t.HasForest) return ForestSightBlock;
-            return 0;
+            int bBlock = BiomeRules.GetSpec((int)t.Biome).sightBlockLevels;
+            int fBlock = t.HasForest ? ForestSightBlock : 0;
+            return fBlock > bBlock ? fBlock : bBlock;
         }
 
         public int WeatherPenaltyAt(HexKey hex)

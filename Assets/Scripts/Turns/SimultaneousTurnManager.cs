@@ -62,7 +62,11 @@ namespace FactionCommand.Turns
 
         /// <summary>Raised whenever the phase, status text or order list changes (the HUD listens).</summary>
         public event Action OnStatusChanged;
+        public event Action OnPlanningTurnStarted;
         public event Action<List<string>> OnCombatLogUpdated;
+
+        public UnitWalkthroughState Walkthrough { get; } = new UnitWalkthroughState();
+        public bool IsPlayerReady(int playerId) => _readyPlayers.Contains(playerId);
 
         public List<string> LastTurnCombatLog { get; } = new List<string>();
         public bool IsReplaying => Phase == TurnLoopPhase.Resolving && _playbackRoutine != null;
@@ -334,6 +338,7 @@ namespace FactionCommand.Turns
         private void BeginPlanning()
         {
             ClearOrders();
+            Walkthrough.BeginNewTurn();
             LocalConflict = null;
             _readyPlayers.Clear();
             _plans.Clear();
@@ -343,8 +348,10 @@ namespace FactionCommand.Turns
             _incomingFinals = null;
             _incomingConflict = null;
             PlanningSecondsRemaining = GameSettings.PlanningTimerSeconds;
+            RebuildGhosts();
             SetPhase(TurnLoopPhase.Planning, $"TURN {TurnNumber}: PLAN YOUR ORDERS, THEN PRESS READY",
-                     "Click a hex to move, click an enemy (or use 3rd person) to shoot. Nothing happens until everyone is READY.");
+                     "Right-click to move/attack. Use [H] Hold, [K] Skip, [N] Next Unit. Click Ready when done.");
+            OnPlanningTurnStarted?.Invoke();
         }
 
         private int NextOrderId() => LocalPlayerId * 100000 + (++_orderCounter);
@@ -521,10 +528,72 @@ namespace FactionCommand.Turns
                 return true;
             }
             _myOrders.Add(order);
+            Walkthrough.MarkActed(order.unitId);
             RebuildGhosts();
             Feedback($"ORDER QUEUED: {label}  [{_myOrders.Count} order{(_myOrders.Count == 1 ? "" : "s")}]");
             OnStatusChanged?.Invoke();
             return true;
+        }
+
+        public bool CancelOrderById(int orderId)
+        {
+            if (Phase != TurnLoopPhase.Planning) return false;
+            int idx = _myOrders.FindIndex(o => o.orderId == orderId);
+            if (idx < 0) return false;
+            int uid = _myOrders[idx].unitId;
+            _myOrders.RemoveAt(idx);
+            if (!_myOrders.Exists(o => o.unitId == uid))
+                Walkthrough.ClearActed(uid);
+            RebuildGhosts();
+            Feedback($"Order cancelled. [{_myOrders.Count} remaining]");
+            OnStatusChanged?.Invoke();
+            return true;
+        }
+
+        public void HoldUnitThisTurn(TacticalUnitController u)
+        {
+            if (u == null || u.TeamId != LocalTeamId || Phase != TurnLoopPhase.Planning) return;
+            Walkthrough.MarkHeld(u.UnitId);
+            RebuildGhosts();
+            Feedback($"{u.DisplayName}: HOLDING POSITION THIS TURN.");
+            OnStatusChanged?.Invoke();
+        }
+
+        public void UnholdUnitThisTurn(TacticalUnitController u)
+        {
+            if (u == null || u.TeamId != LocalTeamId || Phase != TurnLoopPhase.Planning) return;
+            Walkthrough.UnmarkHeld(u.UnitId);
+            RebuildGhosts();
+            Feedback($"{u.DisplayName}: RESUMED (needs orders).");
+            OnStatusChanged?.Invoke();
+        }
+
+        public void SkipUnitThisTurn(TacticalUnitController u)
+        {
+            if (u == null || u.TeamId != LocalTeamId || Phase != TurnLoopPhase.Planning) return;
+            Walkthrough.SkipUnit(u.UnitId);
+            Feedback($"{u.DisplayName}: SKIPPED (will revisit this turn).");
+            OnStatusChanged?.Invoke();
+        }
+
+        public List<int> LocalWalkthroughUnitIds()
+        {
+            var ids = new List<int>();
+            if (_world == null) return ids;
+            for (int i = 0; i < _world.Units.Count; i++)
+            {
+                TacticalUnitController u = _world.Units[i];
+                if (u != null && u.TeamId == LocalTeamId && u.CurrentWounds > 0)
+                    ids.Add(u.UnitId);
+            }
+            return ids;
+        }
+
+        public TacticalUnitController GetNextWalkthroughUnit(TacticalUnitController current)
+        {
+            List<int> ids = LocalWalkthroughUnitIds();
+            int nextId = Walkthrough.GetNextPendingUnit(ids, current != null ? current.UnitId : -1);
+            return nextId >= 0 ? _world?.FindUnitById(nextId) : null;
         }
 
         /// <summary>Removes every order for one unit (the HUD's CLEAR button on the selected unit).</summary>
@@ -532,6 +601,8 @@ namespace FactionCommand.Turns
         {
             if (u == null || Phase != TurnLoopPhase.Planning) return;
             int removed = _myOrders.RemoveAll(o => o.unitId == u.UnitId);
+            Walkthrough.ClearActed(u.UnitId);
+            Walkthrough.UnmarkHeld(u.UnitId);
             RebuildGhosts();
             Feedback(removed > 0 ? $"Cleared {removed} order(s) for {u.DisplayName}." : $"{u.DisplayName} has no orders.");
             OnStatusChanged?.Invoke();
@@ -1351,6 +1422,9 @@ namespace FactionCommand.Turns
             foreach (var kv in _orderGhosts) if (kv.Value != null) Destroy(kv.Value.gameObject);
             _orderGhosts.Clear();
             if (_world == null || _visualRoot == null) return;
+
+            TurnOrderMarkerSystem ms = TurnOrderMarkerSystem.Instance ?? gameObject.GetComponent<TurnOrderMarkerSystem>() ?? gameObject.AddComponent<TurnOrderMarkerSystem>();
+            ms.Rebuild(_world, _myOrders, Walkthrough);
 
             BattleEnvironment env = TurnUnitAdapter.CurrentEnvironment();
             var terrain = new HexTerrainQuery(_world.ActiveSeed, _world.ActivePreset);

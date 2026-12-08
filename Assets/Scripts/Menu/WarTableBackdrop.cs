@@ -45,14 +45,33 @@ namespace FactionCommand.Menu
 
         public void AddCameraShake(float intensity) => _shakeIntensity = Mathf.Max(_shakeIntensity, intensity);
 
-        /// <summary>Pans the battle camera over a world point (e.g. your chosen start hex) keeping height and angle.</summary>
+        /// <summary>Pans the battle camera over a world point instantly (e.g. start hex pick).</summary>
         public void FocusBattleCamera(Vector3 worldPoint)
         {
-            _focus.x = worldPoint.x;
-            _focus.z = worldPoint.z;
-            _targetFocus.x = worldPoint.x;
-            _targetFocus.z = worldPoint.z;
+            float x = worldPoint.x, z = worldPoint.z;
+            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 4f);
+            _focus.x = x;
+            _focus.z = z;
+            _targetFocus.x = x;
+            _targetFocus.z = z;
             InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
+        }
+
+        /// <summary>Smoothly glides the battle camera toward a world point (walkthrough jumps &amp; minimap clicks).</summary>
+        public void FocusBattleCameraSmooth(Vector3 worldPoint)
+        {
+            float x = worldPoint.x, z = worldPoint.z;
+            if (HexMath.ActiveMapBounds.enabled) HexMath.ActiveMapBounds.ClampWorld(ref x, ref z, 4f);
+            _targetFocus.x = x;
+            _targetFocus.z = z;
+        }
+
+        public Rect GetCameraViewWorldRect()
+        {
+            if (_cam == null) return new Rect(_focus.x - 10f, _focus.z - 8f, 20f, 16f);
+            float halfH = Mathf.Max(6f, _distance * Mathf.Tan(_cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.15f);
+            float halfW = halfH * Mathf.Max(1.0f, _cam.aspect);
+            return new Rect(_focus.x - halfW, _focus.z - halfH, halfW * 2f, halfH * 2f);
         }
 
         public void SetBattleCameraLayer(BattlefieldCameraLayer layer, bool instant = false)
@@ -259,10 +278,17 @@ namespace FactionCommand.Menu
 
             if (kb != null)
             {
-                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) _focus += forward * panSpeed;
-                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) _focus -= forward * panSpeed;
-                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) _focus += right * panSpeed;
-                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) _focus -= right * panSpeed;
+                Vector3 panDelta = Vector3.zero;
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed)    panDelta += forward * panSpeed;
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed)  panDelta -= forward * panSpeed;
+                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) panDelta += right * panSpeed;
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)  panDelta -= right * panSpeed;
+                if (panDelta.sqrMagnitude > 0f)
+                {
+                    _focus += panDelta;
+                    _targetFocus.x = _focus.x;
+                    _targetFocus.z = _focus.z;
+                }
                 if (kb.qKey.isPressed) _orbitAngle -= 58f * sens * dt;
                 if (kb.eKey.isPressed) _orbitAngle += 58f * sens * dt;
                 if (kb.equalsKey.isPressed || kb.numpadPlusKey.isPressed)
@@ -273,7 +299,13 @@ namespace FactionCommand.Menu
 
             if (mouse != null)
             {
-                if (mouse.rightButton.isPressed)
+                if (mouse.rightButton.isPressed && (kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed) || mouse.middleButton.isPressed))
+                {
+                    Vector2 delta = mouse.delta.ReadValue();
+                    _orbitAngle += delta.x * 0.24f * sens;
+                    _pitch = Mathf.Clamp(_pitch - delta.y * 0.20f * sens, 14f, 78f);
+                }
+                else if (mouse.middleButton.isPressed)
                 {
                     Vector2 delta = mouse.delta.ReadValue();
                     _orbitAngle += delta.x * 0.24f * sens;
@@ -282,10 +314,25 @@ namespace FactionCommand.Menu
                 float scroll = mouse.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
-                    // Normalized exponential scroll zoom: super fast from orbital view, silky precise at miniature close-up!
                     float notches = Mathf.Sign(scroll) * Mathf.Clamp(Mathf.Abs(scroll) / 120f, 0.85f, 4.5f);
                     _battleTargetDistance = Mathf.Clamp(_battleTargetDistance * Mathf.Pow(0.76f, notches * Mathf.Clamp(sens, 0.6f, 2.2f)), 4.5f, 88f);
                 }
+            }
+
+            // Smooth camera jump toward _targetFocus (used by Walkthrough & Minimap clicks)
+            float jumpLerp = 1f - Mathf.Exp(-FactionCommand.Core.FactionCommandBalanceConfig.Active.CameraJumpSpeed * dt);
+            _focus.x = Mathf.Lerp(_focus.x, _targetFocus.x, jumpLerp);
+            _focus.z = Mathf.Lerp(_focus.z, _targetFocus.z, jumpLerp);
+
+            // Part C2: Strictly clamp camera inside the walled map perimeter so no angle peeks outside!
+            if (HexMath.ActiveMapBounds.enabled)
+            {
+                float fx = _focus.x, fz = _focus.z;
+                HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, 4f);
+                _focus.x = fx; _focus.z = fz;
+                float tx = _targetFocus.x, tz = _targetFocus.z;
+                HexMath.ActiveMapBounds.ClampWorld(ref tx, ref tz, 4f);
+                _targetFocus.x = tx; _targetFocus.z = tz;
             }
 
             _distance = Mathf.Lerp(_distance, _battleTargetDistance, 1f - Mathf.Exp(-14f * dt));
@@ -296,7 +343,6 @@ namespace FactionCommand.Menu
                 _pitch = Mathf.Lerp(_pitch, _battleTargetPitch, 1f - Mathf.Exp(-8.5f * dt));
             }
 
-            // Infinite world: never clamp X/Z — notify InfiniteHexWorld & WeatherAndWindSystem continuously!
             InfiniteHexWorld.Instance?.SetStreamingFocus(_focus);
             WeatherAndWindSystem.Instance?.SetFocus(_focus);
         }
@@ -315,7 +361,7 @@ namespace FactionCommand.Menu
             _cam.backgroundColor = FactionCommandPalette.CosmicAbyss;
             _cam.fieldOfView = 44f;
             _cam.nearClipPlane = 0.2f;
-            _cam.farClipPlane = 450f;
+            _cam.farClipPlane = 600f;
 
             UniversalAdditionalCameraData camData = _cam.GetUniversalAdditionalCameraData();
             if (camData != null) camData.renderPostProcessing = true;

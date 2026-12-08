@@ -60,7 +60,10 @@ namespace FactionCommand.Turns
         TurretHeavyArmor = 33,
         TurretHeavyAir = 34,
         TurretHeavyNaval = 35,
-        TurretHeavyOrbital = 36
+        TurretHeavyOrbital = 36,
+
+        // Spanning structures (Part A2 — Builder or Combat Engineer)
+        Bridge = 37
     }
 
     public enum BuildingCategory
@@ -311,6 +314,9 @@ namespace FactionCommand.Turns
             B(BaseBuildingType.TurretHeavyAir, "HEAVY ANTI-AIR TURRET", BuildingCategory.Turret, 20, 85, 40, 3, 1, 0, ResourceKind.None, 0, false, false, true, 0, BaseBuildingType.TurretMedAir, 3, UnitTargetClass.Air, "RosterMeshes/Buildings/Bld_Turret_Heavy_Air", "Heavy long-range SAM dome vs Air."),
             B(BaseBuildingType.TurretHeavyNaval, "HEAVY ANTI-NAVAL TURRET", BuildingCategory.Turret, 20, 85, 40, 3, 1, 0, ResourceKind.None, 0, false, false, true, 0, BaseBuildingType.TurretMedNaval, 3, UnitTargetClass.Naval, "RosterMeshes/Buildings/Bld_Turret_Heavy_Naval", "Heavy coastal railgun vs Capitals."),
             B(BaseBuildingType.TurretHeavyOrbital, "HEAVY ORBITAL DEFENSE TURRET", BuildingCategory.Turret, 20, 95, 60, 3, 1, 0, ResourceKind.None, 0, false, false, true, 0, BaseBuildingType.TurretMedOrbital, 3, UnitTargetClass.Orbital, "RosterMeshes/Buildings/Bld_Turret_Heavy_Orbital", "Heavy planetary MAC accelerator."),
+
+            // Bridge (Part A2 — spans one River or dry Ravine hex for Ground movement; blocked on Lava/Volcano/Ocean)
+            B(BaseBuildingType.Bridge, "BRIDGE", BuildingCategory.FieldDefense, BalanceTuning.Default.BridgeWoodCost, BalanceTuning.Default.BridgeStoneCost, 0, BalanceTuning.Default.BridgeBuildTurns, 0, 0, ResourceKind.None, 0, false, false, false, 0, BaseBuildingType.None, 0, UnitTargetClass.Infantry, "", "Spans one River or dry Ravine tile for Ground crossing.")
         };
 
         public static IReadOnlyList<BaseBuildingSpec> AllSpecs => Specs;
@@ -332,29 +338,10 @@ namespace FactionCommand.Turns
         public const int ProductionPerTile = 5;
 
         /// <summary>
-        /// Resource of a tile from its terrain (Section 4):
-        ///   Forest -> Wood; Highland/Badlands/Ravine/SnowPeak -> Stone (or Gold on vein roll);
-        ///   Grass/Sand/SandDune/Swamp -> Production. Water, lava, volcanoes and ice yield nothing.
+        /// Resource of a tile from its terrain (Part B: delegates to BiomeRules across all 38 biomes).
         /// </summary>
         public static ResourceKind ResourceForTerrain(int biome, bool hasForest, float goldRoll)
-        {
-            if (hasForest || biome == Forest) return ResourceKind.Wood;
-            switch (biome)
-            {
-                case Highland:
-                case Badlands:
-                case Ravine:
-                case SnowPeak:
-                    return goldRoll < GoldVeinChance ? ResourceKind.Gold : ResourceKind.Stone;
-                case Grass:
-                case Sand:
-                case SandDune:
-                case Swamp:
-                    return ResourceKind.Production;
-                default:
-                    return ResourceKind.None;
-            }
-        }
+            => BiomeRules.ResourceForBiome(biome, hasForest, goldRoll, GoldVeinChance);
 
         public static IEnumerable<HexKey> HexesInRange(HexKey c, int radius)
         {
@@ -466,18 +453,31 @@ namespace FactionCommand.Turns
         /// <summary>Backward-compatible placement check (defaults isCombatEngineer = true for callers without role context).</summary>
         public static bool CanPlace(int teamId, BaseBuildingType type, HexKey site, HexKey builderHex, ResourceStock stock,
             bool siteBuildable, ResourceKind siteResource, IEnumerable<PlacedBuilding> buildings, Dictionary<HexKey, int> territory, out string why)
-            => CanPlace(teamId, type, site, builderHex, stock, siteBuildable, siteResource, buildings, territory, isCombatEngineer: true, out why);
+            => CanPlace(teamId, type, site, builderHex, stock, siteBuildable, siteResource, buildings, territory, isCombatEngineer: true, siteIsBridgeable: false, out why);
 
         public static bool CanPlace(int teamId, BaseBuildingType type, HexKey site, HexKey builderHex, ResourceStock stock,
             bool siteBuildable, ResourceKind siteResource, IEnumerable<PlacedBuilding> buildings, Dictionary<HexKey, int> territory,
             bool isCombatEngineer, out string why)
+            => CanPlace(teamId, type, site, builderHex, stock, siteBuildable, siteResource, buildings, territory, isCombatEngineer, siteIsBridgeable: false, out why);
+
+        public static bool CanPlace(int teamId, BaseBuildingType type, HexKey site, HexKey builderHex, ResourceStock stock,
+            bool siteBuildable, ResourceKind siteResource, IEnumerable<PlacedBuilding> buildings, Dictionary<HexKey, int> territory,
+            bool isCombatEngineer, bool siteIsBridgeable, out string why)
         {
             why = "";
             BaseBuildingSpec s = Spec(type);
             if (s == null) { why = "unknown building"; return false; }
             if (s.requiresCombatEngineer && !isCombatEngineer) { why = "requires a Combat Engineer"; return false; }
             if (HexKey.Distance(site, builderHex) > BuilderReach) { why = "too far: the unit must stand on or next to the site"; return false; }
-            if (!siteBuildable) { why = "can't build on that terrain"; return false; }
+            if (type == BaseBuildingType.Bridge)
+            {
+                if (!siteIsBridgeable) { why = "bridges must be placed on a River or dry Ravine tile"; return false; }
+            }
+            else if (!siteBuildable)
+            {
+                why = "can't build on that terrain";
+                return false;
+            }
 
             PlacedBuilding existing = null;
             if (buildings != null)
