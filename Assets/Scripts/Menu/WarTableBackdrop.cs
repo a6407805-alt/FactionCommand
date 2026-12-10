@@ -352,10 +352,10 @@ namespace FactionCommand.Menu
             _focus.x = Mathf.Lerp(_focus.x, _targetFocus.x, jumpLerp);
             _focus.z = Mathf.Lerp(_focus.z, _targetFocus.z, jumpLerp);
 
-            // Keep camera pan/zoom nicely framed inside the playable square map without showing empty grey void past edges
+            // Keep camera pan/zoom able to reach all 4 corners of the full playable square map cleanly
             if (HexMath.ActiveMapBounds.enabled)
             {
-                float edgePad = Mathf.Clamp(_distance * 0.42f, 8f, 22f);
+                float edgePad = Mathf.Clamp(_distance * 0.22f, 2f, 8f);
                 float fx = _focus.x, fz = _focus.z;
                 HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, edgePad);
                 _focus.x = fx; _focus.z = fz;

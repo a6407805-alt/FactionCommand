@@ -158,7 +158,25 @@ namespace FactionCommand.World
             _topYCache.Clear();
             _shownVisible = _visible;
             _shownExplored = _explored;
+            ExploreEntirePlayableMap(HexMath.ActiveMapBounds);
             _fogMeshObj.SetActive(FogEnabled);
+        }
+
+        /// <summary>
+        /// Marks every hex inside the playable square map as Explored (terrain geography known corner-to-corner
+        /// with zero black corner triangles, while enemy units &amp; live recon remain hidden outside active vision).
+        /// </summary>
+        public void ExploreEntirePlayableMap(MapBounds bounds)
+        {
+            if (!bounds.enabled) return;
+            for (int row = bounds.minR; row <= bounds.maxR; row++)
+            {
+                for (int col = bounds.minCol; col <= bounds.maxCol; col++)
+                {
+                    MapBounds.OffsetToAxial(col, row, out int q, out int r);
+                    _explored.Add(new Vector2Int(q, r));
+                }
+            }
         }
 
         public void HideFog()
