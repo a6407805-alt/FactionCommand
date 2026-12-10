@@ -239,6 +239,10 @@ namespace FactionCommand.Turns
         public int HeatwaveInfantryDamage = 1;
         /// <summary>TUNABLE GUESS: radius in hexes around active Volcano/Lava tiles where Ash Fall fronts can form.</summary>
         public int AshFallVolcanoRadius = 8;
+        /// <summary>PROVISIONAL: minimum hex distance a natural disaster must spawn away from any live unit.</summary>
+        public int DisasterMinUnitBufferHexes = 6;
+        /// <summary>PROVISIONAL: minimum hex distance a natural disaster must spawn away from any base/building.</summary>
+        public int DisasterMinBaseBufferHexes = 8;
         /// <summary>TUNABLE GUESS: range multiplier applied to snipers/artillery standing inside Fog fronts.</summary>
         public float FogLongRangeMultiplier = 0.55f;
 

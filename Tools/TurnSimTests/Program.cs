@@ -70,6 +70,7 @@ internal static class Program
         Run("Horizon fog margin & parallel jet-stream invariance (Part C2 & D3)", HorizonMarginAndParallelJetTest);
         Run("Natural overland path network generates deterministic connected trails with movement bonus", NaturalPathNetworkTest);
         Run("Multi-tile hydrological rivers widen downstream to 2-3 hexes with flat cross-sections", MultiTileWideRiverTest);
+        Run("Natural disasters spawn randomly across map and never on armies or bases", DisasterSpawnSafeRandomTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -988,5 +989,29 @@ internal static class Program
                 if (o != p && net.Paths[o].Contains(end)) mergesRiver = true;
             Check(onEdge || touchesSea || mergesRiver, $"River path {p} must exit cleanly (not dead-end at ({end.q},{end.r}))");
         }
+    }
+
+    private static void DisasterSpawnSafeRandomTest()
+    {
+        MapBounds bounds = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        var units = new List<HexKey> { new HexKey(0, 0), new HexKey(4, -2), new HexKey(-12, 8) };
+        var bases = new List<HexKey> { new HexKey(1, 0), new HexKey(-14, 9) };
+        int minUnit = BalanceTuning.Default.DisasterMinUnitBufferHexes;
+        int minBase = BalanceTuning.Default.DisasterMinBaseBufferHexes;
+
+        var distinct = new HashSet<HexKey>();
+        for (ulong i = 1; i <= 40; i++)
+        {
+            bool ok = DisasterSpawnRules.TryPickRandomSafeSpawn(
+                i * 0x9E3779B97F4A7C15UL, bounds, units, bases, minUnit, minBase, null, out HexKey pick);
+            Check(ok, $"Found safe random disaster spawn #{i}");
+            Check(bounds.ContainsHex(pick), $"Disaster spawn ({pick.q},{pick.r}) stays inside playable MapBounds");
+            for (int u = 0; u < units.Count; u++)
+                Check(HexKey.Distance(pick, units[u]) >= minUnit, $"Disaster spawn respects unit buffer ({minUnit} hexes)");
+            for (int b = 0; b < bases.Count; b++)
+                Check(HexKey.Distance(pick, bases[b]) >= minBase, $"Disaster spawn respects base buffer ({minBase} hexes)");
+            distinct.Add(pick);
+        }
+        Check(distinct.Count >= 25, $"Spawns spread randomly across map ({distinct.Count} unique locations in 40 draws)");
     }
 }

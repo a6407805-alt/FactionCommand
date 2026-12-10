@@ -5,6 +5,7 @@ using UnityEngine;
 using FactionCommand.Core;
 using FactionCommand.Factions;
 using FactionCommand.Menu;
+using FactionCommand.Turns;
 using FactionCommand.Units;
 
 namespace FactionCommand.World
@@ -243,6 +244,15 @@ namespace FactionCommand.World
                 d.CurrentHex += d.StepDir;
                 d.StepsTaken++;
 
+                // Dissipate cleanly if a disaster marches off the edge of the playable square map
+                if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(d.CurrentHex.x, d.CurrentHex.y))
+                {
+                    if (d.VisualRoot != null) Destroy(d.VisualRoot.gameObject);
+                    if (d.ForecastRing != null) Destroy(d.ForecastRing.gameObject);
+                    _activeDisasters.RemoveAt(i);
+                    continue;
+                }
+
                 // Terraform ONLY the hex tile(s) stepped onto THIS turn!
                 List<Vector2Int> struckHexes = ApplySingleTurnTileTerraform(d, world, affectedChunks);
 
@@ -324,51 +334,95 @@ namespace FactionCommand.World
             if (world == null) return;
             EnsureInitialized();
 
-            Vector2Int centerHex = HexMath.WorldToHex(focusWorldPos);
+            // Totally random across the entire playable square map — never anchored on camera focus or spawned on armies/bases!
             Vector2Int windStep = WeatherAndWindSystem.Instance != null
                 ? WeatherAndWindSystem.Instance.WindAxialStep
                 : HexMath.AxialDirections[0];
 
-            // Pick a dramatic starting hex 3–4 tiles away from focus so it marches across the battlefield turn by turn!
-            Vector2Int startHex;
+            var unitHexes = new List<HexKey>(world.Units != null ? world.Units.Count : 0);
+            if (world.Units != null)
+            {
+                for (int i = 0; i < world.Units.Count; i++)
+                {
+                    TacticalUnitController u = world.Units[i];
+                    if (u != null && u.CurrentWounds > 0)
+                        unitHexes.Add(new HexKey(u.AnchorHex.x, u.AnchorHex.y));
+                }
+            }
+
+            var baseHexes = new List<HexKey>();
+            if (world.Bases != null && world.Bases.Buildings != null)
+            {
+                for (int i = 0; i < world.Bases.Buildings.Count; i++)
+                {
+                    PlacedBuilding b = world.Bases.Buildings[i];
+                    if (b != null) baseHexes.Add(b.hex);
+                }
+            }
+
+            BalanceTuning tuning = FactionCommandBalanceConfig.Active;
+            int minUnitBuf = Mathf.Max(1, tuning.DisasterMinUnitBufferHexes);
+            int minBaseBuf = Mathf.Max(1, tuning.DisasterMinBaseBufferHexes);
+
+            ulong entropy = (ulong)System.DateTime.UtcNow.Ticks
+                ^ ((ulong)_manualCycleIdx * 0x9E3779B97F4A7C15UL)
+                ^ ((ulong)world.ActiveSeed * 0xBF58476D1CE4E5B9UL)
+                ^ ((ulong)_activeDisasters.Count * 0x94D049BB133111EBUL);
+
+            Func<HexKey, bool> biomePref = null;
             int turns;
             if (type == NaturalDisasterType.VolcanicEruption)
             {
-                startHex = HexMath.HexDistance(centerHex, new Vector2Int(8, 5)) <= 12
-                    ? new Vector2Int(8, 5)
-                    : centerHex + new Vector2Int(3, 2);
                 turns = 5;
+                biomePref = h =>
+                {
+                    HexTileData td = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.q, h.r);
+                    return td.Biome == HexBiome.Volcano || td.Biome == HexBiome.VolcanicSlope || td.Biome == HexBiome.LavaFlow || td.Biome == HexBiome.Mountain;
+                };
                 WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.85f);
             }
             else if (type == NaturalDisasterType.Tsunami)
             {
-                startHex = centerHex - windStep * 3;
                 turns = 5;
+                biomePref = h =>
+                {
+                    HexTileData td = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.q, h.r);
+                    return td.Biome == HexBiome.Water || td.Biome == HexBiome.DeepOcean || td.Biome == HexBiome.CoastBeach || td.Biome == HexBiome.TropicalBeach;
+                };
                 WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 0.88f);
             }
             else if (type == NaturalDisasterType.Hurricane)
             {
-                startHex = centerHex - windStep * 3;
                 turns = 5;
                 WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 1.0f);
             }
             else if (type == NaturalDisasterType.Tornado)
             {
-                startHex = centerHex - windStep * 2 + HexMath.AxialDirections[1];
                 turns = 6;
                 WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.Rainstorm, 0.82f);
             }
             else if (type == NaturalDisasterType.Wildfire)
             {
-                startHex = centerHex + new Vector2Int(2, -1);
                 turns = 5;
+                biomePref = h =>
+                {
+                    HexTileData td = HexMath.SampleTile(world.ActiveSeed, world.ActivePreset, h.q, h.r);
+                    return td.HasForest || td.Biome == HexBiome.Grass || td.Biome == HexBiome.Savanna || td.Biome == HexBiome.Meadow;
+                };
                 WeatherAndWindSystem.Instance?.ForceWeatherAndWindBoost(WeatherType.SmogHaze, 0.78f);
             }
             else // Earthquake
             {
-                startHex = centerHex - windStep * 2 + new Vector2Int(0, 2);
                 turns = 4;
             }
+
+            if (!DisasterSpawnRules.TryPickRandomSafeSpawn(
+                    entropy, HexMath.ActiveMapBounds, unitHexes, baseHexes, minUnitBuf, minBaseBuf, biomePref, out HexKey chosenKey))
+            {
+                // Entire map saturated by units/bases: skip spawning rather than dropping directly onto a player's army or base!
+                return;
+            }
+            Vector2Int startHex = new Vector2Int(chosenKey.q, chosenKey.r);
 
             var d = new ActiveBoardDisaster
             {
