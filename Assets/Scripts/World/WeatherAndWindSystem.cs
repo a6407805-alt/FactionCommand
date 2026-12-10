@@ -323,13 +323,20 @@ namespace FactionCommand.World
 
             FrontField.Initialize(seed, HexMath.ActiveMapBounds, (int)HexMath.ActiveSeason, (int)preset, HexMath.VolcanoHexes, FactionCommandBalanceConfig.Active);
 
-            switch (preset)
-            {
-                case WorldBiomePreset.DesertCanyon: CurrentWeather = WeatherType.Sandstorm; break;
-                case WorldBiomePreset.FrozenPeaks:  CurrentWeather = WeatherType.Blizzard;  break;
-                case WorldBiomePreset.Archipelago:  CurrentWeather = WeatherType.Rainstorm; break;
-                default:                            CurrentWeather = WeatherType.Rainstorm; break;
-            }
+            // Predetermine starting weather deterministically from seed + predetermined season + preset
+            uint wxRoll = HexMath.HashHex(seed, 53, 71, 619u) % 100u;
+            if (preset == WorldBiomePreset.DesertCanyon)
+                CurrentWeather = wxRoll < 55u ? WeatherType.Sandstorm : WeatherType.Clear;
+            else if (preset == WorldBiomePreset.FrozenPeaks || HexMath.ActiveSeason == WorldSeason.Winter)
+                CurrentWeather = wxRoll < 65u ? WeatherType.Blizzard : WeatherType.Clear;
+            else if (preset == WorldBiomePreset.StormShattered || preset == WorldBiomePreset.Archipelago)
+                CurrentWeather = wxRoll < 70u ? WeatherType.Rainstorm : WeatherType.SmogHaze;
+            else if (HexMath.ActiveSeason == WorldSeason.Summer)
+                CurrentWeather = wxRoll < 55u ? WeatherType.Clear : (wxRoll < 80u ? WeatherType.Rainstorm : WeatherType.SmogHaze);
+            else if (HexMath.ActiveSeason == WorldSeason.Fall)
+                CurrentWeather = wxRoll < 55u ? WeatherType.Rainstorm : (wxRoll < 80u ? WeatherType.Clear : WeatherType.SmogHaze);
+            else
+                CurrentWeather = wxRoll < 50u ? WeatherType.Clear : WeatherType.Rainstorm;
 
             _smogRoot.gameObject.SetActive(true);
             SetCameraLayer(_cameraLayer);
@@ -629,7 +636,7 @@ namespace FactionCommand.World
                 {
                     int q = centerHex.x + dq;
                     int r = centerHex.y + dr;
-                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(q, r, 6)) continue;
+                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(q, r)) continue;
                     HexCloudType ct = GetHexCloudType(q, r);
                     if (ct == HexCloudType.None) continue;
 
@@ -693,11 +700,10 @@ namespace FactionCommand.World
             if (!_active || _allCloudsMesh == null) return;
             _allCloudsDirty = false;
             MapBounds b = HexMath.ActiveMapBounds;
-            int margin = b.enabled ? 8 : 25;
-            int minCol = b.enabled ? b.minCol - margin : -25;
-            int maxCol = b.enabled ? b.maxCol + margin : 25;
-            int minR = b.enabled ? b.minR - margin : -25;
-            int maxR = b.enabled ? b.maxR + margin : 25;
+            int minCol = b.enabled ? b.minCol : -25;
+            int maxCol = b.enabled ? b.maxCol : 25;
+            int minR = b.enabled ? b.minR : -25;
+            int maxR = b.enabled ? b.maxR : 25;
 
             var verts = new List<Vector3>(32768);
             var norms = new List<Vector3>(32768);

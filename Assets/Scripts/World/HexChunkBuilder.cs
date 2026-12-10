@@ -287,8 +287,7 @@ namespace FactionCommand.World
                 {
                     int q = qStart + dq;
                     int r = rStart + dr;
-                    int horizonMargin = FactionCommand.Core.FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
-                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(q, r, horizonMargin)) continue;
+                    if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(q, r)) continue;
 
                     HexTileData tile = HexMath.SampleTile(seed, preset, q, r);
                     Vector3 center = HexMath.HexToWorld(q, r, 0f);
@@ -617,8 +616,7 @@ namespace FactionCommand.World
             {
                 int n = (i + 1) % 6;
                 Vector2Int nbCoord = new Vector2Int(tile.Q + EdgeNeighborDirs[i].x, tile.R + EdgeNeighborDirs[i].y);
-                int hMargin = FactionCommand.Core.FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
-                bool nbOut = HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHexWithMargin(nbCoord.x, nbCoord.y, hMargin);
+                bool nbOut = HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(nbCoord.x, nbCoord.y);
                 HexTileData nb = nbOut ? tile : HexMath.SampleTile(seed, preset, nbCoord.x, nbCoord.y);
 
                 bool nbIsWater = !nbOut && IsFlatWaterBiome(nb.Biome);

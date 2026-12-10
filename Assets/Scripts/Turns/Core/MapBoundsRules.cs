@@ -45,18 +45,21 @@ namespace FactionCommand.Turns
                 case MapSizePreset.Medium: half = Math.Max(15, tuning.MapMediumHalfExtent); break;
                 default:                   half = Math.Max(12, tuning.MapSmallHalfExtent); break;
             }
-            float wxMin = HexRadius * Sqrt3 * (-half - 0.55f);
-            float wxMax = HexRadius * Sqrt3 * (half + 1.05f);
-            float wzMin = HexRadius * 1.5f * -half - 0.95f;
-            float wzMax = HexRadius * 1.5f * half + 0.95f;
+            // True 1:1 world-space square: hex row pitch (1.5) is narrower than column pitch (sqrt(3)),
+            // so scale halfR by sqrt(3)/1.5 (~1.1547) to fill the square minimap corner-to-corner with zero distortion!
+            int halfR = Math.Max(half, (int)Math.Round(half * (Sqrt3 / 1.5f)));
+            float wxMin = HexRadius * Sqrt3 * (-half - 0.50f);
+            float wxMax = HexRadius * Sqrt3 * (half + 0.95f);
+            float wzMin = HexRadius * 1.5f * -halfR - 0.85f;
+            float wzMax = HexRadius * 1.5f * halfR + 0.85f;
             return new MapBounds
             {
                 enabled = true,
                 preset = size,
                 minCol = -half,
                 maxCol = half,
-                minR = -half,
-                maxR = half,
+                minR = -halfR,
+                maxR = halfR,
                 minWorldX = wxMin,
                 maxWorldX = wxMax,
                 minWorldZ = wzMin,

@@ -375,6 +375,7 @@ namespace FactionCommand.World
                     {
                         int q = qStart + dq;
                         int r = rStart + dr;
+                        if (HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(q, r)) continue;
                         var coord = new Vector2Int(q, r);
                         if (_shownVisible.Contains(coord)) continue;
 

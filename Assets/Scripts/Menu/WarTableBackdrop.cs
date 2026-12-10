@@ -356,10 +356,10 @@ namespace FactionCommand.Menu
             if (HexMath.ActiveMapBounds.enabled)
             {
                 float fx = _focus.x, fz = _focus.z;
-                HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, 8f);
+                HexMath.ActiveMapBounds.ClampWorld(ref fx, ref fz, 2f);
                 _focus.x = fx; _focus.z = fz;
                 float tx = _targetFocus.x, tz = _targetFocus.z;
-                HexMath.ActiveMapBounds.ClampWorld(ref tx, ref tz, 8f);
+                HexMath.ActiveMapBounds.ClampWorld(ref tx, ref tz, 2f);
                 _targetFocus.x = tx; _targetFocus.z = tz;
             }
 

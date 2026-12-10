@@ -254,7 +254,8 @@ namespace FactionCommand.World
 
             HexMath.ClearMutations();
             HexMath.ConfigureFixedMap(ActiveSeed, ActivePreset, GameSettings.ActiveMapSize);
-            HexMath.ActiveSeason = (preset == WorldBiomePreset.FrozenPeaks) ? WorldSeason.Winter : WorldSeason.Spring;
+            // Predetermine starting Season deterministically from the seed (respecting theme presets)
+            HexMath.ActiveSeason = DetermineSeedSeason(ActiveSeed, preset);
             ApplySeasonMaterials(HexMath.ActiveSeason);
 
             _chunksRoot.gameObject.SetActive(true);
@@ -689,10 +690,7 @@ namespace FactionCommand.World
                 Units[i].RefreshTurnActions();
             }
 
-            // Advance season every 4 Battle Rounds (Spring -> Summer -> Fall -> Winter) with smooth staggered chunk updates!
-            if (battleRound > 1 && (battleRound % 4 == 1))
-                SetSeason((WorldSeason)(((int)HexMath.ActiveSeason + 1) % 4), applyWeatherShift: false);
-
+            // Season & baseline climate are predetermined by the map seed (no forced mid-match season flips / chunk reloads!)
             if (_weather != null)
             {
                 _weather.AdvanceTurnWindAndWeather(battleRound);
@@ -1774,19 +1772,33 @@ namespace FactionCommand.World
             }
         }
 
+        private static WorldSeason DetermineSeedSeason(long seed, WorldBiomePreset preset)
+        {
+            if (preset == WorldBiomePreset.FrozenPeaks) return WorldSeason.Winter;
+            if (preset == WorldBiomePreset.DesertCanyon || preset == WorldBiomePreset.VolcanicCaldera) return WorldSeason.Summer;
+            return (WorldSeason)(HexMath.HashHex(seed, 13, 37, 401u) % 4u);
+        }
+
+        private void OnApplicationQuit()
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            // Avoid Windows HID/iCUE driver shutdown hangs that can leave FactionCommand.exe locking files during launcher updates.
+            try { System.Diagnostics.Process.GetCurrentProcess().Kill(); } catch { }
+#endif
+        }
+
         private static bool ChunkOverlapsMapBounds(Vector2Int cc)
         {
             if (!HexMath.ActiveMapBounds.enabled) return true;
-            int margin = FactionCommandBalanceConfig.Active.HorizonFogMarginHexes;
             int q0 = cc.x * HexMath.ChunkSize;
             int r0 = cc.y * HexMath.ChunkSize;
             for (int dq = 0; dq < HexMath.ChunkSize; dq += 2)
                 for (int dr = 0; dr < HexMath.ChunkSize; dr += 2)
-                    if (HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0 + dr, margin)) return true;
+                    if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + dr)) return true;
             for (int dq = 0; dq < HexMath.ChunkSize; dq++)
             {
-                if (HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0, margin) ||
-                    HexMath.ActiveMapBounds.ContainsHexWithMargin(q0 + dq, r0 + HexMath.ChunkSize - 1, margin))
+                if (HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0) ||
+                    HexMath.ActiveMapBounds.ContainsHex(q0 + dq, r0 + HexMath.ChunkSize - 1))
                     return true;
             }
             return false;

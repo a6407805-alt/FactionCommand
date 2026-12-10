@@ -150,9 +150,9 @@ namespace FactionCommand.Menu
                         }
                     }
 
-                    // Part C2 & F6: Minimap outer boundary smoothly fades into permanent horizon fog instead of a border wall
-                    if (edgeDist < 6f)
-                        baseCol = Color32.Lerp(cHorizon, baseCol, Mathf.Clamp01(edgeDist / 6f));
+                    // Sharp 1px border frame around the full square hex map (zero cropped corners or blurry edge fade)
+                    if (edgeDist < 1f)
+                        baseCol = Color32.Lerp(cHorizon, baseCol, 0.35f);
                     _framePixels[idx] = baseCol;
                 }
             }
