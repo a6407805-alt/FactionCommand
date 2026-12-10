@@ -6,7 +6,7 @@ namespace FactionCommand.Turns
     public struct RiverTileInfo
     {
         public int flow;
-        public int flowDirIndex;   // 0..5 axial direction pointing downstream (-1 = mouth/sink)
+        public int flowDirIndex;   // 0..5 axial direction pointing downstream (-1 = mouth/exit)
         public int elevation;      // monotonically non-increasing channel height (1+ step below dry banks)
         public int widthTier;      // 1 = narrow headwater stream, 2 = 2-hex valley river, 3 = 2-3 hex lower estuary
         public bool isWide;        // accumulated upstream tributaries >= RiverWideFlowThreshold
@@ -26,11 +26,13 @@ namespace FactionCommand.Turns
     }
 
     /// <summary>
-    /// Deterministic seeded river flow network (Part A2):
-    ///  - Springs form at high elevation tiles (&gt;= RiverSourceMinElevation), spaced across the fixed map.
-    ///  - Each river flows downhill step-by-step to the lowest strictly-lower (or gently carved equal) neighbor
-    ///    until reaching Ocean/Lake, merging into an existing river (tributary), or hitting MapBounds.
-    ///  - Accumulates upstream flow per hex for wider downstream rivers, naval passability thresholds, and fords.
+    /// Deterministic hydrological river network (Part A2):
+    ///  - Springs form on high terrain (spaced apart) and trace via weighted hydrological Dijkstra/A*
+    ///    all the way to a guaranteed exit: an Ocean/Lake sink, a confluence with an existing river
+    ///    that reaches an exit, or cleanly off the side of the square map (ZERO dead-end pools!).
+    ///  - Follows valleys downhill and curves around ridges; only carves a low saddle if needed to reach an exit.
+    ///  - Widens smoothly from 1-hex headwaters -> 2-hex valley midstream -> 2-3 hex lower rivers/estuaries,
+    ///    keeping cross-sections flat and strictly below bordering dry banks.
     /// Pure C# (no UnityEngine) so Tools/TurnSimTests tests every rule deterministically.
     /// </summary>
     public static class RiverNetworkRules
@@ -76,7 +78,7 @@ namespace FactionCommand.Turns
                 }
             }
 
-            // Deterministic highest-elevation + seeded sort so sources spread across mountain ranges
+            // Deterministic highest-elevation + seeded sort so springs spread across mountain ranges
             candidates.Sort((a, b) =>
             {
                 int cmp = b.elev.CompareTo(a.elev);
@@ -84,12 +86,12 @@ namespace FactionCommand.Turns
             });
 
             var sources = new List<HexKey>();
-            int minSpacing = Math.Max(4, tuning.RiverSourceMinSpacing);
-            int maxRivers = Math.Max(4, (bounds.WidthHexes * bounds.HeightHexes) / 480);
+            int minSpacing = Math.Max(6, tuning.RiverSourceMinSpacing);
+            int maxRivers = Math.Max(3, Math.Min(8, (bounds.WidthHexes * bounds.HeightHexes) / 700));
             for (int i = 0; i < candidates.Count && sources.Count < maxRivers; i++)
             {
                 HexKey h = candidates[i].hex;
-                if (HexKey.Distance(h, new HexKey(0, 0)) <= 4) continue; // keep start anchor clean
+                if (HexKey.Distance(h, new HexKey(0, 0)) <= 5) continue;
                 bool tooClose = false;
                 for (int s = 0; s < sources.Count; s++)
                 {
@@ -98,7 +100,24 @@ namespace FactionCommand.Turns
                 if (!tooClose) sources.Add(h);
             }
 
-            // Trace each river downhill, recording segments and merging tributaries!
+            // Cache elevation & sink lookups for fast hydrological pathfinding
+            var elevCache = new Dictionary<HexKey, int>(4096);
+            int GetElev(HexKey k)
+            {
+                if (elevCache.TryGetValue(k, out int v)) return v;
+                v = elevSampler(k);
+                elevCache[k] = v;
+                return v;
+            }
+            bool IsSink(HexKey k) => isWaterSinkSampler != null && isWaterSinkSampler(k);
+            bool IsOnMapEdge(HexKey k)
+            {
+                if (!bounds.enabled) return Math.Abs(k.q) >= 28 || Math.Abs(k.r) >= 28;
+                MapBounds.AxialToOffset(k.q, k.r, out int col, out int row);
+                return col <= bounds.minCol || col >= bounds.maxCol || row <= bounds.minR || row >= bounds.maxR;
+            }
+
+            // Trace each river via Weighted Hydrological Dijkstra to a GUARANTEED exit (ocean, confluence, or map edge!)
             var accumFlow = new Dictionary<HexKey, int>();
             var flowDir = new Dictionary<HexKey, int>();
             var chanElev = new Dictionary<HexKey, int>();
@@ -106,97 +125,65 @@ namespace FactionCommand.Turns
 
             for (int s = 0; s < sources.Count; s++)
             {
-                var path = new List<HexKey>();
-                var inPath = new HashSet<HexKey>();
-                HexKey cur = sources[s];
-                int curElev = Math.Max(1, elevSampler(cur));
-                int prevDir = -1;
+                HexKey start = sources[s];
+                if (accumFlow.ContainsKey(start)) continue;
 
-                for (int step = 0; step < 96; step++)
+                List<HexKey> path = FindHydrologicalPathToExit(
+                    start, seed, bounds, GetElev, IsSink, IsOnMapEdge, accumFlow);
+
+                if (path == null || path.Count < 4) continue;
+
+                // Enforce monotonically non-increasing elevation from spring to exit
+                int runningElev = Math.Max(1, GetElev(path[0]));
+                bool mergedIntoExisting = false;
+                int mergeIndex = path.Count;
+
+                for (int i = 0; i < path.Count; i++)
                 {
-                    if (bounds.enabled && !bounds.ContainsHex(cur)) break;
-                    if (isWaterSinkSampler != null && isWaterSinkSampler(cur) && step > 0) break;
+                    HexKey cur = path[i];
+                    int rawE = Math.Max(0, GetElev(cur));
+                    runningElev = Math.Min(runningElev, rawE);
 
-                    path.Add(cur);
-                    inPath.Add(cur);
-
-                    if (!chanElev.TryGetValue(cur, out int prevChan) || curElev < prevChan)
-                        chanElev[cur] = curElev;
-
-                    // If we joined an existing river channel cleanly, transfer accumulated upstream flow downstream & stop tracing!
-                    if (step > 0 && accumFlow.ContainsKey(cur))
+                    if (i > 0 && accumFlow.ContainsKey(cur))
                     {
-                        PropagateAdditionalFlow(cur, step, accumFlow, flowDir);
+                        // Joined an existing river that already reaches an exit: propagate discharge downstream & stop!
+                        PropagateAdditionalFlow(cur, i, accumFlow, flowDir);
+                        mergedIntoExisting = true;
+                        mergeIndex = i;
                         break;
                     }
 
-                    // Pick best downhill neighbor (tie-broken deterministically + gentle momentum so rivers don't zigzag crazily)
-                    int bestDir = -1;
-                    HexKey bestNb = default;
-                    float bestScore = float.MaxValue;
-                    int bestElev = curElev;
-
-                    for (int d = 0; d < 6; d++)
-                    {
-                        var nb = new HexKey(cur.q + AxialDirs[d].q, cur.r + AxialDirs[d].r);
-                        if (inPath.Contains(nb)) continue;
-                        if (bounds.enabled && !bounds.ContainsHex(nb))
-                        {
-                            // Reaching map edge cleanly exits!
-                            bestDir = d;
-                            bestNb = nb;
-                            bestElev = 0;
-                            bestScore = -999f;
-                            break;
-                        }
-                        if (isWaterSinkSampler != null && isWaterSinkSampler(nb))
-                        {
-                            bestDir = d;
-                            bestNb = nb;
-                            bestElev = 0;
-                            bestScore = -500f;
-                            break;
-                        }
-                        int ne = elevSampler(nb);
-                        // Prefer strictly lower or equal elevation; small penalty for going uphill unless forced out of pocket
-                        float uphillPenalty = ne > curElev ? (ne - curElev) * 18f : 0f;
-                        float momentum = (prevDir >= 0 && d == prevDir) ? -0.45f : 0f;
-                        float jitter = (Hash(seed, nb.q, nb.r, 577u) % 100u) * 0.002f;
-                        float score = ne + uphillPenalty + momentum + jitter;
-                        if (score < bestScore)
-                        {
-                            bestScore = score;
-                            bestDir = d;
-                            bestNb = nb;
-                            bestElev = ne;
-                        }
-                    }
-
-                    if (bestDir < 0) break;
-                    flowDir[cur] = bestDir;
-                    prevDir = bestDir;
-                    if (bounds.enabled && !bounds.ContainsHex(bestNb)) break;
-                    if (isWaterSinkSampler != null && isWaterSinkSampler(bestNb)) break;
-
-                    cur = bestNb;
-                    curElev = Math.Min(curElev, Math.Max(0, bestElev));
+                    if (!chanElev.TryGetValue(cur, out int prevChan) || runningElev < prevChan)
+                        chanElev[cur] = runningElev;
                 }
 
-                if (path.Count >= 4)
+                // Store path segments and flow directions
+                var finalPath = mergedIntoExisting ? path.GetRange(0, mergeIndex + 1) : path;
+                data.Paths.Add(finalPath);
+
+                for (int i = 0; i < finalPath.Count; i++)
                 {
-                    data.Paths.Add(path);
-                    for (int i = 0; i < path.Count; i++)
+                    HexKey k = finalPath[i];
+                    if (mergedIntoExisting && i == finalPath.Count - 1) break; // junction already counted in existing trunk
+
+                    accumFlow.TryGetValue(k, out int f);
+                    accumFlow[k] = f + 1;
+                    if (!maxStepFromSource.TryGetValue(k, out int prevS) || i > prevS)
+                        maxStepFromSource[k] = i;
+
+                    if (i + 1 < finalPath.Count)
                     {
-                        HexKey k = path[i];
-                        accumFlow.TryGetValue(k, out int f);
-                        accumFlow[k] = f + 1;
-                        if (!maxStepFromSource.TryGetValue(k, out int prevS) || i > prevS)
-                            maxStepFromSource[k] = i;
+                        flowDir[k] = DirectionIndex(k, finalPath[i + 1]);
+                    }
+                    else
+                    {
+                        // Exit hex on map edge or ocean border: point outward toward ocean or off the map edge
+                        flowDir[k] = FindExitDirection(k, bounds, IsSink);
                     }
                 }
             }
 
-            // Pass 2: Hydrological channel widening (1-hex mountain headwaters -> 2-hex valley midstream -> 2-3 hex lower estuaries)
+            // Pass 2: Smooth hydrological widening along continuous paths (1-hex headwaters -> 2-hex valley -> 2-3 hex mouth)
             var widthTiers = new Dictionary<HexKey, int>(accumFlow.Count * 2);
             var centerlineKeys = new List<HexKey>(accumFlow.Keys);
             for (int c = 0; c < centerlineKeys.Count; c++)
@@ -205,18 +192,18 @@ namespace FactionCommand.Turns
                 int f = accumFlow[h];
                 int step = maxStepFromSource.TryGetValue(h, out int st) ? st : 0;
                 int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
-                int effFlow = f + (step / 8);
+                int effFlow = f + (step / 9);
 
                 int wTier = 1;
-                if (effFlow >= tuning.RiverEstuaryFlowThreshold || (el <= 1 && effFlow >= tuning.RiverWideFlowThreshold))
+                if (step >= 10 && (effFlow >= tuning.RiverEstuaryFlowThreshold || (el <= 1 && effFlow >= tuning.RiverWideFlowThreshold)))
                     wTier = 3;
-                else if (effFlow >= tuning.RiverWideFlowThreshold || (el <= 3 && step >= 7))
+                else if (step >= 5 && (effFlow >= tuning.RiverWideFlowThreshold || el <= 3))
                     wTier = 2;
 
                 widthTiers[h] = wTier;
             }
 
-            // Expand widened valley & estuary tiles laterally onto lowest non-cliff adjacent hexes
+            // Expand widened valley & estuary hexes cleanly along one consistent valley flank (never random dead-end blobs)
             var widenedFlanks = new List<(HexKey flank, HexKey center, int flow, int dir, int elev, int wTier)>();
             var claimedFlanks = new HashSet<HexKey>();
             for (int c = 0; c < centerlineKeys.Count; c++)
@@ -225,33 +212,38 @@ namespace FactionCommand.Turns
                 int wTier = widthTiers[h];
                 if (wTier < 2) continue;
 
-                int dir = flowDir.TryGetValue(h, out int fd) ? fd : 0;
+                int dir = flowDir.TryGetValue(h, out int fd) && fd >= 0 ? fd : 0;
                 int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
                 int f = accumFlow[h];
                 int flanksNeeded = wTier >= 3 ? 2 : 1;
 
-                // Score lateral neighbor hexes (prefer lowest valley floor perpendicular to flow, never climb steep cliffs)
-                var lateralCands = new List<(HexKey nb, float score)>(6);
-                for (int d = 0; d < 6; d++)
+                // Strictly pick left/right perpendicular flanks relative to downstream direction so width stays sleek & uniform
+                int leftDir = (dir + 1) % 6;
+                int rightDir = (dir + 5) % 6;
+                int[] sideDirs = { leftDir, rightDir };
+
+                var sideCands = new List<(HexKey nb, float score)>(2);
+                for (int si = 0; si < sideDirs.Length; si++)
                 {
-                    if (d == dir || d == (dir + 3) % 6) continue;
+                    int d = sideDirs[si];
                     var nb = new HexKey(h.q + AxialDirs[d].q, h.r + AxialDirs[d].r);
                     if (bounds.enabled && !bounds.ContainsHex(nb)) continue;
-                    if (HexKey.Distance(nb, new HexKey(0, 0)) <= 2) continue; // keep start hex dry
+                    if (HexKey.Distance(nb, new HexKey(0, 0)) <= 2) continue;
                     if (accumFlow.ContainsKey(nb) || claimedFlanks.Contains(nb)) continue;
-                    if (isWaterSinkSampler != null && isWaterSinkSampler(nb)) continue;
+                    if (IsSink(nb)) continue;
 
-                    int ne = elevSampler(nb);
-                    if (ne > el + 1) continue; // never carve laterally up into steep mountain/cliff walls
-                    float jitter = (Hash(seed, nb.q, nb.r, 1733u) % 100u) * 0.002f;
-                    lateralCands.Add((nb, ne + jitter));
+                    int ne = GetElev(nb);
+                    if (ne > el + 1) continue; // never carve laterally into steep cliffs
+                    // Slight preference for consistent left bank on tier-2 so river doesn't zig-zag side to side
+                    float bias = si == 0 ? 0f : 0.15f;
+                    sideCands.Add((nb, ne + bias));
                 }
 
-                lateralCands.Sort((a, b) => a.score.CompareTo(b.score));
+                sideCands.Sort((a, b) => a.score.CompareTo(b.score));
                 int added = 0;
-                for (int i = 0; i < lateralCands.Count && added < flanksNeeded; i++)
+                for (int i = 0; i < sideCands.Count && added < flanksNeeded; i++)
                 {
-                    HexKey flank = lateralCands[i].nb;
+                    HexKey flank = sideCands[i].nb;
                     claimedFlanks.Add(flank);
                     widenedFlanks.Add((flank, h, Math.Max(f, tuning.RiverWideFlowThreshold), dir, el, wTier));
                     added++;
@@ -278,15 +270,16 @@ namespace FactionCommand.Turns
                 {
                     var nb = new HexKey(h.q + AxialDirs[d].q, h.r + AxialDirs[d].r);
                     if (accumFlow.ContainsKey(nb)) continue;
-                    if (isWaterSinkSampler != null && isWaterSinkSampler(nb)) continue;
-                    int ne = elevSampler(nb);
+                    if (IsSink(nb)) continue;
+                    if (bounds.enabled && !bounds.ContainsHex(nb)) continue;
+                    int ne = GetElev(nb);
                     if (ne < minDryBank) minDryBank = ne;
                 }
                 int surf = minDryBank < int.MaxValue ? Math.Max(0, Math.Min(el - 1, minDryBank - 1)) : Math.Max(0, el - 1);
                 waterSurfaceElev[h] = surf;
             }
 
-            // Harmonize widened flank water surface with centerline so 2-3 hex wide rivers stay completely flat across their width
+            // Harmonize widened flank water surface with centerline so 2-3 hex wide rivers stay flat across their width
             for (int i = 0; i < widenedFlanks.Count; i++)
             {
                 var wf = widenedFlanks[i];
@@ -325,12 +318,133 @@ namespace FactionCommand.Turns
             return data;
         }
 
+        private static List<HexKey> FindHydrologicalPathToExit(
+            HexKey start,
+            long seed,
+            MapBounds bounds,
+            Func<HexKey, int> getElev,
+            Func<HexKey, bool> isSink,
+            Func<HexKey, bool> isOnMapEdge,
+            Dictionary<HexKey, int> existingRivers)
+        {
+            var gCost = new Dictionary<HexKey, float>(512);
+            var cameFrom = new Dictionary<HexKey, HexKey>(512);
+            var closed = new HashSet<HexKey>();
+            var heap = new MinHeap();
+
+            gCost[start] = 0f;
+            heap.Push(start, 0f);
+
+            HexKey goal = default;
+            bool found = false;
+            int maxExpanded = 4096;
+
+            while (heap.Count > 0 && maxExpanded-- > 0)
+            {
+                HexKey cur = heap.Pop();
+                if (!closed.Add(cur)) continue;
+
+                // Goal reached: map edge, ocean/lake sink, or confluence with an existing river that exits!
+                if (!cur.Equals(start) && (isOnMapEdge(cur) || isSink(cur) || existingRivers.ContainsKey(cur)))
+                {
+                    goal = cur;
+                    found = true;
+                    break;
+                }
+
+                float curG = gCost[cur];
+                int curElev = Math.Max(0, getElev(cur));
+                bool hasPrev = cameFrom.TryGetValue(cur, out HexKey prev);
+                int prevDir = hasPrev ? DirectionIndex(prev, cur) : -1;
+
+                for (int d = 0; d < 6; d++)
+                {
+                    var nb = new HexKey(cur.q + AxialDirs[d].q, cur.r + AxialDirs[d].r);
+                    if (closed.Contains(nb)) continue;
+                    if (bounds.enabled && !bounds.ContainsHex(nb)) continue;
+                    if (HexKey.Distance(nb, new HexKey(0, 0)) <= 2) continue; // keep start anchor dry
+
+                    int ne = Math.Max(0, getElev(nb));
+                    float stepCost;
+                    if (isSink(nb) || existingRivers.ContainsKey(nb))
+                    {
+                        stepCost = 0.25f; // strongly attract toward natural ocean sinks & river confluences
+                    }
+                    else
+                    {
+                        float uphill = ne > curElev ? (ne - curElev) * 14.0f : 0f;
+                        float elevBias = ne * 0.30f;
+                        float turnCost = (prevDir >= 0 && d != prevDir) ? 0.35f : 0f;
+                        float meander = (Hash(seed, nb.q, nb.r, 577u) % 100u) * 0.0035f;
+                        stepCost = 1.0f + uphill + elevBias + turnCost + meander;
+                    }
+
+                    float ng = curG + stepCost;
+                    if (!gCost.TryGetValue(nb, out float oldG) || ng < oldG)
+                    {
+                        gCost[nb] = ng;
+                        cameFrom[nb] = cur;
+                        // Gentle distance-to-edge heuristic keeps search fast without forcing unnaturally straight lines
+                        float hEdge = DistToNearestEdge(nb, bounds) * 0.35f;
+                        heap.Push(nb, ng + hEdge);
+                    }
+                }
+            }
+
+            if (!found) return null;
+
+            var path = new List<HexKey>();
+            HexKey trace = goal;
+            // If goal is an ocean sink hex itself, stop at the last river hex right before entering the ocean
+            if (isSink(trace) && cameFrom.TryGetValue(trace, out HexKey beforeSink))
+                trace = beforeSink;
+
+            var guard = new HashSet<HexKey>();
+            while (guard.Add(trace))
+            {
+                path.Add(trace);
+                if (trace.Equals(start)) break;
+                if (!cameFrom.TryGetValue(trace, out trace)) break;
+            }
+            path.Reverse();
+            return path;
+        }
+
+        private static int DistToNearestEdge(HexKey h, MapBounds bounds)
+        {
+            if (!bounds.enabled) return Math.Max(0, 28 - Math.Max(Math.Abs(h.q), Math.Abs(h.r)));
+            MapBounds.AxialToOffset(h.q, h.r, out int col, out int row);
+            int dCol = Math.Min(col - bounds.minCol, bounds.maxCol - col);
+            int dRow = Math.Min(row - bounds.minR, bounds.maxR - row);
+            return Math.Max(0, Math.Min(dCol, dRow));
+        }
+
+        private static int DirectionIndex(HexKey from, HexKey to)
+        {
+            int dq = to.q - from.q;
+            int dr = to.r - from.r;
+            for (int d = 0; d < 6; d++)
+                if (AxialDirs[d].q == dq && AxialDirs[d].r == dr) return d;
+            return 0;
+        }
+
+        private static int FindExitDirection(HexKey exitHex, MapBounds bounds, Func<HexKey, bool> isSink)
+        {
+            for (int d = 0; d < 6; d++)
+            {
+                var nb = new HexKey(exitHex.q + AxialDirs[d].q, exitHex.r + AxialDirs[d].r);
+                if (bounds.enabled && !bounds.ContainsHex(nb)) return d;
+                if (isSink(nb)) return d;
+            }
+            return 0;
+        }
+
         private static void PropagateAdditionalFlow(HexKey junction, int delta,
             Dictionary<HexKey, int> accumFlow, Dictionary<HexKey, int> flowDir)
         {
             HexKey cur = junction;
             var guard = new HashSet<HexKey>();
-            for (int step = 0; step < 96 && guard.Add(cur); step++)
+            for (int step = 0; step < 128 && guard.Add(cur); step++)
             {
                 if (!accumFlow.TryGetValue(cur, out int curFlow)) break;
                 accumFlow[cur] = curFlow + Math.Max(1, delta / 3);
@@ -341,6 +455,46 @@ namespace FactionCommand.Turns
 
         public static bool IsPassableForGround(RiverTileInfo info, bool hasBridge)
             => hasBridge || info.isFord;
+
+        private sealed class MinHeap
+        {
+            private readonly List<(HexKey key, float prio)> _items = new List<(HexKey, float)>(512);
+            public int Count => _items.Count;
+
+            public void Push(HexKey key, float prio)
+            {
+                _items.Add((key, prio));
+                int i = _items.Count - 1;
+                while (i > 0)
+                {
+                    int p = (i - 1) >> 1;
+                    if (_items[p].prio <= _items[i].prio) break;
+                    var tmp = _items[p]; _items[p] = _items[i]; _items[i] = tmp;
+                    i = p;
+                }
+            }
+
+            public HexKey Pop()
+            {
+                HexKey top = _items[0].key;
+                int last = _items.Count - 1;
+                _items[0] = _items[last];
+                _items.RemoveAt(last);
+                int i = 0;
+                while (true)
+                {
+                    int l = (i << 1) + 1;
+                    int r = l + 1;
+                    int smallest = i;
+                    if (l < _items.Count && _items[l].prio < _items[smallest].prio) smallest = l;
+                    if (r < _items.Count && _items[r].prio < _items[smallest].prio) smallest = r;
+                    if (smallest == i) break;
+                    var tmp = _items[i]; _items[i] = _items[smallest]; _items[smallest] = tmp;
+                    i = smallest;
+                }
+                return top;
+            }
+        }
 
         private static uint Hash(long seed, int q, int r, uint salt)
         {

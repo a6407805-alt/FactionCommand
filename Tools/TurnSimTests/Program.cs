@@ -968,5 +968,25 @@ internal static class Program
                 Check(info.isWide && info.isNavalPassable && !info.isFord, "Widened 2-3 hex river tiles are naval-passable and never fords");
         }
         Check(wideCount > 0, $"Rivers widen laterally downstream into multi-hex channels (wide={wideCount}, estuary={estuaryCount})");
+
+        // Zero dead-end invariant: EVERY river path must exit off the map edge, enter a water sink, or merge into another river!
+        Check(net.Paths.Count > 0, "At least one river path generated");
+        for (int p = 0; p < net.Paths.Count; p++)
+        {
+            List<HexKey> path = net.Paths[p];
+            HexKey end = path[path.Count - 1];
+            MapBounds.AxialToOffset(end.q, end.r, out int col, out int row);
+            bool onEdge = col <= bounds.minCol || col >= bounds.maxCol || row <= bounds.minR || row >= bounds.maxR;
+            bool touchesSea = false;
+            bool mergesRiver = false;
+            for (int d = 0; d < 6; d++)
+            {
+                var nb = new HexKey(end.q + RiverNetworkRules.AxialDirs[d].q, end.r + RiverNetworkRules.AxialDirs[d].r);
+                if (isSea(nb)) touchesSea = true;
+            }
+            for (int o = 0; o < net.Paths.Count; o++)
+                if (o != p && net.Paths[o].Contains(end)) mergesRiver = true;
+            Check(onEdge || touchesSea || mergesRiver, $"River path {p} must exit cleanly (not dead-end at ({end.q},{end.r}))");
+        }
     }
 }

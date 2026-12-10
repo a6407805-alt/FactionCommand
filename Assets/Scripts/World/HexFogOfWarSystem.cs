@@ -137,7 +137,7 @@ namespace FactionCommand.World
             _mr.shadowCastingMode = ShadowCastingMode.Off;
             _mr.receiveShadows = false;
 
-            _matUnexplored = FactionCommandPalette.CreateUrpLit("FogShroudMat", FactionCommandPalette.BattleFogShroud, 0f, 0.06f);
+            _matUnexplored = FactionCommandPalette.CreateUrpLitTextured("FogShroudMat", FactionCommandPalette.BattleFogShroud, "HexTextures/Tex_SandCarved_Albedo", "HexTextures/Tex_SandCarved_Normal", 0.02f, 0.08f, 0.45f, 0.35f);
             _matExplored   = FactionCommandPalette.CreateUrpLit("FogExploredMat", FactionCommandPalette.BattleFogExplored, 0f, 0.14f);
             _mr.sharedMaterials = new[] { _matUnexplored, _matExplored };
 
@@ -384,7 +384,7 @@ namespace FactionCommand.World
                         {
                             float topY = GetCachedTopY(seed, preset, q, r);
                             float centerY = topY + 1.85f;
-                            float skirtY = topY - 0.35f;
+                            float skirtY = topY - 2.4f;
                             AddSmoothFogHex(_fogVerts, _fogNorms, _fogTrisUnexplored, coord, topY, centerY, skirtY, HexMath.HexRadius * 1.005f, seed, preset);
                         }
                     }
@@ -413,11 +413,13 @@ namespace FactionCommand.World
             Vector3 c = HexMath.HexToWorld(coord.x, coord.y, 0f);
             float[] cornerY = new float[6];
             bool[] edgeExposed = new bool[6];
+            bool[] edgeMapBorder = new bool[6];
 
             for (int e = 0; e < 6; e++)
             {
                 Vector2Int nb = coord + EdgeNeighborDirs[e];
-                edgeExposed[e] = _shownVisible.Contains(nb) || _shownExplored.Contains(nb);
+                edgeMapBorder[e] = HexMath.ActiveMapBounds.enabled && !HexMath.ActiveMapBounds.ContainsHex(nb.x, nb.y);
+                edgeExposed[e] = !edgeMapBorder[e] && (_shownVisible.Contains(nb) || _shownExplored.Contains(nb));
             }
 
             for (int v = 0; v < 6; v++)
@@ -428,8 +430,8 @@ namespace FactionCommand.World
                 Vector2Int nbB = coord + EdgeNeighborDirs[nextEdge];
                 bool expA = edgeExposed[prevEdge];
                 bool expB = edgeExposed[nextEdge];
-                float topA = GetCachedTopY(seed, preset, nbA.x, nbA.y);
-                float topB = GetCachedTopY(seed, preset, nbB.x, nbB.y);
+                float topA = edgeMapBorder[prevEdge] ? tileTopY : GetCachedTopY(seed, preset, nbA.x, nbA.y);
+                float topB = edgeMapBorder[nextEdge] ? tileTopY : GetCachedTopY(seed, preset, nbB.x, nbB.y);
                 if (expA || expB)
                 {
                     // Symmetric corner height across all 3 hexes meeting at vertex v (zero seam cracks!)
@@ -460,7 +462,7 @@ namespace FactionCommand.World
                 tris.Add(centerIdx + 1 + n);
                 tris.Add(centerIdx + 1 + i);
 
-                if (edgeExposed[i])
+                if (edgeExposed[i] || edgeMapBorder[i])
                 {
                     Vector2 p0 = UnitHex[i] * r;
                     Vector2 p1 = UnitHex[n] * r;
