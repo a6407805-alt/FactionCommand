@@ -145,6 +145,17 @@ namespace FactionCommand.World
         private Mesh _meshCloudStorm;
         private Quaternion _cloudMeshRot = Quaternion.identity;
 
+        private sealed class CachedCloudMesh
+        {
+            public Vector3[] Verts;
+            public Vector3[] Norms;
+            public int[][] SubTris;
+        }
+        private CachedCloudMesh _cachedCloudFair;
+        private CachedCloudMesh _cachedCloudRain;
+        private CachedCloudMesh _cachedCloudStorm;
+        private bool _allCloudsDirty = true;
+
         private sealed class SmogPuff
         {
             public Transform Tf;
@@ -245,11 +256,14 @@ namespace FactionCommand.World
             _weatherOverlayMr.sharedMaterials = _weatherOverlayMats;
             _weatherOverlayObj.SetActive(false);
 
-            // Load real Blender-sculpted 3D cumulus & storm cloud FBXs!
+            // Load real Blender-sculpted 3D cumulus & storm cloud FBXs and cache vertex/index arrays ONCE (zero per-turn GC allocations!)
             _meshCloudFair  = LoadBlenderCloudMesh("HexMeshes/HexCloud_Fair",  out Quaternion rotA);
             _meshCloudRain  = LoadBlenderCloudMesh("HexMeshes/HexCloud_Rain",  out _);
             _meshCloudStorm = LoadBlenderCloudMesh("HexMeshes/HexCloud_Storm", out _);
             _cloudMeshRot   = rotA;
+            _cachedCloudFair  = CacheCloudMeshData(_meshCloudFair);
+            _cachedCloudRain  = CacheCloudMeshData(_meshCloudRain);
+            _cachedCloudStorm = CacheCloudMeshData(_meshCloudStorm);
 
             // Pool precipitation drops around focus + render ALL map clouds together in _allCloudsObj!
             var rng = new System.Random(4409);
@@ -320,7 +334,7 @@ namespace FactionCommand.World
             _smogRoot.gameObject.SetActive(true);
             SetCameraLayer(_cameraLayer);
             ApplyWeatherVisuals();
-            RebuildAllMapCloudsMesh();
+            RebuildAllMapCloudsMeshIfVisible();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -333,7 +347,9 @@ namespace FactionCommand.World
 
             bool showClouds = layer != BattlefieldCameraLayer.Underground;
             if (_cloudsRoot != null) _cloudsRoot.gameObject.SetActive(showClouds);
-            if (_allCloudsObj != null) _allCloudsObj.SetActive(layer == BattlefieldCameraLayer.Air || layer == BattlefieldCameraLayer.Orbital);
+            bool showAllClouds = layer == BattlefieldCameraLayer.Air || layer == BattlefieldCameraLayer.Orbital;
+            if (_allCloudsObj != null) _allCloudsObj.SetActive(showAllClouds);
+            if (showAllClouds && _allCloudsDirty) RebuildAllMapCloudsMesh();
             if (_weatherOverlayObj != null) _weatherOverlayObj.SetActive(layer != BattlefieldCameraLayer.Underground);
 
             if (_smogRoot != null)
@@ -487,7 +503,7 @@ namespace FactionCommand.World
             }
 
             ApplyWeatherVisuals();
-            RebuildAllMapCloudsMesh();
+            RebuildAllMapCloudsMeshIfVisible();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -501,7 +517,7 @@ namespace FactionCommand.World
             JetStream.speed = Mathf.Lerp(6f, 18f, WindStrength);
             JetStream.strength01 = WindStrength;
             ApplyWeatherVisuals();
-            RebuildAllMapCloudsMesh();
+            RebuildAllMapCloudsMeshIfVisible();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
@@ -517,7 +533,7 @@ namespace FactionCommand.World
                 default:                 CurrentWeather = WeatherType.Rainstorm; break;
             }
             ApplyWeatherVisuals();
-            RebuildAllMapCloudsMesh();
+            RebuildAllMapCloudsMeshIfVisible();
             RefreshPerTileClouds();
             OnWeatherOrWindChanged?.Invoke();
         }
@@ -530,7 +546,7 @@ namespace FactionCommand.World
             FrontField.AdvanceTurn(_seed, _jetRound + 1, wv.x, wv.z, HexMath.ActiveMapBounds, (int)HexMath.ActiveSeason, (int)_preset, HexMath.VolcanoHexes, FactionCommandBalanceConfig.Active);
             RebuildJetStreams(_jetRound);
             ApplyWeatherVisuals();
-            RebuildAllMapCloudsMesh();
+            RebuildAllMapCloudsMeshIfVisible();
             RefreshPerTileClouds();
             RebuildWeatherOverlays();
             OnWeatherOrWindChanged?.Invoke();
@@ -650,10 +666,32 @@ namespace FactionCommand.World
                 _cloudPool[i].Root.SetActive(false);
         }
 
-        /// <summary>Merges EVERY cloud tile across the entire map into one batched GPU mesh so zero cutoff ever appears.</summary>
+        private void RebuildAllMapCloudsMeshIfVisible()
+        {
+            _allCloudsDirty = true;
+            if (_cameraLayer == BattlefieldCameraLayer.Air || _cameraLayer == BattlefieldCameraLayer.Orbital)
+                RebuildAllMapCloudsMesh();
+        }
+
+        private static CachedCloudMesh CacheCloudMeshData(Mesh m)
+        {
+            if (m == null || !m.isReadable) return null;
+            int sc = m.subMeshCount;
+            var sub = new int[sc][];
+            for (int s = 0; s < sc; s++) sub[s] = m.GetTriangles(s);
+            return new CachedCloudMesh
+            {
+                Verts = m.vertices,
+                Norms = m.normals,
+                SubTris = sub
+            };
+        }
+
+        /// <summary>Merges EVERY cloud tile across the entire map into one batched GPU mesh using pre-cached arrays (zero per-tile allocations).</summary>
         private void RebuildAllMapCloudsMesh()
         {
             if (!_active || _allCloudsMesh == null) return;
+            _allCloudsDirty = false;
             MapBounds b = HexMath.ActiveMapBounds;
             int margin = b.enabled ? 8 : 25;
             int minCol = b.enabled ? b.minCol - margin : -25;
@@ -661,10 +699,14 @@ namespace FactionCommand.World
             int minR = b.enabled ? b.minR - margin : -25;
             int maxR = b.enabled ? b.maxR + margin : 25;
 
-            var verts = new List<Vector3>(16384);
-            var norms = new List<Vector3>(16384);
+            var verts = new List<Vector3>(32768);
+            var norms = new List<Vector3>(32768);
             var subTris = new List<int>[7];
-            for (int i = 0; i < 7; i++) subTris[i] = new List<int>(2048);
+            for (int i = 0; i < 7; i++) subTris[i] = new List<int>(4096);
+
+            Quaternion[] preRot = new Quaternion[6];
+            for (int rIdx = 0; rIdx < 6; rIdx++)
+                preRot[rIdx] = _cloudMeshRot * Quaternion.Euler(0f, 0f, rIdx * 60f);
 
             for (int row = minR; row <= maxR; row++)
             {
@@ -674,38 +716,38 @@ namespace FactionCommand.World
                     HexCloudType ct = GetHexCloudType(q, r);
                     if (ct == HexCloudType.None) continue;
 
-                    Mesh src = _meshCloudFair;
+                    CachedCloudMesh src = _cachedCloudFair;
                     int topSlot = 0, underSlot = 1;
                     switch (ct)
                     {
                         case HexCloudType.RainCloud:
                             topSlot = 2; underSlot = 3;
-                            src = ((HexMath.HashHex(_seed, q, r, 73u) % 3u) == 0u && _meshCloudStorm != null) ? _meshCloudStorm : _meshCloudRain;
+                            src = ((HexMath.HashHex(_seed, q, r, 73u) % 3u) == 0u && _cachedCloudStorm != null) ? _cachedCloudStorm : _cachedCloudRain;
                             break;
                         case HexCloudType.SnowCloud:
-                            topSlot = 4; underSlot = 1; src = _meshCloudRain; break;
+                            topSlot = 4; underSlot = 1; src = _cachedCloudRain; break;
                         case HexCloudType.SandCloud:
-                            topSlot = 5; underSlot = 3; src = _meshCloudRain; break;
+                            topSlot = 5; underSlot = 3; src = _cachedCloudRain; break;
                         case HexCloudType.SmogCloud:
-                            topSlot = 6; underSlot = 3; src = _meshCloudStorm != null ? _meshCloudStorm : _meshCloudRain; break;
+                            topSlot = 6; underSlot = 3; src = _cachedCloudStorm != null ? _cachedCloudStorm : _cachedCloudRain; break;
                     }
                     if (src == null) continue;
 
                     Vector3 wp = HexMath.HexToWorld(q, r, HexMath.AirLayerAltitude);
-                    Quaternion rot = _cloudMeshRot * Quaternion.Euler(0f, 0f, (HexMath.HashHex(_seed, q, r, 31u) % 6u) * 60f);
-                    Vector3[] sv = src.vertices;
-                    Vector3[] sn = src.normals;
+                    Quaternion rot = preRot[HexMath.HashHex(_seed, q, r, 31u) % 6u];
+                    Vector3[] sv = src.Verts;
+                    Vector3[] sn = src.Norms;
                     int baseIdx = verts.Count;
                     for (int i = 0; i < sv.Length; i++)
                     {
                         verts.Add(wp + rot * (sv[i] * 1.18f));
                         norms.Add(rot * (i < sn.Length ? sn[i] : Vector3.up));
                     }
-                    int sc = src.subMeshCount;
+                    int sc = src.SubTris.Length;
                     for (int s = 0; s < sc; s++)
                     {
                         int dstSlot = s == 0 ? topSlot : underSlot;
-                        int[] st = src.GetTriangles(s);
+                        int[] st = src.SubTris[s];
                         List<int> dst = subTris[dstSlot];
                         for (int t = 0; t < st.Length; t++) dst.Add(baseIdx + st[t]);
                     }

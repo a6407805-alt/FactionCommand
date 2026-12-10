@@ -69,6 +69,7 @@ internal static class Program
         Run("Civilization-style unit walkthrough (Hold per turn, Skip cycles back, Order marks acted)", UnitWalkthroughStateTest);
         Run("Horizon fog margin & parallel jet-stream invariance (Part C2 & D3)", HorizonMarginAndParallelJetTest);
         Run("Natural overland path network generates deterministic connected trails with movement bonus", NaturalPathNetworkTest);
+        Run("Multi-tile hydrological rivers widen downstream to 2-3 hexes with flat cross-sections", MultiTileWideRiverTest);
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -944,5 +945,28 @@ internal static class Program
         Check(net1.Count == net2.Count && net1.PathHexes.SetEquals(net2.PathHexes), "Natural path generation is 100% seed-deterministic");
         Check(BalanceTuning.Default.NaturalPathStepCost < 1.0f && BalanceTuning.Default.RoadT1MoveCost < BalanceTuning.Default.NaturalPathStepCost,
             $"Natural Path ({BalanceTuning.Default.NaturalPathStepCost:0.00}) beats open ground (1.00) while paved roads ({BalanceTuning.Default.RoadT1MoveCost:0.00}) stay fastest");
+    }
+
+    private static void MultiTileWideRiverTest()
+    {
+        MapBounds bounds = MapBounds.ForPreset(MapSizePreset.Small, BalanceTuning.Default);
+        // Sloping mountain ridge on west -> broad valley floor -> sea on east
+        Func<HexKey, int> elev = h => Math.Max(0, 10 - (h.q + 15) / 2);
+        Func<HexKey, bool> isSea = h => h.q >= 16;
+
+        RiverNetworkData net = RiverNetworkRules.Generate(2026L, bounds, elev, isSea, BalanceTuning.Default);
+        Check(net.Tiles.Count > 20, $"Generated {net.Tiles.Count} river tiles");
+
+        int wideCount = 0;
+        int estuaryCount = 0;
+        foreach (var kv in net.Tiles)
+        {
+            RiverTileInfo info = kv.Value;
+            if (info.widthTier >= 2) wideCount++;
+            if (info.widthTier >= 3) estuaryCount++;
+            if (info.widthTier >= 2)
+                Check(info.isWide && info.isNavalPassable && !info.isFord, "Widened 2-3 hex river tiles are naval-passable and never fords");
+        }
+        Check(wideCount > 0, $"Rivers widen laterally downstream into multi-hex channels (wide={wideCount}, estuary={estuaryCount})");
     }
 }

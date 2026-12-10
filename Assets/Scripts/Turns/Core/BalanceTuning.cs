@@ -187,8 +187,10 @@ namespace FactionCommand.Turns
         public int RiverSourceMinElevation = 6;
         /// <summary>TUNABLE GUESS: minimum hex spacing between river source springs.</summary>
         public int RiverSourceMinSpacing = 10;
-        /// <summary>TUNABLE GUESS: upstream tributary flow count needed for a wide river visual/channel.</summary>
+        /// <summary>TUNABLE GUESS: upstream tributary flow count needed for a 2-hex-wide valley river.</summary>
         public int RiverWideFlowThreshold = 3;
+        /// <summary>PROVISIONAL: accumulated discharge needed for a 3-hex-wide lower river / coastal estuary.</summary>
+        public int RiverEstuaryFlowThreshold = 5;
         /// <summary>TUNABLE GUESS: minimum accumulated flow for a river hex to be navigable by naval craft.</summary>
         public int RiverNavalMinFlow = 2;
         /// <summary>TUNABLE GUESS: maximum flow allowed on natural shallow ford crossings.</summary>

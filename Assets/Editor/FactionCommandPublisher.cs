@@ -134,7 +134,7 @@ namespace FactionCommand.EditorTools
             {
                 FactionCommandSceneSetup.SetupMainMenuScene();
 
-                const string cliVersion = "0.1.28";
+                const string cliVersion = "0.1.29";
                 if (Directory.Exists(BuildDir)) Directory.Delete(BuildDir, true);
                 Directory.CreateDirectory(BuildDir);
                 PlayerSettings.bundleVersion = cliVersion;

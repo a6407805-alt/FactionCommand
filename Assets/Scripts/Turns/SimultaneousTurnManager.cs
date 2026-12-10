@@ -1089,7 +1089,7 @@ namespace FactionCommand.Turns
                     u.MarkMovedThisRound();
                     float timeout = 6f;
                     while (u != null && u.IsMoving && timeout > 0f) { timeout -= Time.deltaTime; yield return null; }
-                    _world.RefreshFogOfWar();
+                    _world.MarkFogDirty();
                     break;
                 }
                 case ResolutionEventKind.LayerShifted:
@@ -1099,7 +1099,7 @@ namespace FactionCommand.Turns
                     Feedback(msg);
                     float timeout = 5f;
                     while (u != null && u.IsTransiting && timeout > 0f) { timeout -= Time.deltaTime; yield return null; }
-                    _world.RefreshFogOfWar();
+                    _world.MarkFogDirty();
                     break;
                 }
                 case ResolutionEventKind.StanceChanged:
@@ -1198,7 +1198,7 @@ namespace FactionCommand.Turns
                     }
                 }
             }
-            _world.RefreshFogOfWar();
+            _world.MarkFogDirty();
 
             // End-of-turn Flamethrower burn ticks + Orbital Fuel / Refuel / Space Station Crash loop!
             ProcessEndOfTurnStatusAndOrbital();

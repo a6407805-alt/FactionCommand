@@ -48,6 +48,7 @@ namespace FactionCommand.World
 
         private const int StreamRadiusChunks = 5; // Expanded 11x11 chunk preload around focus (Parts A5 & C4)
         private const int MaxChunksPerFrame = 6;
+        private const int MaxSeasonRebuildsPerFrame = 2; // Smooth staggered chunk rebuilds on season shifts (zero Ready freeze!)
 
         private Transform _chunksRoot;
         private Transform _unitsRoot;
@@ -78,6 +79,8 @@ namespace FactionCommand.World
         private readonly Dictionary<Vector2Int, GameObject> _chunks = new Dictionary<Vector2Int, GameObject>();
         private readonly Queue<Vector2Int> _buildQueue = new Queue<Vector2Int>();
         private readonly HashSet<Vector2Int> _queuedSet = new HashSet<Vector2Int>();
+        private readonly Queue<Vector2Int> _rebuildQueue = new Queue<Vector2Int>();
+        private readonly HashSet<Vector2Int> _rebuildQueuedSet = new HashSet<Vector2Int>();
 
         private Vector2Int _lastCenterChunk = new Vector2Int(int.MinValue, int.MinValue);
         private Vector2Int _lastHoveredHex = new Vector2Int(int.MinValue, int.MinValue);
@@ -457,9 +460,31 @@ namespace FactionCommand.World
             ApplySeasonMaterials(season);
             if (applyWeatherShift) _weather?.ApplySeasonWeatherShift(season);
 
-            // Rebuild loaded chunks so Winter FrozenIce / snowline / Summer thaw terraform immediately!
-            RebuildChunksAndUnits(new HashSet<Vector2Int>(_chunks.Keys));
-            NotifyFeedback($"SEASON SHIFTED TO {season.ToString().ToUpperInvariant()} — Terrain, trees & water terraformed!");
+            // Stagger chunk mesh + MeshCollider rebuilds across frames (closest to camera first) so Ready NEVER freezes!
+            EnqueueStaggeredChunkRebuilds(_chunks.Keys);
+            NotifyFeedback($"SEASON SHIFTED TO {season.ToString().ToUpperInvariant()} — Terrain, trees & water terraforming!");
+        }
+
+        private void EnqueueStaggeredChunkRebuilds(IEnumerable<Vector2Int> chunks)
+        {
+            if (chunks == null) return;
+            _fog?.InvalidateHeightCache();
+            Vector2Int focusHex = HexMath.WorldToHex(_streamFocus);
+            Vector2Int focusChunk = new Vector2Int(HexMath.FloorDiv(focusHex.x, HexMath.ChunkSize), HexMath.FloorDiv(focusHex.y, HexMath.ChunkSize));
+            var sorted = new List<Vector2Int>();
+            foreach (Vector2Int cc in chunks)
+            {
+                if (_chunks.ContainsKey(cc) && _rebuildQueuedSet.Add(cc))
+                    sorted.Add(cc);
+            }
+            sorted.Sort((a, b) =>
+            {
+                int da = (a.x - focusChunk.x) * (a.x - focusChunk.x) + (a.y - focusChunk.y) * (a.y - focusChunk.y);
+                int db = (b.x - focusChunk.x) * (b.x - focusChunk.x) + (b.y - focusChunk.y) * (b.y - focusChunk.y);
+                return da.CompareTo(db);
+            });
+            for (int i = 0; i < sorted.Count; i++)
+                _rebuildQueue.Enqueue(sorted[i]);
         }
 
         public void TriggerNaturalDisaster()
@@ -528,12 +553,20 @@ namespace FactionCommand.World
 
         public void RebuildChunksAndUnits(HashSet<Vector2Int> affectedChunks)
         {
-            if (affectedChunks != null)
+            if (affectedChunks != null && affectedChunks.Count > 0)
             {
-                foreach (Vector2Int cc in affectedChunks)
+                _fog?.InvalidateHeightCache();
+                if (affectedChunks.Count > 6)
                 {
-                    if (_chunks.ContainsKey(cc))
-                        RebuildChunkInPlace(cc);
+                    EnqueueStaggeredChunkRebuilds(affectedChunks);
+                }
+                else
+                {
+                    foreach (Vector2Int cc in affectedChunks)
+                    {
+                        if (_chunks.ContainsKey(cc))
+                            RebuildChunkInPlace(cc);
+                    }
                 }
             }
             // Snap non-moving units to updated elevations after Earthquakes / Volcanoes / Tsunamis!
@@ -542,7 +575,7 @@ namespace FactionCommand.World
                 if (Units[i] != null && !Units[i].IsMoving)
                     Units[i].SnapToHex(Units[i].AnchorHex, ActiveSeed, ActivePreset);
             }
-            RefreshFogOfWar();
+            MarkFogDirty();
             if (HasHoveredTile)
             {
                 HoveredTile = HexMath.SampleTile(ActiveSeed, ActivePreset, HoveredTile.Q, HoveredTile.R);
@@ -656,14 +689,14 @@ namespace FactionCommand.World
                 Units[i].RefreshTurnActions();
             }
 
-            // Advance season every 2 Battle Rounds (Spring -> Summer -> Fall -> Winter) so terrain & disasters evolve!
-            if (battleRound > 1 && (battleRound % 2 == 1))
+            // Advance season every 4 Battle Rounds (Spring -> Summer -> Fall -> Winter) with smooth staggered chunk updates!
+            if (battleRound > 1 && (battleRound % 4 == 1))
                 SetSeason((WorldSeason)(((int)HexMath.ActiveSeason + 1) % 4), applyWeatherShift: false);
 
             if (_weather != null)
             {
                 _weather.AdvanceTurnWindAndWeather(battleRound);
-                RefreshFogOfWar();
+                MarkFogDirty();
                 NotifyFeedback($"TURN {battleRound} STARTED — ALL UNITS REFRESHED (1/1 AP) · {HexMath.ActiveSeason.ToString().ToUpperInvariant()} · WIND: {_weather.CompassLabel()} {Mathf.RoundToInt(_weather.TargetWindAngleDeg):000}°");
             }
             _disasters?.AdvanceDisastersForNewTurn(battleRound, _streamFocus, this);
@@ -826,6 +859,8 @@ namespace FactionCommand.World
             return true;
         }
 
+        public void MarkFogDirty() => _fogDirty = true;
+
         public void RefreshFogOfWar()
         {
             _fogDirty = false;
@@ -857,7 +892,17 @@ namespace FactionCommand.World
                 built++;
             }
 
-            if (built > 0 || _fogDirty)
+            int rebuilt = 0;
+            while (_rebuildQueue.Count > 0 && rebuilt < MaxSeasonRebuildsPerFrame)
+            {
+                Vector2Int cc = _rebuildQueue.Dequeue();
+                _rebuildQueuedSet.Remove(cc);
+                if (!_chunks.ContainsKey(cc)) continue;
+                RebuildChunkInPlace(cc);
+                rebuilt++;
+            }
+
+            if (built > 0 || rebuilt > 0 || _fogDirty)
                 RefreshFogOfWar();
 
             UpdateHexHover();
@@ -1768,6 +1813,8 @@ namespace FactionCommand.World
         {
             _buildQueue.Clear();
             _queuedSet.Clear();
+            _rebuildQueue.Clear();
+            _rebuildQueuedSet.Clear();
             foreach (KeyValuePair<Vector2Int, GameObject> kvp in _chunks)
             {
                 _weather?.UnregisterChunkSmog(kvp.Key);

@@ -72,6 +72,24 @@ namespace FactionCommand.World
         private Material _matUnexplored;
         private Material _matExplored;
         private Mesh _fogMesh;
+        private readonly Dictionary<long, float> _topYCache = new Dictionary<long, float>(8192);
+        private readonly List<Vector3> _fogVerts = new List<Vector3>(16384);
+        private readonly List<Vector3> _fogNorms = new List<Vector3>(16384);
+        private readonly List<int> _fogTrisUnexplored = new List<int>(16384);
+        private readonly List<int> _fogTrisExplored = new List<int>(4096);
+
+        private static long PackHex(int q, int r) => ((long)q << 32) | (uint)r;
+
+        public void InvalidateHeightCache() => _topYCache.Clear();
+
+        private float GetCachedTopY(long seed, WorldBiomePreset preset, int q, int r)
+        {
+            long k = PackHex(q, r);
+            if (_topYCache.TryGetValue(k, out float y)) return y;
+            y = HexMath.SampleTile(seed, preset, q, r).TopY;
+            _topYCache[k] = y;
+            return y;
+        }
 
         private static readonly Vector2[] UnitHex = BuildUnitHex();
 
@@ -137,6 +155,7 @@ namespace FactionCommand.World
             _unitExplored.Clear();
             _lastFix.Clear();
             _sonarContacts.Clear();
+            _topYCache.Clear();
             _shownVisible = _visible;
             _shownExplored = _explored;
             _fogMeshObj.SetActive(FogEnabled);
@@ -339,12 +358,12 @@ namespace FactionCommand.World
                 return;
             }
 
-            // 4. Rebuild batched 3D Fog-of-War shroud caps across loaded chunks for the view on screen.
+            // 4. Rebuild batched 3D Fog-of-War shroud caps across loaded chunks using pooled lists & cached heights.
             _fogMeshObj.SetActive(true);
-            var verts = new List<Vector3>(8192);
-            var norms = new List<Vector3>(8192);
-            var trisUnexplored = new List<int>(8192);
-            var trisExplored = new List<int>(4096);
+            _fogVerts.Clear();
+            _fogNorms.Clear();
+            _fogTrisUnexplored.Clear();
+            _fogTrisExplored.Clear();
 
             foreach (Vector2Int cc in activeChunks)
             {
@@ -360,16 +379,12 @@ namespace FactionCommand.World
                         if (_shownVisible.Contains(coord)) continue;
 
                         bool isExplored = _shownExplored.Contains(coord);
-                        HexTileData tile = HexMath.SampleTile(seed, preset, q, r);
-                        Vector3 wp = HexMath.HexToWorld(q, r, 0f);
-
                         if (!isExplored)
                         {
-                            // Smooth rolling twilight fog blanket high enough to conceal unscouted trees & structures,
-                            // gently sloping down at the Explored/Visible boundary so it never looks like floating props in a void!
-                            float centerY = tile.TopY + 1.85f;
-                            float skirtY = tile.TopY - 0.35f;
-                            AddSmoothFogHex(verts, norms, trisUnexplored, coord, tile, centerY, skirtY, HexMath.HexRadius * 1.005f, seed, preset);
+                            float topY = GetCachedTopY(seed, preset, q, r);
+                            float centerY = topY + 1.85f;
+                            float skirtY = topY - 0.35f;
+                            AddSmoothFogHex(_fogVerts, _fogNorms, _fogTrisUnexplored, coord, topY, centerY, skirtY, HexMath.HexRadius * 1.005f, seed, preset);
                         }
                     }
                 }
@@ -377,10 +392,10 @@ namespace FactionCommand.World
 
             _fogMesh.Clear();
             _fogMesh.subMeshCount = 2;
-            _fogMesh.SetVertices(verts);
-            _fogMesh.SetNormals(norms);
-            _fogMesh.SetTriangles(trisUnexplored, 0, calculateBounds: false);
-            _fogMesh.SetTriangles(trisExplored, 1, calculateBounds: false);
+            _fogMesh.SetVertices(_fogVerts);
+            _fogMesh.SetNormals(_fogNorms);
+            _fogMesh.SetTriangles(_fogTrisUnexplored, 0, calculateBounds: false);
+            _fogMesh.SetTriangles(_fogTrisExplored, 1, calculateBounds: false);
             _fogMesh.RecalculateBounds();
         }
 
@@ -392,7 +407,7 @@ namespace FactionCommand.World
         }
 
         private void AddSmoothFogHex(List<Vector3> verts, List<Vector3> norms, List<int> tris,
-            Vector2Int coord, HexTileData tile, float centerY, float skirtY, float r, long seed, WorldBiomePreset preset)
+            Vector2Int coord, float tileTopY, float centerY, float skirtY, float r, long seed, WorldBiomePreset preset)
         {
             Vector3 c = HexMath.HexToWorld(coord.x, coord.y, 0f);
             float[] cornerY = new float[6];
@@ -412,18 +427,18 @@ namespace FactionCommand.World
                 Vector2Int nbB = coord + EdgeNeighborDirs[nextEdge];
                 bool expA = edgeExposed[prevEdge];
                 bool expB = edgeExposed[nextEdge];
+                float topA = GetCachedTopY(seed, preset, nbA.x, nbA.y);
+                float topB = GetCachedTopY(seed, preset, nbB.x, nbB.y);
                 if (expA || expB)
                 {
                     // Symmetric corner height across all 3 hexes meeting at vertex v (zero seam cracks!)
-                    float tMax = Mathf.Max(tile.TopY, Mathf.Max(
-                        HexMath.SampleTile(seed, preset, nbA.x, nbA.y).TopY,
-                        HexMath.SampleTile(seed, preset, nbB.x, nbB.y).TopY));
+                    float tMax = Mathf.Max(tileTopY, Mathf.Max(topA, topB));
                     cornerY[v] = Mathf.Min(centerY, tMax + 0.08f);
                 }
                 else
                 {
-                    float yA = HexMath.SampleTile(seed, preset, nbA.x, nbA.y).TopY + 1.85f;
-                    float yB = HexMath.SampleTile(seed, preset, nbB.x, nbB.y).TopY + 1.85f;
+                    float yA = topA + 1.85f;
+                    float yB = topB + 1.85f;
                     cornerY[v] = (centerY + yA + yB) / 3f;
                 }
             }

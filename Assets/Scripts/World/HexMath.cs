@@ -1298,17 +1298,7 @@ namespace FactionCommand.World
                 && biome != HexBiome.Water && biome != HexBiome.DeepOcean && biome != HexBiome.Volcano && biome != HexBiome.LavaFlow)
             {
                 biome = HexBiome.River;
-                int minBankElev = int.MaxValue;
-                for (int i = 0; i < 6; i++)
-                {
-                    Vector2Int nb = new Vector2Int(q, r) + AxialDirections[i];
-                    EvaluateBaseTile(seed, preset, nb.x, nb.y, out int nElev, out HexBiome nBiome, out _, out _);
-                    bool nWater = nBiome == HexBiome.Water || nBiome == HexBiome.DeepOcean || nBiome == HexBiome.Lake ||
-                                  nBiome == HexBiome.CoralShallows || nBiome == HexBiome.FrozenIce || nBiome == HexBiome.FrozenLake;
-                    if (!nWater && !ActiveRiverNetwork.TryGetTile(nb.x, nb.y, out _))
-                        if (nElev < minBankElev) minBankElev = nElev;
-                }
-                elevation = minBankElev < int.MaxValue ? Mathf.Max(0, minBankElev - 1) : Mathf.Max(0, rInfo.elevation - 1);
+                elevation = Mathf.Max(0, rInfo.elevation);
                 riverFlow = rInfo.flow;
                 riverFlowDir = rInfo.flowDirIndex;
                 isFord = rInfo.isFord;

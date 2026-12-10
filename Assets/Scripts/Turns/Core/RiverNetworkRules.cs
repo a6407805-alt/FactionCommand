@@ -7,7 +7,8 @@ namespace FactionCommand.Turns
     {
         public int flow;
         public int flowDirIndex;   // 0..5 axial direction pointing downstream (-1 = mouth/sink)
-        public int elevation;      // monotonically non-increasing channel height
+        public int elevation;      // monotonically non-increasing channel height (1+ step below dry banks)
+        public int widthTier;      // 1 = narrow headwater stream, 2 = 2-hex valley river, 3 = 2-3 hex lower estuary
         public bool isWide;        // accumulated upstream tributaries >= RiverWideFlowThreshold
         public bool isNavalPassable;
         public bool isFord;        // shallow crossable river ford
@@ -101,6 +102,7 @@ namespace FactionCommand.Turns
             var accumFlow = new Dictionary<HexKey, int>();
             var flowDir = new Dictionary<HexKey, int>();
             var chanElev = new Dictionary<HexKey, int>();
+            var maxStepFromSource = new Dictionary<HexKey, int>();
 
             for (int s = 0; s < sources.Count; s++)
             {
@@ -188,28 +190,132 @@ namespace FactionCommand.Turns
                         HexKey k = path[i];
                         accumFlow.TryGetValue(k, out int f);
                         accumFlow[k] = f + 1;
+                        if (!maxStepFromSource.TryGetValue(k, out int prevS) || i > prevS)
+                            maxStepFromSource[k] = i;
                     }
                 }
             }
 
-            // Finalize RiverTileInfo (wider downstream, naval passability, spaced shallow fords)
+            // Pass 2: Hydrological channel widening (1-hex mountain headwaters -> 2-hex valley midstream -> 2-3 hex lower estuaries)
+            var widthTiers = new Dictionary<HexKey, int>(accumFlow.Count * 2);
+            var centerlineKeys = new List<HexKey>(accumFlow.Keys);
+            for (int c = 0; c < centerlineKeys.Count; c++)
+            {
+                HexKey h = centerlineKeys[c];
+                int f = accumFlow[h];
+                int step = maxStepFromSource.TryGetValue(h, out int st) ? st : 0;
+                int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
+                int effFlow = f + (step / 8);
+
+                int wTier = 1;
+                if (effFlow >= tuning.RiverEstuaryFlowThreshold || (el <= 1 && effFlow >= tuning.RiverWideFlowThreshold))
+                    wTier = 3;
+                else if (effFlow >= tuning.RiverWideFlowThreshold || (el <= 3 && step >= 7))
+                    wTier = 2;
+
+                widthTiers[h] = wTier;
+            }
+
+            // Expand widened valley & estuary tiles laterally onto lowest non-cliff adjacent hexes
+            var widenedFlanks = new List<(HexKey flank, HexKey center, int flow, int dir, int elev, int wTier)>();
+            var claimedFlanks = new HashSet<HexKey>();
+            for (int c = 0; c < centerlineKeys.Count; c++)
+            {
+                HexKey h = centerlineKeys[c];
+                int wTier = widthTiers[h];
+                if (wTier < 2) continue;
+
+                int dir = flowDir.TryGetValue(h, out int fd) ? fd : 0;
+                int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
+                int f = accumFlow[h];
+                int flanksNeeded = wTier >= 3 ? 2 : 1;
+
+                // Score lateral neighbor hexes (prefer lowest valley floor perpendicular to flow, never climb steep cliffs)
+                var lateralCands = new List<(HexKey nb, float score)>(6);
+                for (int d = 0; d < 6; d++)
+                {
+                    if (d == dir || d == (dir + 3) % 6) continue;
+                    var nb = new HexKey(h.q + AxialDirs[d].q, h.r + AxialDirs[d].r);
+                    if (bounds.enabled && !bounds.ContainsHex(nb)) continue;
+                    if (HexKey.Distance(nb, new HexKey(0, 0)) <= 2) continue; // keep start hex dry
+                    if (accumFlow.ContainsKey(nb) || claimedFlanks.Contains(nb)) continue;
+                    if (isWaterSinkSampler != null && isWaterSinkSampler(nb)) continue;
+
+                    int ne = elevSampler(nb);
+                    if (ne > el + 1) continue; // never carve laterally up into steep mountain/cliff walls
+                    float jitter = (Hash(seed, nb.q, nb.r, 1733u) % 100u) * 0.002f;
+                    lateralCands.Add((nb, ne + jitter));
+                }
+
+                lateralCands.Sort((a, b) => a.score.CompareTo(b.score));
+                int added = 0;
+                for (int i = 0; i < lateralCands.Count && added < flanksNeeded; i++)
+                {
+                    HexKey flank = lateralCands[i].nb;
+                    claimedFlanks.Add(flank);
+                    widenedFlanks.Add((flank, h, Math.Max(f, tuning.RiverWideFlowThreshold), dir, el, wTier));
+                    added++;
+                }
+            }
+
+            for (int i = 0; i < widenedFlanks.Count; i++)
+            {
+                var wf = widenedFlanks[i];
+                accumFlow[wf.flank] = wf.flow;
+                flowDir[wf.flank] = wf.dir;
+                chanElev[wf.flank] = wf.elev;
+                widthTiers[wf.flank] = wf.wTier;
+            }
+
+            // Pass 3: Lock every river tile 1+ step below its lowest bordering dry bank while keeping wide cross-sections flat
+            var waterSurfaceElev = new Dictionary<HexKey, int>(accumFlow.Count);
+            foreach (KeyValuePair<HexKey, int> kv in accumFlow)
+            {
+                HexKey h = kv.Key;
+                int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
+                int minDryBank = int.MaxValue;
+                for (int d = 0; d < 6; d++)
+                {
+                    var nb = new HexKey(h.q + AxialDirs[d].q, h.r + AxialDirs[d].r);
+                    if (accumFlow.ContainsKey(nb)) continue;
+                    if (isWaterSinkSampler != null && isWaterSinkSampler(nb)) continue;
+                    int ne = elevSampler(nb);
+                    if (ne < minDryBank) minDryBank = ne;
+                }
+                int surf = minDryBank < int.MaxValue ? Math.Max(0, Math.Min(el - 1, minDryBank - 1)) : Math.Max(0, el - 1);
+                waterSurfaceElev[h] = surf;
+            }
+
+            // Harmonize widened flank water surface with centerline so 2-3 hex wide rivers stay completely flat across their width
+            for (int i = 0; i < widenedFlanks.Count; i++)
+            {
+                var wf = widenedFlanks[i];
+                int sharedSurf = Math.Min(waterSurfaceElev[wf.center], waterSurfaceElev[wf.flank]);
+                waterSurfaceElev[wf.center] = sharedSurf;
+                waterSurfaceElev[wf.flank] = sharedSurf;
+            }
+
+            // Finalize RiverTileInfo (wider downstream, naval passability, spaced shallow fords on narrow streams only)
             foreach (KeyValuePair<HexKey, int> kv in accumFlow)
             {
                 HexKey h = kv.Key;
                 int f = kv.Value;
                 int dir = flowDir.TryGetValue(h, out int fd) ? fd : -1;
-                int el = chanElev.TryGetValue(h, out int ce) ? ce : 1;
-                bool isWide = f >= tuning.RiverWideFlowThreshold;
-                bool isNaval = f >= tuning.RiverNavalMinFlow;
-                bool ford = f <= tuning.RiverFordMaxFlow
-                    && el >= 1
+                int surfElev = waterSurfaceElev.TryGetValue(h, out int se) ? se : 0;
+                int wTier = widthTiers.TryGetValue(h, out int wt) ? wt : 1;
+                bool isWide = wTier >= 2 || f >= tuning.RiverWideFlowThreshold;
+                bool isNaval = isWide || f >= tuning.RiverNavalMinFlow;
+                bool ford = wTier == 1
+                    && !claimedFlanks.Contains(h)
+                    && f <= tuning.RiverFordMaxFlow
                     && (Hash(seed, h.q, h.r, 1213u) % (uint)Math.Max(3, tuning.RiverFordSpacing)) == 0u;
 
                 data.Tiles[h] = new RiverTileInfo
                 {
                     flow = f,
                     flowDirIndex = dir,
-                    elevation = el,
+                    elevation = surfElev,
+                    widthTier = wTier,
                     isWide = isWide,
                     isNavalPassable = isNaval,
                     isFord = ford
