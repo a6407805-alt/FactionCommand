@@ -356,14 +356,9 @@ namespace FactionCommand.World
                         if (!isExplored)
                         {
                             // Soft sunlit atmospheric cloud-mist blanket over unseen terrain (melts into horizon without black walls)
-                            float shroudY = tile.TopY + 0.55f;
+                            float shroudY = tile.TopY + 0.45f;
                             float skirtY = tile.TopY - 0.18f;
                             AddFogHexCap(verts, norms, trisUnexplored, wp, shroudY, skirtY, HexMath.HexRadius * 1.015f);
-                        }
-                        else
-                        {
-                            // Subtle low rim around previously explored hexes (memory veil)
-                            AddFogHexRing(verts, norms, trisExplored, wp, tile.TopY + 0.12f, HexMath.HexRadius * 0.72f, HexMath.HexRadius * 0.98f);
                         }
                     }
                 }

@@ -1430,9 +1430,9 @@ namespace FactionCommand.Menu
             hexPanel.rectTransform.anchorMax = new Vector2(0f, 0f);
             hexPanel.rectTransform.pivot = new Vector2(0f, 0f);
             hexPanel.rectTransform.anchoredPosition = new Vector2(14f, 304f);
-            hexPanel.rectTransform.sizeDelta = new Vector2(490f, 224f);
-            _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexPanel.transform, "Click any hexagon to inspect terrain, path/road bonus, defense & yield.", 11.5f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
-            MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 12f, 10f, 36f, 10f);
+            hexPanel.rectTransform.sizeDelta = new Vector2(520f, 236f);
+            _hexInspectorText = MenuUiKit.CreateText("HexInspectorText", hexPanel.transform, "Click any hexagon to inspect terrain, path/road bonus, defense & yield.", 11f, FactionCommandPalette.HaloIce, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+            MenuUiKit.StretchFill(_hexInspectorText.rectTransform, 14f, 10f, 38f, 10f);
             UnityEngine.UI.Button hexCloseBtn = MenuUiKit.CreateButton("CloseHexBtn", hexPanel.transform, "X", () => { _hexInspectorPanel?.SetActive(false); _hexWorld?.ClearSelectedTile(); }, primary: false, height: 22f, fontSize: 11f);
             RectTransform hcRt = hexCloseBtn.GetComponent<RectTransform>();
             hcRt.anchorMin = new Vector2(1f, 1f); hcRt.anchorMax = new Vector2(1f, 1f); hcRt.pivot = new Vector2(1f, 1f);

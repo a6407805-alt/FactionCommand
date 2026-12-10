@@ -956,12 +956,13 @@ namespace FactionCommand.World
                 elevF = Mathf.Max(elevF, volcH);
             }
 
-            // Wide gradual terraced Canyon Ravine to the west — descends smoothly Lv 2 -> 1 -> 0 -> -1 -> -2 -> -3 -> -4 (NEVER a black pit!)
+            // Wide gradual terraced Canyon Ravine — softly fades near origin valley so it never chops a sheer wall!
             isRavine = false;
             inRavineBand = !inOriginSafe && !isShowcaseBay && faultDist < ravineWidth && cont > 0.34f;
             if (inRavineBand)
             {
-                float depth01 = 1f - SmoothStep01(0.010f, ravineWidth, faultDist);
+                float originMask = SmoothStep01(7.5f, 12.5f, distOrigin);
+                float depth01 = (1f - SmoothStep01(0.010f, ravineWidth, faultDist)) * originMask;
                 float targetDepth = Mathf.Lerp(-4.0f, -1.2f, rampStrength * 0.65f);
                 elevF = Mathf.Lerp(elevF, targetDepth, depth01);
                 if (elevF < -0.35f) isRavine = true;
@@ -1026,7 +1027,7 @@ namespace FactionCommand.World
             }
             else if (isVolcanoCenter)
             {
-                elevation = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(elevF, 12f)), 10, 20);
+                elevation = Mathf.Clamp(Mathf.RoundToInt(elevF), 6, 16);
                 biome = HexBiome.Volcano;
             }
             else if (isVolcanoSlope)
