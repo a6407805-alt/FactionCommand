@@ -232,15 +232,15 @@ namespace FactionCommand.World
             _weatherOverlayMf.sharedMesh = _weatherOverlayMesh;
             _weatherOverlayMats = new[]
             {
-                FactionCommandPalette.CreateUrpLit("WxRainOvl",    FactionCommandPalette.WeatherRain,     0.05f, 0.55f, FactionCommandPalette.WeatherRain * 0.45f),
-                FactionCommandPalette.CreateUrpLit("WxStormOvl",   FactionCommandPalette.WeatherThunder,  0.08f, 0.50f, FactionCommandPalette.HaloBlue * 0.65f),
-                FactionCommandPalette.CreateUrpLit("WxHailOvl",    FactionCommandPalette.WeatherHail,     0.05f, 0.70f, FactionCommandPalette.WeatherHail * 0.50f),
-                FactionCommandPalette.CreateUrpLit("WxSnowOvl",    FactionCommandPalette.WeatherSnow,     0.02f, 0.45f, FactionCommandPalette.WeatherSnow * 0.30f),
-                FactionCommandPalette.CreateUrpLit("WxBlizzOvl",   FactionCommandPalette.WeatherBlizzard, 0.02f, 0.60f, FactionCommandPalette.WeatherBlizzard * 0.50f),
-                FactionCommandPalette.CreateUrpLit("WxFogOvl",     FactionCommandPalette.WeatherFogTint,  0.02f, 0.25f, FactionCommandPalette.WeatherFogTint * 0.35f),
-                FactionCommandPalette.CreateUrpLit("WxSandOvl",    FactionCommandPalette.WeatherSand,     0.02f, 0.20f, FactionCommandPalette.WeatherSand * 0.35f),
-                FactionCommandPalette.CreateUrpLit("WxHeatOvl",    FactionCommandPalette.WeatherHeatTint, 0.05f, 0.30f, FactionCommandPalette.WeatherHeatTint * 0.75f),
-                FactionCommandPalette.CreateUrpLit("WxAshOvl",     FactionCommandPalette.WeatherAshTint,  0.02f, 0.15f, FactionCommandPalette.HexLavaGlow * 0.35f),
+                FactionCommandPalette.CreateUrpLit("WxRainOvl",    FactionCommandPalette.WeatherRain,     0.05f, 0.50f, FactionCommandPalette.WeatherRain * 0.16f),
+                FactionCommandPalette.CreateUrpLit("WxStormOvl",   FactionCommandPalette.WeatherThunder,  0.08f, 0.45f, FactionCommandPalette.HaloBlue * 0.25f),
+                FactionCommandPalette.CreateUrpLit("WxHailOvl",    FactionCommandPalette.WeatherHail,     0.05f, 0.55f, FactionCommandPalette.WeatherHail * 0.16f),
+                FactionCommandPalette.CreateUrpLit("WxSnowOvl",    FactionCommandPalette.WeatherSnow,     0.02f, 0.40f, FactionCommandPalette.WeatherSnow * 0.12f),
+                FactionCommandPalette.CreateUrpLit("WxBlizzOvl",   FactionCommandPalette.WeatherBlizzard, 0.02f, 0.50f, FactionCommandPalette.WeatherBlizzard * 0.18f),
+                FactionCommandPalette.CreateUrpLit("WxFogOvl",     FactionCommandPalette.WeatherFogTint,  0.02f, 0.25f, FactionCommandPalette.WeatherFogTint * 0.12f),
+                FactionCommandPalette.CreateUrpLit("WxSandOvl",    FactionCommandPalette.WeatherSand,     0.02f, 0.20f, FactionCommandPalette.WeatherSand * 0.14f),
+                FactionCommandPalette.CreateUrpLit("WxHeatOvl",    FactionCommandPalette.WeatherHeatTint, 0.05f, 0.30f, FactionCommandPalette.WeatherHeatTint * 0.28f),
+                FactionCommandPalette.CreateUrpLit("WxAshOvl",     FactionCommandPalette.WeatherAshTint,  0.02f, 0.15f, FactionCommandPalette.HexLavaGlow * 0.18f),
             };
             _weatherOverlayMr.sharedMaterials = _weatherOverlayMats;
             _weatherOverlayObj.SetActive(false);
@@ -627,12 +627,12 @@ namespace FactionCommand.World
                     vis.Root.transform.localScale = Vector3.one * cloudScale;
 
                     Material dMat = _matRain;
-                    Vector3 dScale = new Vector3(0.04f, 0.85f, 0.04f);
+                    Vector3 dScale = new Vector3(0.018f, 0.48f, 0.018f);
                     bool precip = ct != HexCloudType.FairCloud;
 
                     switch (ct)
                     {
-                        case HexCloudType.RainCloud:  dMat = _matRain; dScale = new Vector3(0.04f, 0.88f, 0.04f); break;
+                        case HexCloudType.RainCloud:  dMat = _matRain; dScale = new Vector3(0.018f, 0.48f, 0.018f); break;
                         case HexCloudType.SnowCloud:  dMat = _matSnow; dScale = new Vector3(0.14f, 0.14f, 0.14f); break;
                         case HexCloudType.SandCloud:  dMat = _matSand; dScale = new Vector3(0.06f, 0.05f, 0.55f); break;
                         case HexCloudType.SmogCloud:  dMat = _matSmog; dScale = new Vector3(0.09f, 0.06f, 0.35f); break;
@@ -830,17 +830,13 @@ namespace FactionCommand.World
             for (int i = 0; i < 9; i++) subTris[i] = new List<int>(512);
 
             MapBounds b = HexMath.ActiveMapBounds;
-            var visited = new HashSet<Vector2Int>();
-            const float rIn = HexMath.HexRadius * 0.22f;
-            const float rOut = HexMath.HexRadius * 0.34f;
-
+            var tileKinds = new Dictionary<Vector2Int, WeatherFrontKind>(512);
+            var tileWorlds = new Dictionary<Vector2Int, (float topY, Vector3 wp)>(512);
             for (int f = 0; f < FrontField.Fronts.Count; f++)
             {
                 WeatherFront wf = FrontField.Fronts[f];
-                int slot = Mathf.Clamp((int)wf.kind - 1, 0, 8);
                 int rHex = Mathf.CeilToInt(Mathf.Max(wf.radiusMajor, wf.radiusMinor) / 1.5f) + 1;
                 Vector2Int cHex = HexMath.WorldToHex(new Vector3(wf.centerX, 0f, wf.centerZ));
-
                 for (int dq = -rHex; dq <= rHex; dq++)
                 {
                     int rMin = Mathf.Max(-rHex, -dq - rHex);
@@ -849,28 +845,48 @@ namespace FactionCommand.World
                     {
                         var h = new Vector2Int(cHex.x + dq, cHex.y + dr);
                         if (b.enabled && !b.ContainsHex(h.x, h.y)) continue;
-                        if (!visited.Add(h)) continue;
-
+                        if (tileKinds.ContainsKey(h)) continue;
                         Vector3 wp = HexMath.HexToWorld(h.x, h.y, 0f);
                         if (!wf.ContainsWorld(wp.x, wp.z)) continue;
                         HexTileData tile = HexMath.SampleTile(_seed, _preset, h.x, h.y);
                         if (!WeatherFrontField.IsAllowedInBiome(wf.kind, (int)tile.Biome, IsNearVolcano(h.x, h.y))) continue;
-
-                        float y = tile.TopY + 0.035f;
-                        for (int edge = 0; edge < 6; edge++)
-                        {
-                            float a0 = (60f * edge - 30f) * Mathf.Deg2Rad;
-                            float a1 = (60f * ((edge + 1) % 6) - 30f) * Mathf.Deg2Rad;
-                            int idx = verts.Count;
-                            verts.Add(new Vector3(wp.x + Mathf.Cos(a0) * rIn,  y, wp.z + Mathf.Sin(a0) * rIn));
-                            verts.Add(new Vector3(wp.x + Mathf.Cos(a1) * rIn,  y, wp.z + Mathf.Sin(a1) * rIn));
-                            verts.Add(new Vector3(wp.x + Mathf.Cos(a1) * rOut, y, wp.z + Mathf.Sin(a1) * rOut));
-                            verts.Add(new Vector3(wp.x + Mathf.Cos(a0) * rOut, y, wp.z + Mathf.Sin(a0) * rOut));
-                            norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
-                            subTris[slot].Add(idx); subTris[slot].Add(idx + 1); subTris[slot].Add(idx + 2);
-                            subTris[slot].Add(idx); subTris[slot].Add(idx + 2); subTris[slot].Add(idx + 3);
-                        }
+                        tileKinds[h] = wf.kind;
+                        tileWorlds[h] = (tile.TopY, wp);
                     }
+                }
+            }
+
+            Vector2Int[] edgeDirs =
+            {
+                new Vector2Int(1, 0), new Vector2Int(0, 1), new Vector2Int(-1, 1),
+                new Vector2Int(-1, 0), new Vector2Int(0, -1), new Vector2Int(1, -1)
+            };
+            const float rIn = HexMath.HexRadius * 0.89f;
+            const float rOut = HexMath.HexRadius * 0.96f;
+
+            foreach (KeyValuePair<Vector2Int, WeatherFrontKind> kv in tileKinds)
+            {
+                Vector2Int h = kv.Key;
+                WeatherFrontKind kind = kv.Value;
+                int slot = Mathf.Clamp((int)kind - 1, 0, 8);
+                (float topY, Vector3 wp) info = tileWorlds[h];
+                float y = info.topY + 0.032f;
+
+                // Clean perimeter contour border around each active weather front (no noisy interior dots)
+                for (int edge = 0; edge < 6; edge++)
+                {
+                    Vector2Int nb = h + edgeDirs[edge];
+                    if (tileKinds.TryGetValue(nb, out WeatherFrontKind nbKind) && nbKind == kind) continue;
+                    float a0 = (60f * edge - 30f) * Mathf.Deg2Rad;
+                    float a1 = (60f * ((edge + 1) % 6) - 30f) * Mathf.Deg2Rad;
+                    int idx = verts.Count;
+                    verts.Add(new Vector3(info.wp.x + Mathf.Cos(a0) * rIn,  y, info.wp.z + Mathf.Sin(a0) * rIn));
+                    verts.Add(new Vector3(info.wp.x + Mathf.Cos(a1) * rIn,  y, info.wp.z + Mathf.Sin(a1) * rIn));
+                    verts.Add(new Vector3(info.wp.x + Mathf.Cos(a1) * rOut, y, info.wp.z + Mathf.Sin(a1) * rOut));
+                    verts.Add(new Vector3(info.wp.x + Mathf.Cos(a0) * rOut, y, info.wp.z + Mathf.Sin(a0) * rOut));
+                    norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
+                    subTris[slot].Add(idx); subTris[slot].Add(idx + 1); subTris[slot].Add(idx + 2);
+                    subTris[slot].Add(idx); subTris[slot].Add(idx + 2); subTris[slot].Add(idx + 3);
                 }
             }
 

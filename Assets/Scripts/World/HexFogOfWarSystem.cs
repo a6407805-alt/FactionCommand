@@ -75,6 +75,16 @@ namespace FactionCommand.World
 
         private static readonly Vector2[] UnitHex = BuildUnitHex();
 
+        private static readonly Vector2Int[] EdgeNeighborDirs =
+        {
+            new Vector2Int( 1,  0),
+            new Vector2Int( 0,  1),
+            new Vector2Int(-1,  1),
+            new Vector2Int(-1,  0),
+            new Vector2Int( 0, -1),
+            new Vector2Int( 1, -1)
+        };
+
         private static Vector2[] BuildUnitHex()
         {
             var pts = new Vector2[6];
@@ -109,7 +119,7 @@ namespace FactionCommand.World
             _mr.shadowCastingMode = ShadowCastingMode.Off;
             _mr.receiveShadows = false;
 
-            _matUnexplored = FactionCommandPalette.CreateUrpLit("FogShroudMat", FactionCommandPalette.BattleFogShroud, 0f, 0.12f, FactionCommandPalette.BattleFogHorizon * 0.25f);
+            _matUnexplored = FactionCommandPalette.CreateUrpLit("FogShroudMat", FactionCommandPalette.BattleFogShroud, 0f, 0.06f);
             _matExplored   = FactionCommandPalette.CreateUrpLit("FogExploredMat", FactionCommandPalette.BattleFogExplored, 0f, 0.14f);
             _mr.sharedMaterials = new[] { _matUnexplored, _matExplored };
 
@@ -355,10 +365,11 @@ namespace FactionCommand.World
 
                         if (!isExplored)
                         {
-                            // Soft sunlit atmospheric cloud-mist blanket over unseen terrain (melts into horizon without black walls)
-                            float shroudY = tile.TopY + 0.45f;
-                            float skirtY = tile.TopY - 0.18f;
-                            AddFogHexCap(verts, norms, trisUnexplored, wp, shroudY, skirtY, HexMath.HexRadius * 1.015f);
+                            // Smooth rolling twilight fog blanket high enough to conceal unscouted trees & structures,
+                            // gently sloping down at the Explored/Visible boundary so it never looks like floating props in a void!
+                            float centerY = tile.TopY + 1.85f;
+                            float skirtY = tile.TopY - 0.35f;
+                            AddSmoothFogHex(verts, norms, trisUnexplored, coord, tile, centerY, skirtY, HexMath.HexRadius * 1.005f, seed, preset);
                         }
                     }
                 }
@@ -378,6 +389,76 @@ namespace FactionCommand.World
             foreach (Vector2Int sat in HexMath.PlayerDeployedSatellites)
                 if (HexKey.Distance(TurnUnitAdapter.ToKey(sat), TurnUnitAdapter.ToKey(hex)) <= 5) return true;
             return false;
+        }
+
+        private void AddSmoothFogHex(List<Vector3> verts, List<Vector3> norms, List<int> tris,
+            Vector2Int coord, HexTileData tile, float centerY, float skirtY, float r, long seed, WorldBiomePreset preset)
+        {
+            Vector3 c = HexMath.HexToWorld(coord.x, coord.y, 0f);
+            float[] cornerY = new float[6];
+            bool[] edgeExposed = new bool[6];
+
+            for (int e = 0; e < 6; e++)
+            {
+                Vector2Int nb = coord + EdgeNeighborDirs[e];
+                edgeExposed[e] = _shownVisible.Contains(nb) || _shownExplored.Contains(nb);
+            }
+
+            for (int v = 0; v < 6; v++)
+            {
+                int prevEdge = (v + 5) % 6;
+                int nextEdge = v;
+                Vector2Int nbA = coord + EdgeNeighborDirs[prevEdge];
+                Vector2Int nbB = coord + EdgeNeighborDirs[nextEdge];
+                bool expA = edgeExposed[prevEdge];
+                bool expB = edgeExposed[nextEdge];
+                if (expA || expB)
+                {
+                    // Symmetric corner height across all 3 hexes meeting at vertex v (zero seam cracks!)
+                    float tMax = Mathf.Max(tile.TopY, Mathf.Max(
+                        HexMath.SampleTile(seed, preset, nbA.x, nbA.y).TopY,
+                        HexMath.SampleTile(seed, preset, nbB.x, nbB.y).TopY));
+                    cornerY[v] = Mathf.Min(centerY, tMax + 0.08f);
+                }
+                else
+                {
+                    float yA = HexMath.SampleTile(seed, preset, nbA.x, nbA.y).TopY + 1.85f;
+                    float yB = HexMath.SampleTile(seed, preset, nbB.x, nbB.y).TopY + 1.85f;
+                    cornerY[v] = (centerY + yA + yB) / 3f;
+                }
+            }
+
+            int centerIdx = verts.Count;
+            verts.Add(new Vector3(c.x, centerY, c.z));
+            norms.Add(Vector3.up);
+            for (int v = 0; v < 6; v++)
+            {
+                Vector2 p = UnitHex[v] * r;
+                verts.Add(new Vector3(c.x + p.x, cornerY[v], c.z + p.y));
+                norms.Add(Vector3.up);
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                int n = (i + 1) % 6;
+                tris.Add(centerIdx);
+                tris.Add(centerIdx + 1 + n);
+                tris.Add(centerIdx + 1 + i);
+
+                if (edgeExposed[i])
+                {
+                    Vector2 p0 = UnitHex[i] * r;
+                    Vector2 p1 = UnitHex[n] * r;
+                    Vector3 sideN = new Vector3(p0.x + p1.x, 0.30f, p0.y + p1.y).normalized;
+                    int s = verts.Count;
+                    verts.Add(new Vector3(c.x + p0.x, cornerY[i], c.z + p0.y));
+                    verts.Add(new Vector3(c.x + p1.x, cornerY[n], c.z + p1.y));
+                    verts.Add(new Vector3(c.x + p1.x, skirtY,     c.z + p1.y));
+                    verts.Add(new Vector3(c.x + p0.x, skirtY,     c.z + p0.y));
+                    norms.Add(sideN); norms.Add(sideN); norms.Add(sideN); norms.Add(sideN);
+                    tris.Add(s); tris.Add(s + 1); tris.Add(s + 2);
+                    tris.Add(s); tris.Add(s + 2); tris.Add(s + 3);
+                }
+            }
         }
 
         private static void AddFogHexCap(List<Vector3> verts, List<Vector3> norms, List<int> tris, Vector3 c, float y, float skirtY, float r)

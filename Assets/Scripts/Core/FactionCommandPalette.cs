@@ -43,7 +43,7 @@ namespace FactionCommand.Core
         public static readonly Color BattleFogHorizon    = Hex("#9CB6D1");
         public static readonly Color BattleHorizonMist   = Hex("#9CB6D1");
         public static readonly Color BattleSkyZenith     = Hex("#487AB5");
-        public static readonly Color BattleFogShroud     = Hex("#8AA2BC");
+        public static readonly Color BattleFogShroud     = Hex("#233245");
         public static readonly Color BattleFogExplored   = Hex("#536880");
         public static readonly Color HexNaturalPath      = Hex("#A68966");
 

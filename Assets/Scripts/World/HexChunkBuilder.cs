@@ -629,9 +629,10 @@ namespace FactionCommand.World
 
                 if (isFlatWater)
                 {
-                    // Part A1 fix: opaque water cap ALWAYS extends flush to fullR (zero sub-pixel coast gaps or bevel holes)
-                    Vector2 p0 = UnitHex[i] * fullR;
-                    Vector2 p1 = UnitHex[n] * fullR;
+                    // Overlap land banks slightly so no shoreline hairline seam or sky slit can ever peek under adjacent cliff steps.
+                    float edgeR = (!nbOut && !nbIsWater) ? HexMath.HexRadius * 1.045f : fullR;
+                    Vector2 p0 = UnitHex[i] * edgeR;
+                    Vector2 p1 = UnitHex[n] * edgeR;
                     int v0 = verts.Count;
                     verts.Add(new Vector3(c.x + p0.x, topY, c.z + p0.y));
                     verts.Add(new Vector3(c.x + p1.x, topY, c.z + p1.y));
@@ -642,11 +643,12 @@ namespace FactionCommand.World
                     topTris.Add(v0 + 1);
                     topTris.Add(v0);
 
-                    // Seal vertical skirt whenever bordering lower ground/ravine/out-of-bounds so skybox NEVER leaks through!
-                    float skirtTarget = nbOut ? (topY - 2.2f) : (nb.TopY < topY - 0.02f ? nb.TopY - 0.45f : topY);
+                    // Seal vertical skirt whenever bordering lower ground/water/out-of-bounds so skybox NEVER leaks through!
+                    float skirtTarget = nbOut ? (topY - 2.2f) : (nb.TopY < topY - 0.02f ? nb.TopY - 0.50f : topY);
                     if (skirtTarget < topY - 0.02f)
                     {
-                        AddQuad(verts, norms, uvs, wallTris,
+                        List<int> skirtTris = (tile.Biome == HexBiome.River && nb.Biome == HexBiome.River) ? topTris : wallTris;
+                        AddQuad(verts, norms, uvs, skirtTris,
                             new Vector3(c.x + p0.x, topY,        c.z + p0.y),
                             new Vector3(c.x + p1.x, topY,        c.z + p1.y),
                             new Vector3(c.x + p1.x, skirtTarget, c.z + p1.y),
@@ -753,27 +755,40 @@ namespace FactionCommand.World
                             }
 
                             float faceTop = (lv == tile.Elevation) ? layerTop : lipY;
-                            AddQuad(verts, norms, uvs, wallTris,
-                                new Vector3(c.x + po0.x, faceTop, c.z + po0.y),
-                                new Vector3(c.x + po1.x, faceTop, c.z + po1.y),
-                                new Vector3(c.x + po1.x, grooveY, c.z + po1.y),
-                                new Vector3(c.x + po0.x, grooveY, c.z + po0.y));
+                            bool isFinalStep = (lv == bottomLv + 1) && !nbOut;
+                            if (isFinalStep)
+                            {
+                                // End the lowest exposed cliff wall straight onto outerR (never undercut inward past neighbor plate!).
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, faceTop,         c.z + po0.y),
+                                    new Vector3(c.x + po1.x, faceTop,         c.z + po1.y),
+                                    new Vector3(c.x + po1.x, layerBot - 0.06f, c.z + po1.y),
+                                    new Vector3(c.x + po0.x, layerBot - 0.06f, c.z + po0.y));
+                            }
+                            else
+                            {
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, faceTop, c.z + po0.y),
+                                    new Vector3(c.x + po1.x, faceTop, c.z + po1.y),
+                                    new Vector3(c.x + po1.x, grooveY, c.z + po1.y),
+                                    new Vector3(c.x + po0.x, grooveY, c.z + po0.y));
 
-                            AddQuad(verts, norms, uvs, wallTris,
-                                new Vector3(c.x + po0.x, grooveY,  c.z + po0.y),
-                                new Vector3(c.x + po1.x, grooveY,  c.z + po1.y),
-                                new Vector3(c.x + pg1.x, layerBot, c.z + pg1.y),
-                                new Vector3(c.x + pg0.x, layerBot, c.z + pg0.y));
+                                AddQuad(verts, norms, uvs, wallTris,
+                                    new Vector3(c.x + po0.x, grooveY,  c.z + po0.y),
+                                    new Vector3(c.x + po1.x, grooveY,  c.z + po1.y),
+                                    new Vector3(c.x + pg1.x, layerBot, c.z + pg1.y),
+                                    new Vector3(c.x + pg0.x, layerBot, c.z + pg0.y));
+                            }
                         }
 
                         float sealedY = bottomLv * HexMath.StepHeight;
-                        if (sealedY > nbTopY - 0.35f)
+                        if (sealedY > nbTopY - 0.45f)
                         {
                             AddQuad(verts, norms, uvs, wallTris,
-                                new Vector3(c.x + po0.x, sealedY,        c.z + po0.y),
-                                new Vector3(c.x + po1.x, sealedY,        c.z + po1.y),
-                                new Vector3(c.x + po1.x, nbTopY - 0.35f, c.z + po1.y),
-                                new Vector3(c.x + po0.x, nbTopY - 0.35f, c.z + po0.y));
+                                new Vector3(c.x + po0.x, sealedY + 0.04f, c.z + po0.y),
+                                new Vector3(c.x + po1.x, sealedY + 0.04f, c.z + po1.y),
+                                new Vector3(c.x + po1.x, nbTopY - 0.45f,  c.z + po1.y),
+                                new Vector3(c.x + po0.x, nbTopY - 0.45f,  c.z + po0.y));
                         }
                     }
                 }
@@ -787,12 +802,6 @@ namespace FactionCommand.World
 
         private static void AddRiverDetails(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int>[] tris, HexTileData tile, Vector3 c, float topY)
         {
-            bool isWide = tile.RiverFlow >= FactionCommand.Core.FactionCommandBalanceConfig.Active.RiverWideFlowThreshold;
-            if (!isWide)
-            {
-                // Narrow stream: raised subtle muddy bank border segments
-                AddHexBevelRing(verts, norms, uvs, tris[MatEarthWall], c, topY + 0.055f, HexMath.HexRadius * 0.68f, topY + 0.01f, HexMath.HexRadius * 0.96f);
-            }
             if (tile.IsFord)
             {
                 // Shallow rock ford stepping bars so players spot crossable river fords at a glance!
